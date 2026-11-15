@@ -94,6 +94,8 @@ data class Decision(
     val muted: Boolean = false,
     /** What it is about in full (a command, a plan), when the title alone doesn't say (from a question set). */
     val detail: String = "",
+    /** A question's risk and confidence, and what they decided (a tower with `scoring`). */
+    val scores: Scores? = null,
     /** On hold: the user took it off their plate until it changes (it is listed apart, never counted or notified). */
     val hold: DecisionHold? = null,
     /** Back from hold: why it came back (it stays on the card until it is answered or held again). */
@@ -319,6 +321,7 @@ object DecisionsApi {
             },
             detail = q.detail,
             error = q.error?.takeIf { q.status == "failed" },
+            scores = q.scores,
         )
     }
 

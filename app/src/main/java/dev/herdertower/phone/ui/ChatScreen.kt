@@ -550,7 +550,7 @@ fun eventLook(e: HistoryEntry): Triple<ImageVector, Color, String> {
             "alert" -> Triple(Icons.Filled.Notifications, tc.accentHi.takeIf { tc.dark } ?: tc.accent, e.text)
             "summary" -> Triple(Icons.AutoMirrored.Filled.Article, tc.muted, "$who: ${e.text}")
             // A question the tower answered for the user: quiet.
-            "answered" -> Triple(Icons.Filled.Check, tc.faint, e.text.removePrefix("answered for you: ").let { "Answered for you: $it" })
+            "answered" -> Triple(Icons.Filled.Check, tc.faint, "Answered for you: " + dev.herdertower.phone.api.ScoringApi.recordLine(e.text))
             // A card of screenshots a session sent (the pictures follow).
             "screenshot" -> Triple(Icons.Filled.PhotoLibrary, tc.muted, e.text.ifBlank { if (who.isEmpty()) "Screenshots" else "Screenshots from $who" })
             else -> Triple(Icons.Filled.Info, tc.idle, e.text)

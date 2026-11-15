@@ -205,6 +205,8 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
                 Text(QuestionModel.kindWord(q), style = MaterialTheme.typography.labelLarge, color = tc.faint)
             }
             if (q.context.isNotBlank()) Text("Working on: ${q.context}", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+            // Its risk and confidence once the brain recommended an answer (a tower with scoring).
+            q.scores?.let { ScoresLine(it) }
             if (steps > 1) Progress(q, step, effective) { go(it) }
 
             when {

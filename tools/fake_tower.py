@@ -1084,11 +1084,18 @@ def quiet_world():
         {"id": "d-db", "key": "raised:sandbox:production-read", "kind": "permission", "space": "sandbox", "sessions": ["s1", "s2", "s3"],
          "title": "Allow one read of the production database", "why": "Production data",
          "detail": "psql $PROD_READONLY -c \"select id, status, updated_at from storefront_drafts limit 200\"",
-         "options": [{"label": "Allow once", "why": "", "pick": True}, {"label": "No", "why": "", "pick": False}], "prs": [], "first_ms": now() - 2 * MIN},
+         "options": [{"label": "Allow once", "why": "", "pick": True}, {"label": "No", "why": "", "pick": False}], "prs": [], "first_ms": now() - 2 * MIN,
+         # Risk and confidence (feature scoring): high risk always comes to the user.
+         "scores": {"risk": "high", "risk_why": "it reads production data", "floor": "high", "floor_why": "a production database",
+                    "confidence": 0.9, "confidence_why": "the brain said 0.90", "brain_confidence": 0.9,
+                    "decided": "escalate", "decided_why": "high risk always comes to you", "kind": "sandbox|bash:psql", "line": "risk high · confidence 0.90"}},
         {"id": "d-pick", "key": "question:industrial-landing-page:which-microscope-drawing", "kind": "choice", "space": "industrial-landing-page", "sessions": ["s6"],
          "title": "Which microscope drawing?", "why": "Design choice", "detail": "",
          "options": [{"label": "B, magnified view", "why": "the tower's pick: it reads at small sizes", "pick": True}, {"label": "A", "why": "", "pick": False}, {"label": "C", "why": "", "pick": False}],
-         "prs": [], "first_ms": now() - 4 * MIN},
+         "prs": [], "first_ms": now() - 4 * MIN,
+         "scores": {"risk": "low", "risk_why": "a drawing on a page, easy to change back", "floor": "low", "floor_why": "",
+                    "confidence": 0.55, "confidence_why": "the brain said 0.70; you chose another than its pick 2 of 4 times for this kind", "brain_confidence": 0.7,
+                    "decided": "escalate", "decided_why": "low risk needs confidence 0.60 (it has 0.55)", "kind": "industrial-landing-page|choice:which drawing", "line": "risk low · confidence 0.55"}},
         # The tower's merge card as it is now: only the PRs ready for the user (its drafts wait outside it), each saying
         # what it does; one without a description says so, and its session was asked for one.
         {"id": "d-gaps", "key": "merge:isa:example/support", "kind": "merge", "space": "isa", "sessions": [],
@@ -1242,7 +1249,11 @@ def quiet_world():
         "moving": [], "waiting": []}
     H_ = lambda mins, kind, **kw: dict({"at": T0 - mins * MIN, "kind": kind}, **kw)
     HISTORY[:] = sorted([
-        H_(10 * 60 + 40, "answered", session="s5", name="mediaroom", space="isa", text="answered for you: Where to start? -> Start with the small fix to the analysis description."),
+        H_(10 * 60 + 40, "answered", session="s5", name="mediaroom", space="isa", status="auto", text="answered for you: Where to start? -> Start with the small fix to the analysis description, because it's routine (risk low · confidence 0.82; risk: stays in its project and can be undone)"),
+        H_(25, "answered", session="s6", name="landing", space="industrial-landing-page", status="auto",
+           text="answered for you: Which package manager? -> pnpm, because the repo has a pnpm-lock.yaml (risk low · confidence 0.91; risk: stays in its project and can be undone)"),
+        H_(70, "answered", session="s3", name="project", space="sandbox", status="auto",
+           text="answered for you: Run the migration on the local database? -> Yes, run it locally, because the plan says local first (risk medium · confidence 0.88; risk: it changes the local database schema)"),
         H_(10 * 60 + 35, "job", session="s4", name="eyzflow", space="isa", status="done", text="Uploaded 12 clips to production and to dev.", account="orca"),
         H_(9 * 60, "screenshot", session="s4", name="eyzflow", space="isa", account="orca", id=SHOTS[5]["id"], caption="3 screenshots of the Ingest walk on dev.", path=SHOTS[5]["path"], text="3 screenshots of the Ingest walk on dev."),
         H_(8 * 60 + 10, "job", session="s10", name="mediaroom", space="Anna", status="done", text="Release live, health check passing.", account="orca"),
@@ -2019,7 +2030,7 @@ class H(BaseHTTPRequestHandler):
             nv = network_view() if QUIET[0] else {}
             nv.pop("tailscale", None)
             return self.send(200, {"token": tok, "device": {"id": dev["id"], "name": dev["name"]}, "fingerprint": FP, "api": 1, "repaired": bool(old),
-                                   **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases"], **nv} if QUIET[0] else {})})
+                                   **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring"], **nv} if QUIET[0] else {})})
         dev = self.device()
         if dev is None:
             return self.err(401, "unauthorized", "unknown token")
@@ -2039,7 +2050,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, network_view())
             if seg == ["hello"]:
                 return self.send(200, {"api": 1, "tower": "fake", "device": dev, "voice": "af_bella", "phone_is_voice": any(v for _, v in SUBS), "audio_route": ROUTE.get(dev["id"], "phone"),
-                                       **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases"]} if QUIET[0] else {})})
+                                       **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring"]} if QUIET[0] else {})})
             if seg == ["device", "audio"]:
                 return self.send(200, {"route": ROUTE.get(dev["id"], "phone")})
             if seg == ["audio"]:
@@ -2072,6 +2083,10 @@ class H(BaseHTTPRequestHandler):
                     t = [m for m in t if at is not None and m["at"] < at]
                 lim = int(q.get("limit", 50))
                 return self.send(200, {"messages": t[-lim:], "more": len(t) > lim})
+            if seg == ["answered"]:
+                rows = [{"at": e["at"], "session": e.get("session"), "name": e.get("name"), "space": e.get("space"), "text": e["text"]}
+                        for e in reversed(HISTORY) if e.get("kind") == "answered" and e.get("status") == "auto"]
+                return self.send(200, {"answered": rows[:50], "scoring": {"low": 0.6, "medium": 0.85, "learn": True}, "preset": "balanced"})
             if seg == ["accounts"]:
                 return self.send(200, {"default": "main", "accounts": [{"name": "main", "email": "main@example.com"}, {"name": "studio", "email": "studio@example.com"}]})
             if seg == ["screenshots"]:
@@ -2197,7 +2212,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
-            out("hello", {"api": 1, "device": dev["id"], "voice": voice, **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases"], **network_view()} if QUIET[0] else {})})
+            out("hello", {"api": 1, "device": dev["id"], "voice": voice, **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring"], **network_view()} if QUIET[0] else {})})
             out("state", STATE)
             if QUIET[0]:
                 # Right after the first state: the whole open list (a muted space's marked), then the missions.

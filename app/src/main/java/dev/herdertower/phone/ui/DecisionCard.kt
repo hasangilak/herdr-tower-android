@@ -515,6 +515,8 @@ fun DecisionCard(
             }
             Text(d.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = tc.text, fontWeight = FontWeight.SemiBold)
             DecisionModel.backLine(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk, fontWeight = FontWeight.Medium) }
+            // Its risk and confidence, as the Mac's card says them (amber when the risk is high).
+            d.scores?.let { ScoresLine(it) }
             // A plan's revision shows its diff whole; anything else in a box that scrolls.
             val whole = dev.herdertower.phone.api.PlansApi.isRevisionCard(d)
             DecisionModel.detail(d)?.let { detail -> Text(
@@ -775,4 +777,14 @@ fun RuleOffers(session: TowerSession, space: String? = null, modifier: Modifier 
             }
         }
     }
+}
+
+/** A question's risk and confidence in a line ("Risk medium (it reaches a remote service) · confidence 0.62 · yours: …"), amber when high. */
+@Composable
+fun ScoresLine(s: dev.herdertower.phone.api.Scores, modifier: Modifier = Modifier) {
+    Text(
+        dev.herdertower.phone.api.ScoringApi.text(s), modifier.semantics { contentDescription = dev.herdertower.phone.api.ScoringApi.text(s) },
+        style = MaterialTheme.typography.bodySmall, color = if (s.high) tc.decisionInk else tc.muted,
+        fontWeight = if (s.high) FontWeight.SemiBold else FontWeight.Normal,
+    )
 }

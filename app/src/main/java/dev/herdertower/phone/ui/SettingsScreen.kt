@@ -152,7 +152,7 @@ private fun Words(text: String) = Text(text, style = MaterialTheme.typography.bo
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Unit, onBack: () -> Unit, onRepair: () -> Unit, onBehaviors: () -> Unit) {
+fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Unit, onBack: () -> Unit, onRepair: () -> Unit, onBehaviors: () -> Unit, onAnswered: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val snack = LocalSnack.current
     val context = LocalContext.current
@@ -317,6 +317,18 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
                         else -> "The tower answers routine ones and writes that down; the rest come to your queue."
                     },
                 )
+            }
+            // What the tower answered for the user, and why (a tower with scoring): one tap away.
+            val scoringOn by session.scoringSupported.collectAsStateWithLifecycle()
+            if (scoringOn) Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(tc.card).clickable(role = Role.Button, onClick = onAnswered).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Answered for you", style = MaterialTheme.typography.titleMedium, color = tc.text, fontWeight = FontWeight.SemiBold)
+                    Words("What the tower answered, why, and its risk and confidence")
+                }
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = tc.faint)
             }
             Section("Mac microphone") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

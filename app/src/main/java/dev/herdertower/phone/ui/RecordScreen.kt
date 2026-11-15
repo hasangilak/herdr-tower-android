@@ -72,7 +72,8 @@ object RecordModel {
                 "answer" -> ChatModel.preview(e.text)
                 "watch" -> ChatModel.preview(ChatModel.report(e.text))
                 "screenshot" -> e.caption ?: e.text
-                "answered" -> e.text.removePrefix("answered for you: ")
+                // What was asked, what was answered, why, and its risk and confidence.
+                "answered" -> dev.herdertower.phone.api.ScoringApi.recordLine(e.text)
                 else -> ChatModel.preview(e.text)
             }.trim()
             if (text.isEmpty() && e.kind != "screenshot") return@mapNotNull null
