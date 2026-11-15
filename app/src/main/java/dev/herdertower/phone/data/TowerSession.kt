@@ -601,6 +601,7 @@ class TowerSession(
                         _releasesSupported.value = ev.hello.releases
                         _mergeChainSupported.value = ev.hello.mergeChain
                         _progressSupported.value = ev.hello.progress
+                        _scoringSupported.value = ev.hello.scoring
                         _pairingSupported.value = ev.hello.pairing
                         live = true
                         route?.let {
@@ -1151,6 +1152,13 @@ class TowerSession(
 
     /** Hands a merge card's PRs ([keys], in order) to the tower, which merges them one after the other. */
     suspend fun mergeAll(d: Decision, keys: List<String>): Result<dev.herdertower.phone.api.MergeChain> = act { it.mergeAll(d.id, keys) }
+
+    private val _scoringSupported = MutableStateFlow(false)
+    /** Whether the tower scores its recommendations (risk, confidence) and lists what it answered for the user. */
+    val scoringSupported: StateFlow<Boolean> = _scoringSupported.asStateFlow()
+
+    /** What the tower answered for the user lately, and the thresholds it answers from. */
+    suspend fun answered(): Result<dev.herdertower.phone.api.AnsweredResponse> = act { it.answered() }
 
     private val _progressSupported = MutableStateFlow(false)
     /** Whether the tower says how working sessions' turns go, and can ask one aside. */
@@ -1994,6 +2002,7 @@ class TowerSession(
         _releasesSupported.value = false
         _mergeChainSupported.value = false
         _progressSupported.value = false
+        _scoringSupported.value = false
         _ruleOffers.value = emptyList()
         _tellVoice.value = null
         _spaceThreads.value = emptyMap()

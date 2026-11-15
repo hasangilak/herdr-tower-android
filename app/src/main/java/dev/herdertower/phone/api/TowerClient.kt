@@ -387,6 +387,9 @@ class TowerClient(
     suspend fun stopMerges(id: String): MergeChain =
         post(MergeChainResponse.serializer(), "{}".toRequestBody(JSON), "merges", id, "stop").merge
 
+    /** `GET /v1/answered`: what the tower answered for the user, newest first, and the thresholds it answers from (a tower with `scoring`). */
+    suspend fun answered(limit: Int = 50): AnsweredResponse = get(AnsweredResponse.serializer(), "answered", query = mapOf("limit" to limit.toString()))
+
     /** `GET /v1/progress`: how each working session's turn goes (a tower with `progress`). */
     suspend fun progress(): ProgressList = get(ProgressList.serializer(), "progress")
 

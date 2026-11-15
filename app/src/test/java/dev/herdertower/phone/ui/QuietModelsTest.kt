@@ -326,7 +326,7 @@ class QuietModelsTest {
         assertEquals(listOf(90L, 70L, 60L, 50L, 40L, 30L, 20L, 10L), rows.map { it.at })
         assertEquals(listOf("Note", "Answered for you", "Screenshots", "Between sessions", "Between sessions", "Finished", "The tower", "You asked"), rows.map { it.tag })
         assertEquals("sandbox › tower", RecordModel.where(rows[0]))
-        assertEquals("Where to start? -> the small fix", rows[1].text)
+        assertEquals("Where to start? → the small fix", rows[1].text)
         assertEquals("shot1.png", rows[2].shot)
         assertEquals("The Ingest walk on dev", rows[2].text)
         // Who wrote whom: the names the tower gives, else the session's name from its address.

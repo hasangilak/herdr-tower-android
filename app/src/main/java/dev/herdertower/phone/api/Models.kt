@@ -399,6 +399,9 @@ data class StreamHello(
     /** Each Claude account's usage, and what the failover moved. */
     val accounts: Boolean get() = features.orEmpty().contains("accounts")
 
+    /** Risk and confidence on questions and their decisions, and what was answered for the user (`/v1/answered`). */
+    val scoring: Boolean get() = features.orEmpty().contains("scoring")
+
     /** How each working session's turn goes, and asking one aside (`/v1/sessions/{t}/progress`). */
     val progress: Boolean get() = features.orEmpty().contains("progress")
 
