@@ -34,6 +34,30 @@ class StreamModeTest {
         assertEquals(TowerSession.Drop.Backoff, drop(false, true, false, null, TowerSession.MIN_LIVE_MS))
     }
 
+    /** The connection service runs while paired and wanted: not as the voice (its own), not offline, not once the pairing broke. */
+    @Test fun theConnectionServiceRunsOnlyWhenItHoldsSomething() {
+        val live = Link.Live(false)
+        assertEquals(true, LinkService.wanted(paired = true, voice = false, offline = false, stayConnected = true, link = live))
+        // Between tries, or idle in the background: still wanted (that's what it's for).
+        assertEquals(true, LinkService.wanted(true, false, false, true, Link.Retrying(5, "x", 2)))
+        assertEquals(true, LinkService.wanted(true, false, false, true, Link.Idle))
+        assertEquals("turned off", false, LinkService.wanted(true, false, false, false, live))
+        assertEquals("the voice holds it", false, LinkService.wanted(true, true, false, true, Link.Live(true)))
+        assertEquals("the Mac offline: nothing to hold", false, LinkService.wanted(true, false, true, true, Link.Offline("x", 1)))
+        assertEquals("not paired", false, LinkService.wanted(false, false, false, true, Link.Unpaired))
+        assertEquals(false, LinkService.wanted(true, false, false, true, Link.Revoked("no")))
+        assertEquals(false, LinkService.wanted(true, false, false, true, Link.CertificateChanged("ab")))
+        assertEquals("Tower · Test Mac", LinkService.title(" Test Mac "))
+        assertEquals("Tower", LinkService.title(""))
+    }
+
+    /** Held by the connection service, a drop off screen retries (the process may use the network) instead of stopping. */
+    @Test fun aHeldStreamRetriesOffScreen() {
+        // The session passes "lingering or held" as lingering.
+        assertEquals(TowerSession.Drop.AtOnce, TowerSession.afterDrop(false, false, true, 60_000L))
+        assertEquals(TowerSession.Drop.Backoff, TowerSession.afterDrop(false, false, true, null))
+    }
+
     /** The keep and the checks fit the tower's pings (every 10 s) and its stuck-stream limit (30 s). */
     @Test fun theTimingsFitTheTowersPings() {
         assertTrue("a healthy stream pings within the silence allowed", TowerSession.STALE_MS > 10_000)

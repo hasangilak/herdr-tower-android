@@ -210,6 +210,15 @@ class TowerSession(
      */
     private val _kept = MutableStateFlow(false)
     private var keepJob: CoJob? = null
+    /**
+     * The connection service runs ([LinkService]): the process stays in the
+     * foreground as far as Android is concerned, so the panel's feed stays
+     * open off screen for as long as it runs, and retries there like the voice.
+     */
+    private val _held = MutableStateFlow(false)
+    private val _stayConnected = MutableStateFlow(settings.stayConnected)
+    /** Whether the connection is kept open in the background, by [LinkService] and its notification. */
+    val stayConnected: StateFlow<Boolean> = _stayConnected.asStateFlow()
     /** When the app last left the screen; null while on it. */
     private var awaySince: Long? = null
     /** When the stream last brought anything (a ping at least, every 10 s): a kept stream silent for longer is dead. */
@@ -232,6 +241,8 @@ class TowerSession(
     val offline: StateFlow<Boolean> = _offline.asStateFlow()
 
     private val _foreground = MutableStateFlow(false)
+    /** Whether the app is on screen (what may start a foreground service). */
+    val foreground: StateFlow<Boolean> = _foreground.asStateFlow()
     /**
      * Skip the backoff: conflated, so a tap (or the Wi-Fi coming back) while
      * an attempt is still in flight isn't lost; it retries as soon as that
@@ -259,7 +270,7 @@ class TowerSession(
             // Keyed on the mode, not on each flag: with the phone as the voice, going to the background
             // or back must not reopen the voice stream (the Mac would take over mid-reply).
             // Held open off screen: a reply being waited for, or the app only just gone to the background.
-            val holding = combine(_lingering, _kept) { linger, kept -> linger || kept }
+            val holding = combine(_lingering, _kept, _held) { linger, kept, held -> linger || kept || held }
             combine(_creds, _voiceOn, _foreground, holding, _blocked) { c, v, fg, hold, blocked ->
                 // The pairing, not its address list: the tower sending its current addresses mustn't reopen the stream.
                 if (c == null) null else Want("${c.deviceId}|${c.fingerprint}|${c.token.hashCode()}", streamMode(v, fg, hold), blocked)
@@ -383,6 +394,19 @@ class TowerSession(
                 Log.i(TAG, "stream: back after ${awayMs / 1000} s, still open (heard ${silent / 1000} s ago)")
             }
         }
+    }
+
+    /** Keep the connection open in the background (with its notification), or not. */
+    fun setStayConnected(on: Boolean) {
+        settings.stayConnected = on
+        _stayConnected.value = on
+    }
+
+    /** The connection service started ([on]) or stopped: while it runs the stream is held open off screen. */
+    fun setHeld(on: Boolean) {
+        if (_held.value == on) return
+        Log.i(TAG, if (on) "stream: held open by the connection service" else "stream: the connection service stopped")
+        _held.value = on
     }
 
     fun setVoice(on: Boolean) {
@@ -778,7 +802,7 @@ class TowerSession(
                 continue
             }
             val after = System.currentTimeMillis()
-            when (afterDrop(voice, _foreground.value, _lingering.value, if (live) after - liveAt else null, timing.minLiveMs)) {
+            when (afterDrop(voice, _foreground.value, _lingering.value || _held.value, if (live) after - liveAt else null, timing.minLiveMs)) {
                 Drop.StopInBackground -> {
                     // Only held open because the app just left the screen: no retrying off screen (Doze would make
                     // that look like the Mac being offline). It opens again, quietly, when the app comes back.
@@ -2225,7 +2249,8 @@ class TowerSession(
         /**
          * After the stream dropped: [liveForMs] how long it had been live (null:
          * it never got through). The panel's feed off screen (not the voice,
-         * no reply awaited) stops; a stream live for [MIN_LIVE_MS] or more
+         * no reply awaited, not held by the connection service: [lingering]
+         * covers both) stops; a stream live for [MIN_LIVE_MS] or more
          * opens again at once; anything else backs off.
          */
         fun afterDrop(voice: Boolean, foreground: Boolean, lingering: Boolean, liveForMs: Long?, minLiveMs: Long = MIN_LIVE_MS): Drop = when {

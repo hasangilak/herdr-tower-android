@@ -392,6 +392,11 @@ class QuietModelsTest {
         assertTrue("a tower from before the setting says so", SettingsModel.notifyWords(null).contains("next update"))
         assertTrue(SettingsModel.routeWords("mac").startsWith("The Mac speaks"))
         assertTrue(SettingsModel.voiceWords(false).contains("every 15 minutes"))
+        // Staying connected: decisions notify at once without the voice too; turned off, the 15 minutes again.
+        assertTrue(SettingsModel.voiceWords(false, stayConnected = true).contains("notify at once"))
+        assertTrue(SettingsModel.stayWords(on = true, voice = false).contains("notification"))
+        assertTrue(SettingsModel.stayWords(on = false, voice = false).contains("every 15 minutes"))
+        assertTrue(SettingsModel.stayWords(on = true, voice = true).contains("voice keeps the connection open"))
     }
 
     // 14 Nov: what the tower did in the night, on the phone

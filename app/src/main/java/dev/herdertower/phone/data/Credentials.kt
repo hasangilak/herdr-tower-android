@@ -191,6 +191,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("voice", false)
         set(v) = prefs.edit { putBoolean("voice", v) }
 
+    /** Keep the tower connection open in the background (a foreground service and its notification); on unless turned off. */
+    var stayConnected: Boolean
+        get() = prefs.getBoolean("stay_connected", true)
+        set(v) = prefs.edit { putBoolean("stay_connected", v) }
+
     /**
      * Since when the Mac is offline as far as this phone knows (0: it isn't):
      * the phone stopped trying, and tries again only when the app opens, on
