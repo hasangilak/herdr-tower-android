@@ -1012,7 +1012,7 @@ class TowerSession(
                 }
                 return
             } catch (e: Exception) {
-                Log.i(TAG, "decisions: ${e.javaClass.simpleName}")
+                Log.i(TAG, "decisions: ${e.javaClass.simpleName}: ${e.message}")
             }
             if (wait < 0 || _link.value !is Link.Live) return
             delay(wait)
@@ -1884,7 +1884,7 @@ class TowerSession(
         } catch (e: SSLMismatch) {
             block(Link.CertificateChanged(e.mismatch.got))
         } catch (e: Exception) {
-            Log.i(TAG, "refresh failed: ${e.javaClass.simpleName}")
+            Log.i(TAG, "refresh failed: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
