@@ -9,6 +9,7 @@ import dev.herdertower.phone.data.KeystoreCredentialStore
 import dev.herdertower.phone.data.Settings
 import dev.herdertower.phone.data.TowerSession
 import dev.herdertower.phone.voice.VoiceController
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 
@@ -84,6 +85,17 @@ class TowerApplication : Application() {
         kotlinx.coroutines.MainScope().launch {
             kotlinx.coroutines.flow.combine(session.credentials, session.offline) { c, off -> c != null && !off }
                 .collect { dev.herdertower.phone.data.DecisionCheck.follow(this@TowerApplication, paired = it) }
+        }
+        // The connection kept open in the background (its service and notification): started while the app is on screen
+        // (the only time Android allows it), stopped whenever it isn't wanted.
+        kotlinx.coroutines.MainScope().launch {
+            val wanted = kotlinx.coroutines.flow.combine(session.credentials, session.voiceOn, session.offline, session.stayConnected, session.link) { c, v, off, stay, link ->
+                dev.herdertower.phone.data.LinkService.wanted(c != null, v, off, stay, link)
+            }
+            kotlinx.coroutines.flow.combine(wanted, session.foreground) { w, fg -> w to fg }.distinctUntilChanged().collect { (w, fg) ->
+                if (!w) dev.herdertower.phone.data.LinkService.stop(this@TowerApplication)
+                else if (fg) dev.herdertower.phone.data.LinkService.start(this@TowerApplication)
+            }
         }
                 ProcessLifecycleOwner.get().lifecycle.addObserver(LifecycleEventObserver { _, e ->
             when (e) {

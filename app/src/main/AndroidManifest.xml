@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- Dictation uses the phone's speech recognizer. -->
     <queries>
@@ -75,5 +76,15 @@
             android:name=".voice.VoiceService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
+
+        <!-- Keeps the tower connection open in the background (Android cuts a background app's sockets otherwise). -->
+        <service
+            android:name=".data.LinkService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="A persistent connection to the user's own Mac (herder-tower), so the decisions it asks for reach the phone the moment they come, with the app in the background." />
+        </service>
     </application>
 </manifest>

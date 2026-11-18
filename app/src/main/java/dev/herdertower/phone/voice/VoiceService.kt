@@ -149,16 +149,6 @@ class VoiceService : Service() {
         super.onDestroy()
     }
 
-    private fun describe(link: Link): String = when (link) {
-        is Link.Live -> if (link.voice) "The phone is the tower's voice" else "Connected"
-        is Link.Connecting -> link.failing?.let { "Reconnecting…" } ?: "Connecting…"
-        is Link.Retrying -> "Reconnecting in ${link.seconds} s"
-        is Link.Offline -> "The Mac is offline"
-        is Link.Revoked -> "Not paired any more. Open the app to pair again."
-        is Link.CertificateChanged -> "The tower's certificate changed. Open the app."
-        Link.Idle, Link.Unpaired -> "Not connected"
-    }
-
     private fun build(text: String, recording: Boolean?, talking: Boolean = false): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         fun action(a: String, req: Int) = PendingIntent.getService(this, req, Intent(this, VoiceService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE)
@@ -234,6 +224,17 @@ class VoiceService : Service() {
         const val ACTION_HUSH = "dev.herdertower.phone.HUSH"
         const val ACTION_STOP = "dev.herdertower.phone.STOP"
         const val ACTION_UNMUTE = "dev.herdertower.phone.UNMUTE"
+
+        /** How the connection is, in a notification's line (this one's, and the connection service's). */
+        fun describe(link: Link): String = when (link) {
+            is Link.Live -> if (link.voice) "The phone is the tower's voice" else "Connected"
+            is Link.Connecting -> link.failing?.let { "Reconnecting…" } ?: "Connecting…"
+            is Link.Retrying -> "Reconnecting in ${link.seconds} s"
+            is Link.Offline -> "The Mac is offline"
+            is Link.Revoked -> "Not paired any more. Open the app to pair again."
+            is Link.CertificateChanged -> "The tower's certificate changed. Open the app."
+            Link.Idle, Link.Unpaired -> "Not connected"
+        }
 
         fun micGranted(c: Context) = ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 

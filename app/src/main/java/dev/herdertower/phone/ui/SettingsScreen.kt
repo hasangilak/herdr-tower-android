@@ -125,9 +125,17 @@ object SettingsModel {
         else "Replies to what you send play here while the app is open (or for 2 minutes after you send); the Mac stays silent for them."
 
     /** "Phone is the voice" off or on. */
-    fun voiceWords(on: Boolean): String =
+    fun voiceWords(on: Boolean, stayConnected: Boolean = false): String =
         if (on) "Everything the tower says plays here, also with the screen off, and decisions notify at once. The Mac stays silent."
+        else if (stayConnected) "Off: the Mac speaks. The phone stays connected in the background, so decisions still notify at once."
         else "Off: with the app closed the phone doesn't hear the Mac. It looks for a new decision every 15 minutes, so one notifies within that."
+
+    /** What staying connected does, under its switch. */
+    fun stayWords(on: Boolean, voice: Boolean): String = when {
+        voice -> "The voice keeps the connection open already (its own notification)."
+        on -> "The connection to the tower stays open with the app in the background, so decisions notify the moment they come and the app opens already connected. A quiet notification shows while it does."
+        else -> "Off: Android closes the connection a few seconds after you leave the app. It opens again when you come back, and decisions are looked for every 15 minutes."
+    }
 }
 
 /** A section of the settings: a card with its heading. */
@@ -159,6 +167,7 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
     val perms = rememberPermissions()
     val state by session.state.collectAsStateWithLifecycle()
     val voiceOn by session.voiceOn.collectAsStateWithLifecycle()
+    val stayConnected by session.stayConnected.collectAsStateWithLifecycle()
     val creds by session.credentials.collectAsStateWithLifecycle()
     val name by session.towerName.collectAsStateWithLifecycle()
     val route by session.audioRoute.collectAsStateWithLifecycle()
@@ -208,9 +217,24 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
                 }
             }
 
+            Section("Stay connected") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Words(SettingsModel.stayWords(stayConnected, voiceOn)) }
+                    Switch(
+                        stayConnected, { session.setStayConnected(it) }, Modifier.padding(start = 12.dp).semantics { contentDescription = "Stay connected in the background" },
+                        enabled = !voiceOn,
+                        colors = SwitchDefaults.colors(checkedTrackColor = tc.decision, checkedThumbColor = tc.onDecision),
+                    )
+                }
+                val power = context.getSystemService(android.os.PowerManager::class.java)
+                if (stayConnected && !voiceOn && power != null && !power.isIgnoringBatteryOptimizations(context.packageName)) {
+                    TextButton(onClick = { openAppSettings(context) }) { Text("Keep it running in the background: Battery, then Unrestricted", color = tc.text) }
+                }
+            }
+
             Section("Phone is the voice") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Words(SettingsModel.voiceWords(voiceOn)) }
+                    Column(Modifier.weight(1f)) { Words(SettingsModel.voiceWords(voiceOn, stayConnected)) }
                     Switch(
                         voiceOn, { setVoice(it, session, perms, context) }, Modifier.padding(start = 12.dp).semantics { contentDescription = "Phone is the voice" },
                         colors = SwitchDefaults.colors(checkedTrackColor = tc.decision, checkedThumbColor = tc.onDecision),

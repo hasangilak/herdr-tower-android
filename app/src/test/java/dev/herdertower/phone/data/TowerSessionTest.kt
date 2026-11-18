@@ -238,6 +238,36 @@ class TowerSessionTest {
         assertEquals("no connecting or retrying shown: $seen", emptyList<Link>(), notLive(seen))
     }
 
+    /** Held by the connection service: the feed stays open off screen long past the keep, the same stream throughout. */
+    @Test fun theConnectionServiceHoldsTheFeedOpenOffScreen() {
+        val s = session(voice = false, timing = StreamTiming(keepMs = 300))
+        s.setForeground(true)
+        until(what = "live") { s.link.value == Link.Live(false) }
+        s.setHeld(true)
+        s.setForeground(false)
+        Thread.sleep(1_500)
+        assertEquals("still open well past the keep", Link.Live(false), s.link.value)
+        assertEquals(1, streams.size)
+        // The service stops (turned off) with the app away: past the keep, the feed closes.
+        s.setHeld(false)
+        until(what = "idle once the service stopped") { s.link.value == Link.Idle }
+    }
+
+    /** Held off screen, a dropped stream opens again there (no waiting for the app), quietly. */
+    @Test fun aHeldStreamThatDropsOffScreenOpensAgainThere() {
+        answers = listOf({ shortStream() }, { stream(hello(), state(muted = false)) })
+        val s = session(voice = false, timing = StreamTiming(keepMs = 300, minLiveMs = 300))
+        s.setHeld(true)
+        s.setForeground(true)
+        until(what = "live") { s.link.value == Link.Live(false) }
+        s.setForeground(false)
+        val seen = watch(s)
+        until(what = "the second stream, off screen") { streams.size == 2 }
+        until(what = "live again") { s.link.value == Link.Live(false) }
+        assertTrue("never idle: $seen", Link.Idle !in seen)
+        assertEquals("no connecting or retrying shown: $seen", emptyList<Link>(), notLive(seen))
+    }
+
     /** On screen, a stream that was live a while and drops opens again at once: no backoff, no retry card. */
     @Test fun aLiveStreamThatDropsOpensAgainAtOnce() {
         answers = listOf(
