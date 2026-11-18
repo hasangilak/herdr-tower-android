@@ -56,8 +56,10 @@ class TowerClient(
 
     private val http: OkHttpClient = base.newBuilder()
         // Calls are queued on OkHttp's dispatcher (so they can be cancelled); the tower serves one request per
-        // connection, and a reconnect asks for several things at once: don't hold them to OkHttp's 5 per host.
-        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 32; maxRequestsPerHost = 16 })
+        // connection and takes at most 8 at once from one address (MAX_PER_IP): a reconnect asks for many things at
+        // once, and past that the tower refuses them (they failed as unreachable). The stream holds one, a probe may
+        // need another: 6 at a time, the rest wait their turn.
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 32; maxRequestsPerHost = MAX_PER_TOWER })
         .sslSocketFactory(trust.sslContext().socketFactory, trust)
         .hostnameVerifier(PinnedTrustManager.ANY_HOST)
         // The tower speaks HTTP/1.1 only.
@@ -560,6 +562,9 @@ class TowerClient(
         private fun closeOffMain(r: Response) {
             Dispatchers.IO.asExecutor().execute { runCatching { r.close() } }
         }
+
+        /** Calls open at once to the tower: its limit per address (8) less the stream and a probe. */
+        const val MAX_PER_TOWER = 6
 
         val JSON = "application/json; charset=utf-8".toMediaType()
         val WAV = "audio/wav".toMediaType()
