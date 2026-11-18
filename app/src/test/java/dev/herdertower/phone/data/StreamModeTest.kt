@@ -2,6 +2,7 @@ package dev.herdertower.phone.data
 
 import dev.herdertower.phone.data.TowerSession.StreamMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StreamModeTest {
@@ -16,6 +17,29 @@ class StreamModeTest {
         assertEquals(StreamMode.Panel, TowerSession.streamMode(voice = false, foreground = true, lingering = false))
         assertEquals(StreamMode.Panel, TowerSession.streamMode(voice = false, foreground = false, lingering = true))
         assertEquals(StreamMode.Idle, TowerSession.streamMode(voice = false, foreground = false, lingering = false))
+    }
+
+    /** What a drop does: off screen the panel's feed stops (no retrying while away); on screen a stream live a while reopens at once. */
+    @Test fun aDropOffScreenStopsAndALiveOneReopensAtOnce() {
+        val drop = TowerSession::afterDrop
+        // Off screen, held only because the app just left: stop, whatever it was.
+        assertEquals(TowerSession.Drop.StopInBackground, drop(false, false, false, 60_000L, TowerSession.MIN_LIVE_MS))
+        assertEquals(TowerSession.Drop.StopInBackground, drop(false, false, false, null, TowerSession.MIN_LIVE_MS))
+        // The voice, or a reply awaited, keeps trying off screen: it reopens at once when it had been live a while.
+        assertEquals(TowerSession.Drop.AtOnce, drop(true, false, false, 60_000L, TowerSession.MIN_LIVE_MS))
+        assertEquals(TowerSession.Drop.AtOnce, drop(false, false, true, 60_000L, TowerSession.MIN_LIVE_MS))
+        // On screen: live a while, at once; never got through, or dropped right after hello, the backoff (no tight loop).
+        assertEquals(TowerSession.Drop.AtOnce, drop(false, true, false, TowerSession.MIN_LIVE_MS, TowerSession.MIN_LIVE_MS))
+        assertEquals(TowerSession.Drop.Backoff, drop(false, true, false, TowerSession.MIN_LIVE_MS - 1, TowerSession.MIN_LIVE_MS))
+        assertEquals(TowerSession.Drop.Backoff, drop(false, true, false, null, TowerSession.MIN_LIVE_MS))
+    }
+
+    /** The keep and the checks fit the tower's pings (every 10 s) and its stuck-stream limit (30 s). */
+    @Test fun theTimingsFitTheTowersPings() {
+        assertTrue("a healthy stream pings within the silence allowed", TowerSession.STALE_MS > 10_000)
+        assertTrue("a dead one is found before the read timeout (22 s)", TowerSession.STALE_MS < 22_000)
+        assertTrue("a few minutes away keeps the stream", TowerSession.BACKGROUND_KEEP_MS >= 3 * 60_000)
+        assertTrue("the check waits less than the grace", TowerSession.RESUME_CHECK_MS < TowerSession.RESUME_GRACE_MS)
     }
 
     /** The Mac off: the phone stops trying after the window, never before its tries, and a brief drop never gets there. */

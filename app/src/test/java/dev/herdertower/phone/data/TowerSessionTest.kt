@@ -134,11 +134,11 @@ class TowerSessionTest {
             .build()
     }
 
-    private fun session(voice: Boolean = false, giveUpMs: Long = TowerSession.GIVE_UP_MS, giveUpTries: Int = TowerSession.GIVE_UP_TRIES, settings: Settings? = null): TowerSession {
+    private fun session(voice: Boolean = false, giveUpMs: Long = TowerSession.GIVE_UP_MS, giveUpTries: Int = TowerSession.GIVE_UP_TRIES, settings: Settings? = null, timing: StreamTiming = StreamTiming()): TowerSession {
         val creds = Credentials(server.hostName, server.port, fp, "htk_test", "d_test", "test phone")
         val s = TowerSession(
             FakeContext(), FakeStore(creds), settings ?: Settings(FakeContext()).also { it.voice = voice; it.towerName = "Test Mac" },
-            giveUpMs = giveUpMs, giveUpTries = giveUpTries,
+            giveUpMs = giveUpMs, giveUpTries = giveUpTries, timing = timing,
         )
         sessions += s
         return s
@@ -166,15 +166,120 @@ class TowerSessionTest {
         assertEquals(Link.Live(true), s.link.value)
     }
 
-    @Test fun thePanelFeedClosesInTheBackgroundAndOpensAgain() {
-        val s = session(voice = false)
+    /** A stream that opens, pings for about a second, and ends (the tower closed it). */
+    private fun shortStream(): MockResponse = MockResponse.Builder()
+        .addHeader("Content-Type", "text/event-stream")
+        .body(hello() + state(muted = false) + ": ping\n\n".repeat(200))
+        .throttleBody(100, 50, TimeUnit.MILLISECONDS)
+        .build()
+
+    /** Every state the link goes through from now on (a quiet open is brief: polling could miss it). */
+    private fun watch(s: TowerSession): CopyOnWriteArrayList<Link> {
+        val seen = CopyOnWriteArrayList<Link>()
+        s.scope.launch { s.link.collect { seen += it } }
+        return seen
+    }
+
+    /** What the user would see as "not connected": anything but live (and the calm idle while away). */
+    private fun notLive(seen: List<Link>) = seen.filter { it !is Link.Live && it != Link.Idle }
+
+    /** Switching to another app and back: the same stream, never dropped, never a reconnect. */
+    @Test fun thePanelFeedStaysOpenWhenTheAppGoesToTheBackgroundForAWhile() {
+        val s = session(voice = false, timing = StreamTiming(keepMs = 5_000))
+        s.setForeground(true)
+        until(what = "live") { s.link.value == Link.Live(false) }
+        val seen = watch(s)
+        s.setForeground(false)
+        Thread.sleep(1_500)
+        assertEquals("still open in the background", Link.Live(false), s.link.value)
+        s.setForeground(true)
+        Thread.sleep(TowerSession.RESUME_CHECK_MS + 300)
+        assertEquals("one stream for all of it", 1, streams.size)
+        assertEquals(Link.Live(false), s.link.value)
+        assertEquals("never anything but live: $seen", emptyList<Link>(), seen.filter { it != Link.Live(false) })
+    }
+
+    /** Away longer than the keep: it closes, and coming back opens it again with the app live throughout (no "not connected"). */
+    @Test fun afterTheKeepThePanelFeedClosesAndOpensAgainQuietly() {
+        val s = session(voice = false, timing = StreamTiming(keepMs = 300))
         s.setForeground(true)
         until(what = "live") { s.link.value == Link.Live(false) }
         s.setForeground(false)
-        until(what = "idle") { s.link.value == Link.Idle }
+        until(what = "idle after the keep") { s.link.value == Link.Idle }
+        val seen = watch(s)
         s.setForeground(true)
+        until(what = "live again") { streams.size == 2 && s.link.value == Link.Live(false) }
+        assertEquals("live at once, while it opens: $seen", Link.Live(false, resuming = true), seen.first { it != Link.Idle })
+        assertEquals("no connecting or retrying shown: $seen", emptyList<Link>(), notLive(seen))
+    }
+
+    /**
+     * The kept stream dropped while the app was away (the tower closed it,
+     * the network went): no retrying off screen, and none of it shows; the
+     * app coming back opens it again quietly.
+     */
+    @Test fun aKeptStreamThatDropsInTheBackgroundWaitsForTheAppQuietly() {
+        answers = listOf(
+            { shortStream() },
+            { stream(hello(), state(muted = false)) },
+        )
+        val s = session(voice = false, timing = StreamTiming(keepMs = 30_000))
+        s.setForeground(true)
+        until(what = "live") { s.link.value == Link.Live(false) }
+        s.setForeground(false)
+        // The first stream ends about a second in: off screen, nothing tries again.
+        until(what = "idle once dropped") { s.link.value == Link.Idle }
+        Thread.sleep(2_500)
+        assertEquals("no retry off screen", 1, streams.size)
+        val seen = watch(s)
+        s.setForeground(true)
+        until(what = "live again") { streams.size == 2 && s.link.value == Link.Live(false) }
+        assertEquals(Link.Live(false, resuming = true), seen.first { it != Link.Idle })
+        assertEquals("no connecting or retrying shown: $seen", emptyList<Link>(), notLive(seen))
+    }
+
+    /** On screen, a stream that was live a while and drops opens again at once: no backoff, no retry card. */
+    @Test fun aLiveStreamThatDropsOpensAgainAtOnce() {
+        answers = listOf(
+            { shortStream() },
+            { stream(hello(), state(muted = false)) },
+        )
+        val s = session(voice = false, timing = StreamTiming(minLiveMs = 300))
+        s.setForeground(true)
+        until(what = "live") { s.link.value == Link.Live(false) }
+        val seen = watch(s)
+        until(what = "the second stream") { streams.size == 2 }
+        val gap = streams[1] - streams[0]
         until(what = "live again") { s.link.value == Link.Live(false) }
-        assertEquals(2, streams.size)
+        assertTrue("reopened without the backoff ($gap ms after the first opened, which lasted about 1 s)", gap < 1_800)
+        assertTrue("live while it reopened: $seen", Link.Live(false, resuming = true) in seen)
+        assertEquals("no connecting or retrying shown: $seen", emptyList<Link>(), notLive(seen))
+    }
+
+    /**
+     * Back on screen with the kept stream silent (the phone asleep or Doze
+     * cut it, the tower gone from the other end): it is replaced at once,
+     * not after its read timeout, and the app stays live meanwhile.
+     */
+    @Test fun aSilentKeptStreamIsReplacedOnComingBack() {
+        val first = hello() + state(muted = false)
+        answers = listOf(
+            // Hello and the state, then nothing at all (no pings) for long after.
+            { MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(first + ": ping\n\n").throttleBody(first.length.toLong(), 30, TimeUnit.SECONDS).build() },
+            { stream(hello(), state(muted = false)) },
+        )
+        val s = session(voice = false, timing = StreamTiming(keepMs = 30_000, staleMs = 800))
+        s.setForeground(true)
+        until(what = "live") { s.link.value == Link.Live(false) }
+        s.setForeground(false)
+        Thread.sleep(500)
+        val seen = watch(s)
+        s.setForeground(true)
+        val back = System.currentTimeMillis()
+        until(what = "a new stream") { streams.size == 2 }
+        until(what = "live on it") { s.link.value == Link.Live(false) }
+        assertTrue("replaced soon after coming back (${streams[1] - back} ms)", streams[1] - back < TowerSession.RESUME_CHECK_MS + 1_000)
+        assertEquals("live throughout: $seen", emptyList<Link>(), seen.filter { it !is Link.Live })
     }
 
     @Test fun aRetryAskedForDuringAnAttemptIsKept() {
