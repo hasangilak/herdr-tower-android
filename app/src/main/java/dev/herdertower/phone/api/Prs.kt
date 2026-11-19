@@ -194,6 +194,15 @@ data class MergeRequest(val token: String, val override: Boolean? = null)
 @Serializable
 data class MergeResult(val merged: Boolean = false, val pr: Pr? = null)
 
+/**
+ * "Resolve conflicts" asked (`POST /v1/prs/{owner}/{repo}/{number}/resolve`):
+ * whether its session was [asked] (false: one is on it already, nothing was
+ * sent twice), the tower's [line] ("Being fixed by shop: resolving its
+ * conflicts with dev."), the [fix] and the PR as they are now.
+ */
+@Serializable
+data class PrResolved(val asked: Boolean = false, val line: String? = null, val fix: PrFix? = null, val pr: Pr? = null)
+
 /** The PRs as the app keeps them: by key, the freshest copy of each. */
 object PrsApi {
     /**
@@ -226,6 +235,13 @@ object PrsApi {
         pr.mergeState == "behind" -> "behind"
         else -> null
     }
+
+    /**
+     * Whether the merge sheet offers "Resolve conflicts" ("Bring up to date"
+     * when it is only behind): it conflicts with its base or is behind it,
+     * and no session is on it (no fix, or one that came back to the user).
+     */
+    fun resolvable(pr: Pr): Boolean = trouble(pr) != null && (pr.fix == null || pr.fix.back != null)
 
     /** Its session is fixing it now (asked, not back with the user): the tower's, not the user's, until it merges cleanly. */
     fun fixing(pr: Pr): Boolean = pr.open && !pr.draft && pr.fix != null && pr.fix.back == null &&

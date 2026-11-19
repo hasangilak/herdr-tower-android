@@ -354,6 +354,15 @@ class TowerClient(
     suspend fun merge(ref: PrRef, token: String, override: Boolean = false): MergeResult =
         post(MergeResult.serializer(), json(MergeRequest.serializer(), MergeRequest(token, override.takeIf { it })), "prs", ref.owner, ref.repo, ref.number.toString(), "merge")
 
+    /**
+     * "Resolve conflicts": the PR's session (else another of its space in its
+     * repo, else a new one) is asked through the queue to merge the latest
+     * base in, resolve the conflicts, re-run its checks and push. It never
+     * merges. `409 not_resolvable`: nothing to resolve, or nobody to ask.
+     */
+    suspend fun resolvePr(ref: PrRef): PrResolved =
+        post(PrResolved.serializer(), "{}".toRequestBody(JSON), "prs", ref.owner, ref.repo, ref.number.toString(), "resolve")
+
     // Quiet Tower (herder-tower docs/quiet-tower.md, "Step 11: the phone")
 
     /** `GET /v1/decisions`: the main queue in order (muted spaces left out), or one [space]'s own (muted or not). */

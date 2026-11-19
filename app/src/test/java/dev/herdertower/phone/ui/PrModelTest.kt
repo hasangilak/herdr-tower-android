@@ -158,4 +158,32 @@ class PrModelTest {
         assertTrue(PrModel.isProd("Main"))
         assertFalse(PrModel.isProd("dev"))
     }
+
+    /**
+     * "Resolve conflicts" on the merge sheet, in place of the greyed-out
+     * Merge: a PR that conflicts with its base ("Bring up to date" when only
+     * behind it), the merge blocked, a tower with the action, nobody on it.
+     */
+    @Test fun aConflictingPrOffersResolveConflicts() {
+        val pr = Pr(key = "o/app#412", repo = "o/app", number = 412, base = "dev", state = "open", mergeable = "conflicting")
+        assertEquals("Resolve conflicts", PrModel.resolveOffer(pr, blocked = true, supported = true, step = null))
+        assertEquals("Bring up to date", PrModel.resolveOffer(pr.copy(mergeable = "mergeable", mergeState = "behind"), blocked = true, supported = true, step = null))
+        assertNull("merges cleanly", PrModel.resolveOffer(pr.copy(mergeable = "mergeable"), blocked = true, supported = true, step = null))
+        assertNull("not blocked", PrModel.resolveOffer(pr, blocked = false, supported = true, step = null))
+        assertNull("a tower without it", PrModel.resolveOffer(pr, blocked = true, supported = false, step = null))
+        assertNull("asked already from here", PrModel.resolveOffer(pr, blocked = true, supported = true, step = ResolveStep.Asked("x")))
+        assertEquals("while it is being asked: the button stays (it says so)", "Resolve conflicts", PrModel.resolveOffer(pr, blocked = true, supported = true, step = ResolveStep.Asking))
+        val fix = dev.herdertower.phone.api.PrFix(what = "conflicts", to = "t1", toName = "shop", askedMs = 5)
+        assertNull("its session is on it", PrModel.resolveOffer(pr.copy(fix = fix), blocked = true, supported = true, step = null))
+        assertEquals("came back to the user: offered again", "Resolve conflicts", PrModel.resolveOffer(pr.copy(fix = fix.copy(back = "it couldn't")), blocked = true, supported = true, step = null))
+        assertNull("a draft", PrModel.resolveOffer(pr.copy(draft = true), blocked = true, supported = true, step = null))
+
+        // What it says once asked: the tower's line, else ours.
+        val r = dev.herdertower.phone.api.PrResolved(asked = true, line = "Being fixed by shop: resolving its conflicts with dev.", fix = fix)
+        assertEquals("Being fixed by shop: resolving its conflicts with dev.", PrModel.resolvedLine(r, pr))
+        assertEquals("Asked shop to resolve its conflicts with dev. It's yours to merge once it merges cleanly.", PrModel.resolvedLine(r.copy(line = null), pr))
+        assertEquals("shop is on it already: nothing was sent twice.", PrModel.resolvedLine(r.copy(asked = false, line = null), pr))
+        assertEquals("Couldn't ask for it: no conflicts GitHub knows of.", PrModel.resolveFailed(TowerApiException(409, "not_resolvable", "no conflicts GitHub knows of")))
+        assertEquals("Being fixed by shop: resolving its conflicts with dev.", PrModel.fixLine(pr.copy(fix = fix)))
+    }
 }

@@ -743,6 +743,7 @@ class TowerSession(
                         _impactSupported.value = ev.hello.impact
                         _releasesSupported.value = ev.hello.releases
                         _mergeChainSupported.value = ev.hello.mergeChain
+                        _resolveSupported.value = ev.hello.resolve
                         _progressSupported.value = ev.hello.progress
                         _scoringSupported.value = ev.hello.scoring
                         _pairingSupported.value = ev.hello.pairing
@@ -1355,6 +1356,10 @@ class TowerSession(
     /** Whether the tower takes a merge card's "Merge all" from the phone (else the phone merges each PR itself, in order). */
     val mergeChainSupported: StateFlow<Boolean> = _mergeChainSupported.asStateFlow()
 
+    private val _resolveSupported = MutableStateFlow(false)
+    /** Whether the tower has its session resolve a PR's conflicts at the user's word ("Resolve conflicts" on the merge sheet). */
+    val resolveSupported: StateFlow<Boolean> = _resolveSupported.asStateFlow()
+
     /** Hands a merge card's PRs ([keys], in order) to the tower, which merges them one after the other. */
     suspend fun mergeAll(d: Decision, keys: List<String>): Result<dev.herdertower.phone.api.MergeChain> = act { it.mergeAll(d.id, keys) }
 
@@ -1817,6 +1822,21 @@ class TowerSession(
     suspend fun confirmMerge(ref: PrRef): Result<MergeConfirm> =
         act { it.confirmMerge(ref) }.onSuccess { if (it.pr.id.isNotBlank()) setPrs(listOf(it.pr)) }
 
+    /**
+     * "Resolve conflicts" on [ref]: its session is asked to resolve them
+     * (never to merge). The PR's copy here carries the fix at once, so its
+     * chip and its card say "Being fixed by …" before the next `pr` event.
+     */
+    suspend fun resolveConflicts(ref: PrRef): Result<dev.herdertower.phone.api.PrResolved> =
+        act { it.resolvePr(ref) }.onSuccess { r ->
+            val now = r.pr?.takeIf { it.id.isNotBlank() } ?: _prs.value[ref.key]
+            if (now != null) {
+                val fixed = if (r.fix != null) now.copy(fix = r.fix) else now
+                _prs.value = _prs.value + (fixed.id.ifBlank { ref.key } to fixed)
+                deriveDecisions()
+            }
+        }
+
     /** Step two: merges with the token from [confirmMerge]; [override] after the user's second yes to failing checks. */
     suspend fun merge(ref: PrRef, token: String, override: Boolean = false): Result<MergeResult> =
         act { it.merge(ref, token, override) }.onSuccess { r -> r.pr?.let { setPrs(listOf(it)) } }
@@ -2206,6 +2226,7 @@ class TowerSession(
         _impactSupported.value = false
         _releasesSupported.value = false
         _mergeChainSupported.value = false
+        _resolveSupported.value = false
         _progressSupported.value = false
         _scoringSupported.value = false
         _ruleOffers.value = emptyList()

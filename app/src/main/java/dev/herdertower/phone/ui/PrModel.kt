@@ -48,6 +48,32 @@ object PrModel {
         return "Being fixed by $who: $doing."
     }
 
+    /**
+     * What the merge sheet's button says in place of the greyed-out Merge,
+     * or null when it isn't offered: "Resolve conflicts" for a PR that
+     * conflicts with its base, "Bring up to date" for one only behind it;
+     * when the merge is [blocked], the tower has the action ([supported]),
+     * no session is on it, and it wasn't just asked from here ([step]).
+     */
+    fun resolveOffer(pr: Pr, blocked: Boolean, supported: Boolean, step: ResolveStep?): String? {
+        if (!blocked || !supported || step is ResolveStep.Asked || !dev.herdertower.phone.api.PrsApi.resolvable(pr)) return null
+        return if (trouble(pr) == "behind") "Bring up to date" else "Resolve conflicts"
+    }
+
+    /** After the tap: the tower's line ("Being fixed by shop: resolving its conflicts with dev."), else one of ours; "already" when a session was on it. */
+    fun resolvedLine(r: dev.herdertower.phone.api.PrResolved, pr: Pr): String {
+        r.line?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val who = r.fix?.toName?.ifBlank { r.fix.to }?.ifBlank { null } ?: "its session"
+        val base = pr.base.ifBlank { "its base" }
+        return if (r.asked) "Asked $who to resolve its conflicts with $base. It's yours to merge once it merges cleanly."
+        else "$who is on it already: nothing was sent twice."
+    }
+
+    /** Why it couldn't be asked: the tower's words (409 not_resolvable says which), else what went wrong. */
+    fun resolveFailed(e: Throwable): String =
+        if (e is dev.herdertower.phone.api.TowerApiException && e.code == "not_resolvable") "Couldn't ask for it: ${e.message.orEmpty().trimEnd('.')}."
+        else "Couldn't ask for it: ${dev.herdertower.phone.data.TowerSession.describe(e)}"
+
     /** Ready for the user's merge: open, not a draft, its review over, nothing its session is fixing. */
     fun readyForUser(pr: Pr): Boolean = dev.herdertower.phone.api.PrsApi.readyForUser(pr)
 

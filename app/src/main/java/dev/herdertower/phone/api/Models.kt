@@ -407,6 +407,9 @@ data class StreamHello(
 
     /** "Merge all N" from the phone: the tower merges a card's PRs in order (`/v1/decisions/{id}/merge-all`). */
     val mergeChain: Boolean get() = features.orEmpty().contains("merge_chain")
+
+    /** "Resolve conflicts" on a PR's merge sheet: its session merges the base in and resolves them (`/v1/prs/{…}/resolve`). */
+    val resolve: Boolean get() = features.orEmpty().contains("resolve")
 }
 
 /** A screenshot a session sent to the tower (`GET /v1/screenshots`). */

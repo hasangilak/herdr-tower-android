@@ -537,6 +537,31 @@ class TowerSessionTest {
         )
     }
 
+    /** "Resolve conflicts": `{}` to the PR's resolve route; its copy here carries the fix at once ("Being fixed by …" on its chip and card). */
+    @Test fun resolvingConflictsAsksItsSessionAndThePrSaysSo() = runBlocking {
+        val conflicting = pr(checked = 10).replace(""""mergeable":"mergeable"""", """"mergeable":"conflicting"""")
+        prAnswer = { r ->
+            when {
+                r.url.encodedPath == "/v1/prs" -> json("""{"prs":[$conflicting]}""")
+                r.url.encodedPath.endsWith("/resolve") -> json("""{"asked":true,"line":"Being fixed by shop: resolving its conflicts with main.","fix":{"what":"conflicts","to":"t58","to_name":"shop","asked_ms":20,"tries":1,"back":null},"pr":$conflicting}""")
+                else -> json("{}", 404)
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the list") { s.prs.value.isNotEmpty() }
+        val before = s.prs.value.getValue("o/app#12")
+        assertTrue(dev.herdertower.phone.api.PrsApi.resolvable(before))
+        val r = s.resolveConflicts(before.ref!!).getOrThrow()
+        assertTrue(r.asked)
+        assertEquals(listOf("POST /v1/prs/o/app/12/resolve {}"), prCalls.filter { it.startsWith("POST") })
+        val after = s.prs.value.getValue("o/app#12")
+        assertEquals("shop", after.fix?.toName)
+        assertTrue("its session is on it: no Resolve offered again", dev.herdertower.phone.api.PrsApi.fixing(after))
+        assertFalse(dev.herdertower.phone.api.PrsApi.resolvable(after))
+        assertEquals("Being fixed by shop: resolving its conflicts with main.", dev.herdertower.phone.ui.PrModel.fixLine(after))
+    }
+
     @Test fun aTowerWithoutPrsShowsNone() {
         val s = session(voice = false)
         s.setForeground(true)
