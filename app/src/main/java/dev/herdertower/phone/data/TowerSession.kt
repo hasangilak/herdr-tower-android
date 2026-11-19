@@ -2275,9 +2275,9 @@ class TowerSession(
         const val RESUME_CHECK_MS = 1_500L
         /** A stream silent this long is dead: the tower pings every 10 s. */
         const val STALE_MS = 15_000L
-        /** A stream live at least this long that drops is opened again at once (a shorter one backs off: no tight loop). */
         /** A note the tower's event already carries: the same words, sent within this of the phone's. */
         const val NOTE_SAME_MS = 60_000L
+        /** A stream live at least this long that drops is opened again at once (a shorter one backs off: no tight loop). */
         const val MIN_LIVE_MS = 10_000L
 
         /**
