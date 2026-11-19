@@ -369,10 +369,29 @@ def prs_route(h, method, seg, dev, b):
     if len(seg) == 4 and method == "GET":
         return h.send(200, {"pr": pr_view(p)})
     if seg[4:] == ["confirm"] and method == "POST":
+        if p.pop("conflicts_on_look", False):
+            p["mergeable"] = "conflicting"
         tok = secrets.token_hex(12)
         PR_TOKENS[tok] = (dev["id"], key, p["head_sha"], now() + 2 * MIN)
         g = pr_gate(p)
         return h.send(200, {"token": tok, "expires_ms": now() + 2 * MIN, "pr": pr_view(p), "method": "squash", **g})
+    if seg[4:] == ["resolve"] and method == "POST":
+        # The user's "Resolve conflicts": its session is asked; some seconds on it pushes the fix and GitHub says it merges cleanly.
+        if p["state"] != "open" or p["mergeable"] != "conflicting":
+            return h.err(409, "not_resolvable", f"PR #{p['number']} has no conflicts GitHub knows of")
+        f = p.get("fix")
+        if f and not f.get("back"):
+            return h.send(200, {"asked": False, "line": f"Being fixed by {p['name']}: resolving its conflicts with {p['base']}.", "fix": f, "pr": pr_view(p)})
+        p["fix"] = {"what": "conflicts", "to": p["session"], "to_name": p["name"], "asked_ms": now(), "tries": (f or {}).get("tries", 0) + 1, "back": None}
+        print(f"PR {key}: {p['session']} asked to resolve its conflicts with {p['base']}", flush=True)
+        pr_changed(key, "update")
+
+        def fixed():
+            time.sleep(int(os.environ.get("FAKE_RESOLVE_S", "40")))
+            p.update(mergeable="mergeable", fix=None, checked_ms=now())
+            pr_changed(key, "update")
+        threading.Thread(target=fixed, daemon=True).start()
+        return h.send(200, {"asked": True, "line": f"Being fixed by {p['name']}: resolving its conflicts with {p['base']}.", "fix": p["fix"], "pr": pr_view(p)})
     if seg[4:] == ["merge"] and method == "POST":
         d = json.loads(b or b"{}")
         t = PR_TOKENS.pop(d.get("token", ""), None)
@@ -1185,7 +1204,8 @@ def quiet_world():
     ]
     PRS.clear()
     for pr in [
-        _pr("example/mediaroom", 1273, "feat: voice clips for the Ingest tour", "dev", "ingest-clips", [("CI / build", True), ("CI / test", True)], "s5", "mediaroom", "isa", 33, waiting=True),
+        # Clean in the list, conflicting once the merge sheet asks GitHub: "Resolve conflicts".
+        dict(_pr("example/mediaroom", 1273, "feat: voice clips for the Ingest tour", "dev", "ingest-clips", [("CI / build", True), ("CI / test", True)], "s5", "mediaroom", "isa", 33, waiting=True), conflicts_on_look=True),
         _pr("example/mediaroom", 1277, "release: the Ingest tour with its voice clips", "main", "dev", [("CI / build", True), ("CI / test", True), ("e2e", True)], "s5", "mediaroom", "isa", 31, waiting=True),
         _pr("example/landing", 42, "feat: the microscope drawing, variant B", "dev", "drawing-microscope-b", [("CI / build", True), ("CI / test", True)],
             "s6", "landing", "industrial-landing-page", 40, state="merged", merged_by="tower"),
@@ -2082,7 +2102,7 @@ class H(BaseHTTPRequestHandler):
             nv = network_view() if QUIET[0] else {}
             nv.pop("tailscale", None)
             return self.send(200, {"token": tok, "device": {"id": dev["id"], "name": dev["name"]}, "fingerprint": FP, "api": 1, "repaired": bool(old),
-                                   **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring"], **nv} if QUIET[0] else {})})
+                                   **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring", "resolve"], **nv} if QUIET[0] else {})})
         dev = self.device()
         if dev is None:
             return self.err(401, "unauthorized", "unknown token")
@@ -2102,7 +2122,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, network_view())
             if seg == ["hello"]:
                 return self.send(200, {"api": 1, "tower": "fake", "device": dev, "voice": "af_bella", "phone_is_voice": any(v for _, v in SUBS), "audio_route": ROUTE.get(dev["id"], "phone"),
-                                       **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring"]} if QUIET[0] else {})})
+                                       **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring", "resolve"]} if QUIET[0] else {})})
             if seg == ["device", "audio"]:
                 return self.send(200, {"route": ROUTE.get(dev["id"], "phone")})
             if seg == ["audio"]:
@@ -2264,7 +2284,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
-            out("hello", {"api": 1, "device": dev["id"], "voice": voice, **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring"], **network_view()} if QUIET[0] else {})})
+            out("hello", {"api": 1, "device": dev["id"], "voice": voice, **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring", "resolve"], **network_view()} if QUIET[0] else {})})
             out("state", STATE)
             if QUIET[0]:
                 # Right after the first state: the whole open list (a muted space's marked), then the missions.
