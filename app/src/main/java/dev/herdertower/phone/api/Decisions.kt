@@ -113,7 +113,12 @@ data class Decision(
     /** On hold: under On hold only, never counted. */
     val held: Boolean get() = hold != null
 
-    /** Held by the tower itself (a merge raise waiting for its PR's merge card): it comes back by itself, not by the user. */
+    /**
+     * Held by the tower itself (a merge raise waiting for its PR's merge
+     * card): it comes back by itself, not by the user. Only towers from
+     * 24c1c47 to before ecc2264 list these under on_hold; from ecc2264 on the
+     * merge card is the only card the user sees, so none come.
+     */
     val heldByTower: Boolean get() = hold?.by == "tower"
 
     /** It can be answered now. */
