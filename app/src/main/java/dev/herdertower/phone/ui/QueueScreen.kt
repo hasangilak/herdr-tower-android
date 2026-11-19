@@ -108,7 +108,12 @@ fun QueueScreen(
             }
             if (rest.isNotEmpty()) {
                 item(key = "more") { SectionLabel("${rest.size} more waiting") }
-                items(rest, key = { "r" + it.id }) { d -> DecisionRow(d, now, onClick = { picked = d.id }) }
+                // By space, with a count, when they come from more than one; in the queue's order within each.
+                DecisionModel.bySpace(rest).forEach { (space, group) ->
+                    val grouped = space.isNotEmpty() || group.size < rest.size
+                    if (grouped) item(key = "s:$space") { SpaceHead(space, group.size) }
+                    items(group, key = { "r" + it.id }) { d -> DecisionRow(d, now, onClick = { picked = d.id }, withSpace = !grouped) }
+                }
             }
             // On hold: still open and still the user's, but off the queue and every count, until it changes.
             if (onHold.isNotEmpty()) {
