@@ -116,6 +116,24 @@ class DecisionsTest {
         assertEquals(emptyList<PrNote>(), TowerJson.decodeFromString(Decision.serializer(), """{"id":"d2","kind":"merge"}""").notes)
     }
 
+    /** The tower from 24c1c47: a short title with the whole in title_full, asked again, a count, and the tower's own hold. */
+    @Test fun readsTheQueueReviewsFields() {
+        val d = TowerJson.decodeFromString(Decision.serializer(), """{"id":"d1","kind":"choice","title":"Roll it out to 10% first?","title_full":"Roll it out to 10% first? The flag is ready.",""" +
+            """"detail":"The flag is ready.\n\nflag: checkout_v2","count":2,"again":{"why":"Asked again: you answered \"10% first\"","at_ms":7000},""" +
+            """"options":[{"label":"Everyone","pick":false},{"label":"10% first","pick":true},{"label":"Monday","pick":false}]}""")
+        assertEquals("Roll it out to 10% first?", d.title)
+        assertEquals("Roll it out to 10% first? The flag is ready.", d.titleFull)
+        assertEquals(2, d.count)
+        assertEquals(DecisionBack("Asked again: you answered \"10% first\"", 7000), d.again)
+        assertEquals("the pick first, the rest as given", listOf(1, 0, 2), DecisionsApi.answerOrder(d))
+        assertEquals("a merge keeps its order", listOf(0, 1, 2), DecisionsApi.answerOrder(d.copy(kind = "merge")))
+        assertEquals(listOf(0, 1), DecisionsApi.answerOrder(d.copy(options = listOf(DecisionOption("A"), DecisionOption("B")))))
+        val raise = TowerJson.decodeFromString(Decision.serializer(), """{"id":"d2","kind":"raised","hold":{"reason":"until its PR's merge card: the merge is asked there","by":"tower","since_ms":1}}""")
+        assertTrue(raise.held && raise.heldByTower)
+        assertFalse(d.heldByTower)
+        assertEquals(null, d.copy(again = null).again)
+    }
+
     @Test fun whatWaitsAndForHowLong() {
         val now = 100 * 60_000L
         assertEquals("3 sessions wait", DecisionsApi.stake(Decision(waiting = 3)))

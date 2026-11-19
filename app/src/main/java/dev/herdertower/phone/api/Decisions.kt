@@ -77,7 +77,10 @@ data class Decision(
     val sessions: List<DecisionSession> = emptyList(),
     /** How many sessions are blocked on it now; 0: nothing is blocked. */
     val waiting: Int = 0,
+    /** The decision itself, short (at most about 110 characters): shown whole, never cut here. A long one's rest leads [detail]. */
     val title: String = "",
+    /** The whole title, as asked (a tower from 24c1c47 on; null before). */
+    @SerialName("title_full") val titleFull: String? = null,
     val why: String = "",
     val options: List<DecisionOption> = emptyList(),
     /** The tower's pick: an option's label. */
@@ -100,6 +103,8 @@ data class Decision(
     val hold: DecisionHold? = null,
     /** Back from hold: why it came back (it stays on the card until it is answered or held again). */
     val back: DecisionBack? = null,
+    /** The same card asked again minutes after it closed (the same id): why ("Asked again: you answered …") and when. */
+    val again: DecisionBack? = null,
     /** A merge card's: what the user asked to have added to its PRs, as sent to their sessions, oldest first (the card stays open). */
     val notes: List<PrNote> = emptyList(),
     /** Why the last answer from this phone didn't go in (never from the tower). */
@@ -107,6 +112,14 @@ data class Decision(
 ) {
     /** On hold: under On hold only, never counted. */
     val held: Boolean get() = hold != null
+
+    /**
+     * Held by the tower itself (a merge raise waiting for its PR's merge
+     * card): it comes back by itself, not by the user. Only towers from
+     * 24c1c47 to before ecc2264 list these under on_hold; from ecc2264 on the
+     * merge card is the only card the user sees, so none come.
+     */
+    val heldByTower: Boolean get() = hold?.by == "tower"
 
     /** It can be answered now. */
     val open: Boolean get() = state == "open"
@@ -199,6 +212,18 @@ object DecisionsApi {
     const val LEGACY = "legacy-"
     const val LEGACY_QUESTION = "legacy-q:"
     const val LEGACY_MERGE = "legacy-m:"
+
+    /**
+     * The order a card's answers show in (on the card and as a notification's
+     * actions), as indexes into its options: the tower's pick first, the rest
+     * as given. A merge keeps its order (one answer per PR, in merge order).
+     */
+    fun answerOrder(d: Decision): List<Int> {
+        val all = d.options.indices.toList()
+        if (d.kind == "merge") return all
+        val pick = all.firstOrNull { d.options[it].pick } ?: return all
+        return listOf(pick) + all.filter { it != pick }
+    }
 
     /** `{"choice": 1}`. */
     fun choiceBody(index: Int): String = buildJsonObject { put("choice", index) }.toString()

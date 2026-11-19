@@ -28,6 +28,7 @@ class DecisionNoticesTest {
         val posted = mutableListOf<String>()
         val cancelled = mutableListOf<String>()
         val failed = mutableListOf<String>()
+        val updated = mutableListOf<String>()
         /** The notifications showing, as the system would list them. */
         val showing = linkedSetOf<String>()
         override fun post(d: Decision) {
@@ -39,6 +40,9 @@ class DecisionNoticesTest {
             showing -= id
         }
         override fun active(): Set<String> = showing.toSet()
+        override fun update(d: Decision) {
+            updated += "${d.id}:${d.count}"
+        }
         override fun failed(d: Decision, why: String) {
             failed += "${d.id}: $why"
             showing += d.id
@@ -63,6 +67,38 @@ class DecisionNoticesTest {
         n.follow(listOf(d("d1", count = 3)), background = true)
         n.follow(listOf(d("d1", count = 3), d("d2")), background = true)
         assertEquals(listOf("d1", "d2"), out.posted)
+    }
+
+    /**
+     * One notification per card id: a card that changes (its count, its
+     * words, asked again with the same id) replaces its notification
+     * silently, and never alerts again; a new id (or one back from hold) does.
+     */
+    @Test fun aChangedCardReplacesItsNotificationSilently() {
+        val out = Recorded()
+        val n = DecisionNotices({ true }, out, Kept())
+        n.follow(listOf(d("d1")), background = true)
+        n.follow(listOf(d("d1")), background = true)
+        assertEquals("nothing changed: nothing posted again", emptyList<String>(), out.updated)
+        n.follow(listOf(d("d1", count = 2)), background = true)
+        val again = d("d1", count = 3).copy(again = dev.herdertower.phone.api.DecisionBack("Asked again: you answered “Allow once”", 9000))
+        n.follow(listOf(again), background = true)
+        n.follow(listOf(again.copy(title = "Allow d1 on prod?")), background = true)
+        assertEquals(listOf("d1:2", "d1:3", "d1:3"), out.updated)
+        assertEquals("it alerted once only", listOf("d1"), out.posted)
+        // Swiped away: a change doesn't bring it back.
+        out.cancel("d1")
+        n.follow(listOf(again.copy(count = 4)), background = true)
+        assertEquals(3, out.updated.size)
+        // A new id alerts; so does one back from hold.
+        n.follow(listOf(again.copy(count = 4), d("d2")), background = true)
+        n.follow(listOf(d("d3").copy(back = dev.herdertower.phone.api.DecisionBack("PR #829 merged", 5000))), background = true)
+        assertEquals(listOf("d1", "d2", "d3"), out.posted)
+        // Asked again, in its line; and its answers as the card shows them, the pick first.
+        assertEquals("Asked again: you answered “Allow once”", DecisionNotices.line(again))
+        assertEquals("Nothing is blocked · asked 3×", DecisionNotices.line(d("d4", count = 3)))
+        val late = Decision(id = "d5", kind = "choice", options = listOf(DecisionOption("A"), DecisionOption("B", pick = true), DecisionOption("C")))
+        assertEquals(listOf(1 to "B", 0 to "A"), DecisionNotices.actions(late))
     }
 
     @Test fun nothingNotifiesOnScreenOrWithoutPermission() {

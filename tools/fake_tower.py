@@ -1084,11 +1084,33 @@ def quiet_world():
         {"id": "d-db", "key": "raised:sandbox:production-read", "kind": "permission", "space": "sandbox", "sessions": ["s1", "s2", "s3"],
          "title": "Allow one read of the production database", "why": "Production data",
          "detail": "psql $PROD_READONLY -c \"select id, status, updated_at from storefront_drafts limit 200\"",
-         "options": [{"label": "Allow once", "why": "", "pick": True}, {"label": "No", "why": "", "pick": False}], "prs": [], "first_ms": now() - 2 * MIN,
+         "options": [{"label": "Allow once", "why": "", "pick": True}, {"label": "No", "why": "", "pick": False}], "prs": [], "first_ms": now() - 2 * MIN, "count": 3,
          # Risk and confidence (feature scoring): high risk always comes to the user.
          "scores": {"risk": "high", "risk_why": "it reads production data", "floor": "high", "floor_why": "a production database",
                     "confidence": 0.9, "confidence_why": "the brain said 0.90", "brain_confidence": 0.9,
                     "decided": "escalate", "decided_why": "high risk always comes to you", "kind": "sandbox|bash:psql", "line": "risk high · confidence 0.90"}},
+        # The tower's view since 24c1c47: a short title (its first sentence), the rest leading the detail, the whole in title_full;
+        # asked again minutes after it was answered (the same id), twice in all; its pick not the first option.
+        {"id": "d-roll", "key": "question:sandbox:checkout-rollout", "kind": "choice", "space": "sandbox", "sessions": ["s2"],
+         "title": "Roll the new checkout out to 10% of shoppers first, or to everyone at once?",
+         "title_full": "Roll the new checkout out to 10% of shoppers first, or to everyone at once? The flag is ready on both apps, the dashboards "
+                       "watch conversion and errors per variant, and the last rollout this size took two days to settle.",
+         "detail": "The flag is ready on both apps, the dashboards watch conversion and errors per variant, and the last rollout this size took two days to settle."
+                   "\n\nflag: checkout_v2 · dashboards: conversion, errors · rollback: one switch",
+         "why": "Rollout", "count": 2, "again": {"why": "Asked again: you answered \u201c10% first\u201d", "at_ms": now() - 6 * MIN},
+         "options": [{"label": "Everyone at once", "why": "", "pick": False}, {"label": "10% first", "why": "the tower's pick: a smaller blast radius", "pick": True},
+                     {"label": "Wait until Monday", "why": "", "pick": False}],
+         "prs": [], "first_ms": now() - 3 * MIN},
+        # A merge raise the tower holds until its PR's merge card (the merge is asked there): under On hold, no Back to waiting.
+        {"id": "d-raise", "key": "raised:isa:merge-845", "kind": "raised", "space": "isa", "sessions": ["s5"],
+         "title": "Merge PR #845 into dev once its review passes (example/support)", "why": "merge", "detail": "", "options": [], "prs": [],
+         "hold": {"reason": "until its PR's merge card: the merge is asked there", "by": "tower", "since_ms": now() - 2 * MIN, "until_prs": []},
+         "first_ms": now() - 2 * MIN},
+        # One the user held, for the difference: Back to waiting.
+        {"id": "d-later", "key": "raised:industrial-landing-page:launch-post", "kind": "raised", "space": "industrial-landing-page", "sessions": ["s6"],
+         "title": "Post the launch note on the blog?", "why": "Content", "detail": "", "options": [], "prs": [],
+         "hold": {"reason": "after the launch", "by": "phone:d_demo", "since_ms": now() - 20 * MIN, "until_prs": []},
+         "first_ms": now() - 40 * MIN},
         {"id": "d-pick", "key": "question:industrial-landing-page:which-microscope-drawing", "kind": "choice", "space": "industrial-landing-page", "sessions": ["s6"],
          "title": "Which microscope drawing?", "why": "Design choice", "detail": "",
          "options": [{"label": "B, magnified view", "why": "the tower's pick: it reads at small sizes", "pick": True}, {"label": "A", "why": "", "pick": False}, {"label": "C", "why": "", "pick": False}],
@@ -1125,7 +1147,7 @@ def quiet_world():
          "prs": [{"repo": "example/mediaroom", "number": 1273, "base": "dev"}, {"repo": "example/mediaroom", "number": 1277, "base": "main"}],
          "first_ms": now() - 31 * MIN},
     ]:
-        DECISIONS[d["id"]] = dict(d, question_id=None, last_ms=d["first_ms"], count=1, state="open")
+        DECISIONS[d["id"]] = dict(d, question_id=None, last_ms=d["first_ms"], count=d.get("count", 1), state="open")
     THREADS.clear()
     THREADS["sandbox"] = [
         {"at": T0 - 26 * MIN, "from": "s3", "from_name": "project", "to": "s1", "to_name": "eyzflow", "text": "Four changes to the plan summary."},
@@ -1338,13 +1360,18 @@ def d_all():
 def d_queue(space=None, with_muted=False):
     """In order: sessions waiting x minutes waited, heaviest first, then the oldest. The main queue leaves muted spaces out."""
     muted = muted_spaces()
-    ds = [d_view(d) for d in d_all() if (d["space"] == space if space else (with_muted or d["space"] not in muted))]
+    ds = [d_view(d) for d in d_all() if not d.get("hold") and (d["space"] == space if space else (with_muted or d["space"] not in muted))]
     mins = lambda d: max(0, (now() - d["first_ms"]) // MIN)
     return sorted(ds, key=lambda d: (-d["waiting"] * mins(d), d["first_ms"]))
 
 
 def d_count():
     return len(d_queue())
+
+
+def d_held():
+    """On hold, newest hold first: open still, off the queue and every count (a merge raise the tower holds until its PR's merge card too)."""
+    return sorted((d_view(d) for d in d_all() if d.get("hold")), key=lambda d: -d["hold"]["since_ms"])
 
 
 # Each space's active time (herder-tower's `active` on a mission): how long its sessions have been at work, and waited on the user.
@@ -1492,7 +1519,7 @@ def missions():
 
 
 def d_event():
-    return {"count": d_count(), "decisions": d_queue(with_muted=True)}
+    return {"count": d_count(), "decisions": d_queue(with_muted=True), "on_hold": d_held()}
 
 
 def d_sync():
@@ -1737,7 +1764,7 @@ def quiet_route(h, method, seg, q, b):
     body = json.loads(b or b"{}") if method in ("POST", "PUT") and not h.headers.get("Content-Type", "").startswith("multipart/") else {}
     if seg == ["decisions"] and method == "GET":
         space = q.get("space")
-        r = {"space": space, "count": len(d_queue(space)) if space else d_count(), "decisions": d_queue(space)}
+        r = {"space": space, "count": len(d_queue(space)) if space else d_count(), "decisions": d_queue(space), "on_hold": [] if space else d_held()}
         if q.get("all") == "1":
             r["closed"] = [d_view(d) for d in CLOSED_DECISIONS[:50]]
         h.send(200, r)

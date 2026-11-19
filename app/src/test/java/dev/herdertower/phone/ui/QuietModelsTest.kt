@@ -26,6 +26,52 @@ class QuietModelsTest {
     // The queue
 
     /** 14 Nov: eyzflow's card had two drafts among four PRs; on the phone each still looked like a Merge answer. */
+    /** Asked again: the tower's words and when, in amber above the card; back from hold wins (as on the Mac). */
+    @Test fun aCardAskedAgainSaysSoAboveIt() {
+        val clock = { _: Long -> "20:37" }
+        val d = Decision(id = "d1", again = dev.herdertower.phone.api.DecisionBack("Asked again: you answered “10% first”.", 9000))
+        assertEquals("Asked again: you answered “10% first” at 20:37", DecisionModel.againLine(d, clock))
+        assertEquals("Asked again: you answered “10% first” at 20:37", DecisionModel.topLine(d, clock))
+        assertNull(DecisionModel.againLine(Decision(id = "d2"), clock))
+        assertNull(DecisionModel.againLine(d.copy(again = dev.herdertower.phone.api.DecisionBack(" ", 9000)), clock))
+        val back = d.copy(back = dev.herdertower.phone.api.DecisionBack("PR #829 merged", 8000))
+        assertEquals("Back from hold: PR #829 merged", DecisionModel.topLine(back, clock))
+        assertNull(DecisionModel.againLine(back, clock))
+    }
+
+    /** The waiting cards by space (queue order within each, spaces by their first card), with "asked N×" on a row. */
+    @Test fun theQueueIsGroupedBySpaceWithCounts() {
+        val q = listOf(
+            Decision(id = "a", space = "sandbox", count = 3), Decision(id = "b", space = "isa"), Decision(id = "c", space = "sandbox"),
+            Decision(id = "d", space = "industrial-landing-page", count = 2), Decision(id = "e", space = "isa"), Decision(id = "f", space = ""),
+        )
+        val g = DecisionModel.bySpace(q)
+        assertEquals(listOf("sandbox", "isa", "industrial-landing-page", ""), g.map { it.first })
+        assertEquals(listOf(listOf("a", "c"), listOf("b", "e"), listOf("d"), listOf("f")), g.map { s -> s.second.map { it.id } })
+        assertEquals("No space", DecisionModel.spaceHead(""))
+        // All from one space: one group, no header.
+        assertEquals(listOf("" to q.take(1)), DecisionModel.bySpace(q.take(1)))
+        assertEquals(listOf(""), DecisionModel.bySpace(listOf(q[0], q[2])).map { it.first })
+        // A row: "asked 3×" when asked more than once; the space only when not under its header.
+        val now = 10 * 60_000L
+        val row = Decision(id = "a", space = "sandbox", count = 3, waiting = 2, firstMs = now - 2 * 60_000)
+        assertTrue(DecisionModel.rowLine(row, now).startsWith("sandbox · asked 3× · 2 sessions wait"))
+        assertTrue(DecisionModel.rowLine(row, now, withSpace = false).startsWith("asked 3× · 2 sessions wait"))
+        assertFalse(DecisionModel.rowLine(row.copy(count = 1), now).contains("asked"))
+    }
+
+    /** A merge raise the tower holds until its PR's merge card: "Waiting for its merge card", no Back to waiting, no quoted reason. */
+    @Test fun aTowerHeldMergeRaiseWaitsForItsCard() {
+        val raise = Decision(id = "r", kind = "raised", hold = dev.herdertower.phone.api.DecisionHold("until its PR's merge card: the merge is asked there", "tower", 1000))
+        assertEquals("Waiting for its merge card", DecisionModel.holdLine(raise))
+        assertFalse(DecisionModel.unholdable(raise))
+        assertNull(DecisionModel.holdReason(raise))
+        val mine = raise.copy(hold = dev.herdertower.phone.api.DecisionHold("after the launch", "phone:d_1", 1000))
+        assertTrue(DecisionModel.unholdable(mine))
+        assertEquals("“after the launch”", DecisionModel.holdReason(mine))
+        assertFalse(DecisionModel.unholdable(Decision(id = "open")))
+    }
+
     /** A merge card takes words for its PRs (the tower's own, open), and says what was asked: which PR only when it was some of several. */
     @Test fun aMergeCardTakesWordsAndSaysWhatWasAsked() {
         val one = Decision(id = "d1", kind = "merge", prs = listOf(DecisionPr(repo = "o/app", number = 987)))
