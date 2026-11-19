@@ -149,7 +149,8 @@ PRS = {f"{p['repo']}#{p['number']}": p for p in [
     _pr("example/web", 41, "spike: a second payment provider", "dev", "spike-pay", [("CI / build", True)], "t5", "web", "Storefront", 85, state="closed"),
     _pr("example/web", 12, "chore: bump the UI kit to 4.0", "main", "deps-ui-4", [("CI / build", True), ("CI / test", True)], "t5", "web", "Storefront", 50, mergeable="conflicting"),
     _pr("example/api", 88, "fix: retry uploads that time out", "dev", "retry-uploads", [("CI / build", True), ("CI / test", True), ("CI / lint", None), ("e2e", None), ("deploy preview", None)], "t3", "api", "Storefront", 9),
-    _pr("example/api", 91, "feat: export orders as CSV", "dev", "orders-csv", [("CI / build", True), ("CI / test", True), ("CI / lint", True)], "t3", "api", "Storefront", 7, waiting=True),
+    # Behind dev, still mergeable (the repo doesn't require it up to date): "Bring up to date" beside Merge.
+    dict(_pr("example/api", 91, "feat: export orders as CSV", "dev", "orders-csv", [("CI / build", True), ("CI / test", True), ("CI / lint", True)], "t3", "api", "Storefront", 7, waiting=True), merge_state="behind"),
     _pr("example/mediaroom", 1250, "release: support tickets can open a new request beside an open one", "main", "dev",
         [("CI / build", True), ("CI / test", True), ("CI / lint", False), ("e2e", True), ("deploy preview", True)], "t9", "b2c tickets mediaroom", "Infra", 5, waiting=True),
 ]}
@@ -377,21 +378,23 @@ def prs_route(h, method, seg, dev, b):
         return h.send(200, {"token": tok, "expires_ms": now() + 2 * MIN, "pr": pr_view(p), "method": "squash", **g})
     if seg[4:] == ["resolve"] and method == "POST":
         # The user's "Resolve conflicts": its session is asked; some seconds on it pushes the fix and GitHub says it merges cleanly.
-        if p["state"] != "open" or p["mergeable"] != "conflicting":
+        behind = p.get("merge_state") == "behind"
+        if p["state"] != "open" or (p["mergeable"] != "conflicting" and not behind):
             return h.err(409, "not_resolvable", f"PR #{p['number']} has no conflicts GitHub knows of")
+        doing = f"bringing it up to date with {p['base']}" if behind and p["mergeable"] != "conflicting" else f"resolving its conflicts with {p['base']}"
         f = p.get("fix")
         if f and not f.get("back"):
-            return h.send(200, {"asked": False, "line": f"Being fixed by {p['name']}: resolving its conflicts with {p['base']}.", "fix": f, "pr": pr_view(p)})
-        p["fix"] = {"what": "conflicts", "to": p["session"], "to_name": p["name"], "asked_ms": now(), "tries": (f or {}).get("tries", 0) + 1, "back": None}
+            return h.send(200, {"asked": False, "line": f"Being fixed by {p['name']}: {doing}.", "fix": f, "pr": pr_view(p)})
+        p["fix"] = {"what": "behind" if doing.startswith("bringing") else "conflicts", "to": p["session"], "to_name": p["name"], "asked_ms": now(), "tries": (f or {}).get("tries", 0) + 1, "back": None}
         print(f"PR {key}: {p['session']} asked to resolve its conflicts with {p['base']}", flush=True)
         pr_changed(key, "update")
 
         def fixed():
             time.sleep(int(os.environ.get("FAKE_RESOLVE_S", "40")))
-            p.update(mergeable="mergeable", fix=None, checked_ms=now())
+            p.update(mergeable="mergeable", merge_state="clean", fix=None, checked_ms=now())
             pr_changed(key, "update")
         threading.Thread(target=fixed, daemon=True).start()
-        return h.send(200, {"asked": True, "line": f"Being fixed by {p['name']}: resolving its conflicts with {p['base']}.", "fix": p["fix"], "pr": pr_view(p)})
+        return h.send(200, {"asked": True, "line": f"Being fixed by {p['name']}: {doing}.", "fix": p["fix"], "pr": pr_view(p)})
     if seg[4:] == ["merge"] and method == "POST":
         d = json.loads(b or b"{}")
         t = PR_TOKENS.pop(d.get("token", ""), None)

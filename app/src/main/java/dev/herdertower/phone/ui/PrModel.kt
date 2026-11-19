@@ -49,14 +49,15 @@ object PrModel {
     }
 
     /**
-     * What the merge sheet's button says in place of the greyed-out Merge,
-     * or null when it isn't offered: "Resolve conflicts" for a PR that
-     * conflicts with its base, "Bring up to date" for one only behind it;
-     * when the merge is [blocked], the tower has the action ([supported]),
-     * no session is on it, and it wasn't just asked from here ([step]).
+     * What the merge sheet's resolve button says, or null when it isn't
+     * offered: "Resolve conflicts" for a PR that conflicts with its base,
+     * "Bring up to date" for one only behind it; when the tower has the
+     * action ([supported]), no session is on it, and it wasn't just asked
+     * from here ([step]). It takes the greyed-out Merge's place when the
+     * merge is blocked, and sits beside Merge when it isn't (only behind).
      */
-    fun resolveOffer(pr: Pr, blocked: Boolean, supported: Boolean, step: ResolveStep?): String? {
-        if (!blocked || !supported || step is ResolveStep.Asked || !dev.herdertower.phone.api.PrsApi.resolvable(pr)) return null
+    fun resolveOffer(pr: Pr, supported: Boolean, step: ResolveStep?): String? {
+        if (!supported || step is ResolveStep.Asked || !dev.herdertower.phone.api.PrsApi.resolvable(pr)) return null
         return if (trouble(pr) == "behind") "Bring up to date" else "Resolve conflicts"
     }
 

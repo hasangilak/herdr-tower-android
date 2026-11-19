@@ -384,15 +384,20 @@ fun MergeSheet(
                     // Its conflicts (or being behind): its session resolves them at the user's word; the merge stays the user's after.
                     // GitHub's answer just now, with the freshest fix known (the PR's copy here carries one asked a moment ago).
                     val live = p.copy(fix = pr.fix ?: p.fix)
-                    val offer = PrModel.resolveOffer(live, blocked = s.blocked != null, supported = resolveOn, step = resolve)
+                    val offer = PrModel.resolveOffer(live, supported = resolveOn, step = resolve)
+                    val asking = resolve == ResolveStep.Asking
                     when (val r = resolve) {
                         is ResolveStep.Asked -> Notice(r.line, tc.accentHi, Icons.Filled.Build)
                         is ResolveStep.Failed -> Notice(r.why, tc.failed, Icons.Filled.Error)
                         else -> if (offer == null) PrModel.fixLine(live)?.takeIf { PrModel.fixing(live) }?.let { Notice(it, tc.accentHi, Icons.Filled.Build) }
                     }
+                    // Mergeable but behind its base: Bring up to date beside Merge, not in its place.
+                    if (offer != null && s.blocked == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        QuietButton(if (asking) "Asking its session…" else offer, icon = Icons.Filled.Build) { if (!asking) resolve = ResolveStep.Asking }
+                    }
                     Actions(onCancel = onDismiss, cancel = if (resolve is ResolveStep.Asked) "Close" else "Cancel") {
-                        if (offer != null) MergeButton(
-                            if (resolve == ResolveStep.Asking) "Asking its session…" else offer, enabled = resolve != ResolveStep.Asking, prominent = true,
+                        if (offer != null && s.blocked != null) MergeButton(
+                            if (asking) "Asking its session…" else offer, enabled = !asking, prominent = true,
                             label = "$offer: PR #${p.number}'s session resolves them, then it is yours to merge", icon = Icons.Filled.Build, modifier = it,
                         ) { resolve = ResolveStep.Asking }
                         else MergeButton(

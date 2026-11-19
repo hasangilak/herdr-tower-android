@@ -162,21 +162,22 @@ class PrModelTest {
     /**
      * "Resolve conflicts" on the merge sheet, in place of the greyed-out
      * Merge: a PR that conflicts with its base ("Bring up to date" when only
-     * behind it), the merge blocked, a tower with the action, nobody on it.
+     * behind it, beside Merge when that is allowed), a tower with the
+     * action, nobody on it.
      */
     @Test fun aConflictingPrOffersResolveConflicts() {
         val pr = Pr(key = "o/app#412", repo = "o/app", number = 412, base = "dev", state = "open", mergeable = "conflicting")
-        assertEquals("Resolve conflicts", PrModel.resolveOffer(pr, blocked = true, supported = true, step = null))
-        assertEquals("Bring up to date", PrModel.resolveOffer(pr.copy(mergeable = "mergeable", mergeState = "behind"), blocked = true, supported = true, step = null))
-        assertNull("merges cleanly", PrModel.resolveOffer(pr.copy(mergeable = "mergeable"), blocked = true, supported = true, step = null))
-        assertNull("not blocked", PrModel.resolveOffer(pr, blocked = false, supported = true, step = null))
-        assertNull("a tower without it", PrModel.resolveOffer(pr, blocked = true, supported = false, step = null))
-        assertNull("asked already from here", PrModel.resolveOffer(pr, blocked = true, supported = true, step = ResolveStep.Asked("x")))
-        assertEquals("while it is being asked: the button stays (it says so)", "Resolve conflicts", PrModel.resolveOffer(pr, blocked = true, supported = true, step = ResolveStep.Asking))
+        assertEquals("Resolve conflicts", PrModel.resolveOffer(pr, supported = true, step = null))
+        assertEquals("Bring up to date", PrModel.resolveOffer(pr.copy(mergeable = "mergeable", mergeState = "behind"), supported = true, step = null))
+        assertNull("merges cleanly", PrModel.resolveOffer(pr.copy(mergeable = "mergeable"), supported = true, step = null))
+        assertEquals("behind, the merge allowed: still offered (beside Merge)", "Bring up to date", PrModel.resolveOffer(pr.copy(mergeable = "mergeable", mergeState = "behind"), supported = true, step = null))
+        assertNull("a tower without it", PrModel.resolveOffer(pr, supported = false, step = null))
+        assertNull("asked already from here", PrModel.resolveOffer(pr, supported = true, step = ResolveStep.Asked("x")))
+        assertEquals("while it is being asked: the button stays (it says so)", "Resolve conflicts", PrModel.resolveOffer(pr, supported = true, step = ResolveStep.Asking))
         val fix = dev.herdertower.phone.api.PrFix(what = "conflicts", to = "t1", toName = "shop", askedMs = 5)
-        assertNull("its session is on it", PrModel.resolveOffer(pr.copy(fix = fix), blocked = true, supported = true, step = null))
-        assertEquals("came back to the user: offered again", "Resolve conflicts", PrModel.resolveOffer(pr.copy(fix = fix.copy(back = "it couldn't")), blocked = true, supported = true, step = null))
-        assertNull("a draft", PrModel.resolveOffer(pr.copy(draft = true), blocked = true, supported = true, step = null))
+        assertNull("its session is on it", PrModel.resolveOffer(pr.copy(fix = fix), supported = true, step = null))
+        assertEquals("came back to the user: offered again", "Resolve conflicts", PrModel.resolveOffer(pr.copy(fix = fix.copy(back = "it couldn't")), supported = true, step = null))
+        assertNull("a draft", PrModel.resolveOffer(pr.copy(draft = true), supported = true, step = null))
 
         // What it says once asked: the tower's line, else ours.
         val r = dev.herdertower.phone.api.PrResolved(asked = true, line = "Being fixed by shop: resolving its conflicts with dev.", fix = fix)
