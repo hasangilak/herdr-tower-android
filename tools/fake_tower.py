@@ -355,6 +355,24 @@ def pr_life():
     pr_changed("example/api#88")
 
 
+CI_LOOKED = threading.Event()
+
+
+def ci_fixed(after_s):
+    """FAKE_CI_FIXED_S=<s>: the failing PR's session pushes its fix that long after a merge sheet first looks at it (#1277 on the merge card,
+    whose e2e fails from that look; #1250 without the Quiet Tower, failing from the start): a new commit, every check passing (20 Nov: a PR's
+    merge card kept "Merge anyway" after this). A merge sheet at "Merge anyway" then looks again."""
+    CI_LOOKED.wait()
+    time.sleep(after_s)
+    key = next(k for n in ("#1277", "#1250") for k in PRS if k.endswith(n))
+    p = PRS[key]
+    p["head_sha"] = hashlib.sha1(f"{key} fixed {now()}".encode()).hexdigest()
+    n = p["checks"]["total"]
+    p["checks"] = {"state": "passing", "failing": [], "pending": [], "passed": n, "total": n}
+    print(f"PR {key}: the fix landed, checks pass", flush=True)
+    pr_changed(key)
+
+
 def prs_route(h, method, seg, dev, b):
     if seg == ["prs"] and method == "GET":
         day = now() - 86400_000
@@ -372,6 +390,11 @@ def prs_route(h, method, seg, dev, b):
     if seg[4:] == ["confirm"] and method == "POST":
         if p.pop("conflicts_on_look", False):
             p["mergeable"] = "conflicting"
+        if p.pop("fails_on_look", False):
+            p["checks"] = {"state": "failing", "failing": ["e2e"], "pending": [], "passed": p["checks"]["total"] - 1, "total": p["checks"]["total"]}
+        if p["checks"]["state"] == "failing":
+            CI_LOOKED.set()
+            p["checked_ms"] = now()  # asked GitHub just now (a phone keeps the newest copy it has)
         tok = secrets.token_hex(12)
         PR_TOKENS[tok] = (dev["id"], key, p["head_sha"], now() + 2 * MIN)
         g = pr_gate(p)
@@ -1214,6 +1237,10 @@ def quiet_world():
             "s6", "landing", "industrial-landing-page", 40, state="merged", merged_by="tower"),
     ]:
         PRS[f"{pr['repo']}#{pr['number']}"] = pr
+    if os.environ.get("FAKE_CI_FIXED_S"):
+        # Passing in the list, its e2e fails once the merge sheet asks GitHub (the look is newer), until its session's
+        # fix lands (ci_fixed): the sheet asks "Merge anyway" meanwhile.
+        next(p for k, p in PRS.items() if k.endswith("#1277"))["fails_on_look"] = True
     # Review scores (feature scores): the release into main needs review, the rest are low risk; the tower merged #42 itself.
     low = {"needs_review": False, "line": "Low risk: no migration, breaking change, secrets, infrastructure or auth", "reasons": [], "flags": []}
     PRS["example/mediaroom#1273"].update(score=dict(low, planned="p3#1", sha=PRS["example/mediaroom#1273"]["head_sha"]))
@@ -2378,5 +2405,7 @@ if __name__ == "__main__":
         threading.Thread(target=questions_life, daemon=True).start()
     if not QUIET[0]:
         threading.Thread(target=pr_life, daemon=True).start()
+    if os.environ.get("FAKE_CI_FIXED_S"):
+        threading.Thread(target=ci_fixed, args=(float(os.environ["FAKE_CI_FIXED_S"]),), daemon=True).start()
     print(f"fake tower on https://{a.host}:{a.port}\ncode {CODE}\nfingerprint {' '.join(FP[i:i+4] for i in range(0, 64, 4))}\nLINK {link}", flush=True)
     srv.serve_forever()
