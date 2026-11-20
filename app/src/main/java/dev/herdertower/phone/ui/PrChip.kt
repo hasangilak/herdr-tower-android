@@ -316,21 +316,38 @@ fun MergeSheet(
     }
     // While it merges the sheet stays: the answer must be seen.
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || step !is MergeStep.Merging })
+    // The PR as the step was taken on it (as the phone had it once the look came back): when it changes, the step is over.
+    var seen by remember(pr.id) { mutableStateOf<Pr?>(null) }
+    fun land(next: MergeStep) {
+        seen = session.prs.value[pr.id] ?: pr
+        step = next
+    }
     // Each look and each try is its own call; whatever step it leads to, the sheet shows.
     LaunchedEffect(step) {
         when (val s = step) {
             is MergeStep.Looking -> session.confirmMerge(ref)
-                .onSuccess { step = MergeStep.looked(it, System.currentTimeMillis(), s.note) }
-                .onFailure { step = MergeStep.lookFailed(it, s.last) }
+                .onSuccess { land(MergeStep.looked(it, System.currentTimeMillis(), s.note)) }
+                .onFailure { land(MergeStep.lookFailed(it, s.last)) }
             is MergeStep.Merging -> session.merge(ref, s.confirm.token, s.override)
                 .onSuccess {
                     step = MergeStep.merged(it)
                     snack("Merged PR #${ref.number} into ${s.confirm.pr.base.ifBlank { pr.base }}")
                     (onMerged ?: onDismiss)()
                 }
-                .onFailure { step = MergeStep.mergeFailed(it, s) }
+                .onFailure { land(MergeStep.mergeFailed(it, s)) }
             else -> {}
         }
+    }
+    // Its commit, state, conflicts, checks or review changed: the buttons come from the PR as it is now
+    // (no "Merge anyway" once its CI passes), not from a look before. A merge under way holds.
+    LaunchedEffect(PrModel.mergePrint(pr)) { step = MergeStep.afterPrChange(step, seen, pr) }
+    // Words from its merge card (here or on the Mac) went to its session: a step taken before is over.
+    val decisions by session.decisions.collectAsStateWithLifecycle()
+    val words = MergeStep.wordsOn(decisions, pr.id)
+    var wordsSeen by remember(pr.id) { mutableStateOf(words) }
+    LaunchedEffect(words) {
+        if (words > wordsSeen) step = MergeStep.afterWords(step)
+        wordsSeen = words
     }
     val busy = step is MergeStep.Looking || step is MergeStep.Merging
     ModalBottomSheet(
@@ -338,14 +355,7 @@ fun MergeSheet(
         sheetState = sheet,
         containerColor = if (tc.dark) Color(0xFF17110E) else Color(0xFFFFF8F1),
     ) {
-        val shown: MergeConfirm? = when (val s = step) {
-            is MergeStep.Looking -> s.last
-            is MergeStep.Ready -> s.confirm
-            is MergeStep.Override -> s.confirm
-            is MergeStep.Merging -> s.confirm
-            is MergeStep.Failed -> s.last
-            is MergeStep.Merged -> null
-        }
+        val shown: MergeConfirm? = MergeStep.shown(step)
         val p = shown?.pr?.takeIf { it.id.isNotBlank() } ?: pr
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 16.dp).navigationBarsPadding(),

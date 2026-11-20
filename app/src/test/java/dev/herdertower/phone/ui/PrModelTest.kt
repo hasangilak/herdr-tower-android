@@ -187,4 +187,82 @@ class PrModelTest {
         assertEquals("Couldn't ask for it: no conflicts GitHub knows of.", PrModel.resolveFailed(TowerApiException(409, "not_resolvable", "no conflicts GitHub knows of")))
         assertEquals("Being fixed by shop: resolving its conflicts with dev.", PrModel.fixLine(pr.copy(fix = fix)))
     }
+
+    // A merge step on a PR that changed (20 Nov: one kept "Merge anyway / Cancel" after its CI was fixed and showed "checks pass")
+
+    private val failing = open.copy(headSha = "a1b2c3d", checks = PrChecks("failing", failing = listOf("Unit tests and migrations"), passed = 4, total = 5))
+    private val fixed = failing.copy(headSha = "d8dcb591", checks = PrChecks("passing", passed = 5, total = 5))
+
+    @Test fun mergeAnywayIsOverOnceItsChecksPassAndBackWhenTheyFail() {
+        val look = confirm(needsOverride = "1 check failing: Unit tests and migrations.").copy(pr = failing)
+        val anyway = MergeStep.mergeTapped(MergeStep.looked(look, now = 1_000) as MergeStep.Ready, now = 2_000)
+        assertTrue(anyway is MergeStep.Override)
+        // Its session pushed the fix: the PR's checks pass, on a new commit. The step is over: it looks again.
+        val again = MergeStep.afterPrChange(anyway, was = failing, now = fixed)
+        assertEquals(MergeStep.Looking(look, "PR #12 changed since you looked: its checks pass now. Looked again."), again)
+        // The look shows the normal Merge, on one yes: no "Merge anyway".
+        val ready = MergeStep.looked(confirm().copy(pr = fixed), now = 3_000, (again as MergeStep.Looking).note) as MergeStep.Ready
+        assertNull(ready.confirm.needsOverride)
+        assertNull(ready.blocked)
+        assertEquals(MergeStep.Merging(ready.confirm, override = false), MergeStep.mergeTapped(ready, now = 4_000))
+        // A check fails once more: that look's Merge is over too, and the second yes is asked again.
+        val back = MergeStep.afterPrChange(ready, was = fixed, now = failing.copy(headSha = "e9f0a1b"))
+        assertEquals("PR #12 changed since you looked: a check fails now. Looked again.", (back as MergeStep.Looking).note)
+        val asked = MergeStep.looked(look, now = 5_000) as MergeStep.Ready
+        assertTrue(MergeStep.mergeTapped(asked, now = 6_000) is MergeStep.Override)
+    }
+
+    @Test fun aNewCommitOrReviewDropsTheStepAndAnUnchangedPrKeepsIt() {
+        val ready = MergeStep.looked(confirm().copy(pr = fixed), now = 1_000)
+        val anyway = MergeStep.Override(confirm(needsOverride = "x").copy(pr = failing), at = 1_000)
+        // As it was (another poll, its title or its score aside): the step holds.
+        assertEquals(ready, MergeStep.afterPrChange(ready, was = fixed, now = fixed.copy(checkedMs = 99, title = "renamed")))
+        assertEquals(anyway, MergeStep.afterPrChange(anyway, was = failing, now = failing.copy(checkedMs = 99)))
+        // A new commit, a review, its conflicts, a draft, merged elsewhere, gone: each is over.
+        fun note(now: Pr?, s: MergeStep = ready, was: Pr = fixed) = (MergeStep.afterPrChange(s, was, now) as MergeStep.Looking).note
+        assertEquals("PR #12 changed since you looked: a new commit came. Looked again.", note(fixed.copy(headSha = "ffff000")))
+        assertEquals("PR #12 changed since you looked: its review changed. Looked again.", note(fixed.copy(review = dev.herdertower.phone.api.PrReview(status = "changes"))))
+        assertEquals("PR #12 changed since you looked: it conflicts now. Looked again.", note(fixed.copy(mergeable = "conflicting")))
+        assertEquals("PR #12 changed since you looked: it is a draft now. Looked again.", note(fixed.copy(draft = true)))
+        assertEquals("PR #12 changed since you looked: it was merged. Looked again.", note(fixed.copy(state = "merged")))
+        assertEquals("PR #12 changed since you looked: the tower doesn't list it any more. Looked again.", note(null))
+        assertEquals("PR #12 changed since you looked: a new commit came. Looked again.", note(failing.copy(headSha = "ffff000"), anyway, failing))
+        // A failure, too: what failed was on the PR as it was.
+        val failed = MergeStep.Failed("GitHub didn't merge it: checks failing.", confirm().copy(pr = failing))
+        assertTrue(MergeStep.afterPrChange(failed, was = failing, now = fixed) is MergeStep.Looking)
+    }
+
+    @Test fun aMergeUnderWayIsKeptWhateverChanges() {
+        val merging = MergeStep.Merging(confirm(needsOverride = "x").copy(pr = failing), override = true)
+        assertEquals(merging, MergeStep.afterPrChange(merging, was = failing, now = fixed))
+        assertEquals(merging, MergeStep.afterPrChange(merging, was = failing, now = null))
+        assertEquals(merging, MergeStep.afterWords(merging))
+        // Done, or a look under way (it reads the PR as it is now): kept too.
+        val merged = MergeStep.Merged(fixed.copy(state = "merged"))
+        assertEquals(merged, MergeStep.afterPrChange(merged, was = fixed, now = fixed.copy(state = "merged")))
+        val looking = MergeStep.Looking(confirm())
+        assertEquals(looking, MergeStep.afterPrChange(looking, was = failing, now = fixed))
+        // Nothing seen yet (the sheet just opened): nothing to compare.
+        val ready = MergeStep.looked(confirm(), now = 1_000)
+        assertEquals(ready, MergeStep.afterPrChange(ready, was = null, now = fixed))
+    }
+
+    @Test fun wordsTypedIntoItsCardClearTheStep() {
+        val anyway = MergeStep.Override(confirm(needsOverride = "x").copy(pr = failing), at = 1_000)
+        assertEquals(MergeStep.Looking(anyway.confirm, "More was asked of its session: looked again. What it changes isn't in yet."), MergeStep.afterWords(anyway))
+        assertTrue(MergeStep.afterWords(MergeStep.looked(confirm(), now = 1_000)) is MergeStep.Looking)
+        // Which words count: a note on a merge card for this PR, or for all of the card's PRs.
+        val card = dev.herdertower.phone.api.Decision(
+            id = "d1", kind = "merge",
+            prs = listOf(dev.herdertower.phone.api.DecisionPr(repo = "o/app", number = 12), dev.herdertower.phone.api.DecisionPr(repo = "o/app", number = 13)),
+            notes = listOf(
+                dev.herdertower.phone.api.PrNote("add a test"),
+                dev.herdertower.phone.api.PrNote("rename it", prs = listOf("o/app#12")),
+                dev.herdertower.phone.api.PrNote("only the other", prs = listOf("o/app#13")),
+            ),
+        )
+        assertEquals(2, MergeStep.wordsOn(listOf(card), "o/app#12"))
+        assertEquals(0, MergeStep.wordsOn(listOf(card.copy(kind = "plan")), "o/app#12"))
+        assertEquals(0, MergeStep.wordsOn(listOf(card), "o/app#99"))
+    }
 }

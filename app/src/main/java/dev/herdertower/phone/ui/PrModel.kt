@@ -179,6 +179,38 @@ object PrModel {
         return (if (prod) listOf("It merges into $base: that ships to production.") else emptyList()) + given
     }
 
+    /**
+     * What a merge step on [pr] was taken against (the tower's
+     * `Pr::merge_print`): its commit, its state, draft or not, whether it
+     * merges cleanly, its checks (and which fail) and its review. Any change
+     * and the step no longer holds.
+     */
+    fun mergePrint(pr: Pr): String =
+        listOf(pr.headSha, pr.state, pr.draft, pr.mergeable, pr.checks.state, pr.checks.failing.joinToString(","), pr.review?.status.orEmpty()).joinToString("|")
+
+    /** What changed on a PR between [was] and [now], in a few words ("its checks pass now"), the first that did. */
+    fun changed(was: Pr, now: Pr): String = when {
+        was.state != now.state -> when (now.state) {
+            "merged" -> "it was merged"
+            "closed" -> "it was closed"
+            else -> "it is ${now.state.ifBlank { "unknown" }} now"
+        }
+        was.checks.state != now.checks.state || was.checks.failing != now.checks.failing -> when (now.checks.state) {
+            "passing" -> "its checks pass now"
+            "failing" -> if (was.checks.state == "failing") "other checks fail now" else "a check fails now"
+            "pending" -> "its checks run again"
+            else -> "its checks changed"
+        }
+        was.headSha != now.headSha -> "a new commit came"
+        was.mergeable != now.mergeable -> when (now.mergeable) {
+            "conflicting" -> "it conflicts now"
+            "mergeable" -> "it merges cleanly now"
+            else -> "GitHub works out its conflicts again"
+        }
+        was.draft != now.draft -> if (now.draft) "it is a draft now" else "it is ready for review now"
+        else -> "its review changed"
+    }
+
     /** "Squash and merge", "Rebase and merge", "Merge commit". */
     fun method(m: String): String = when (m) {
         "squash" -> "Squash and merge"
@@ -242,6 +274,41 @@ sealed interface MergeStep {
         fun overrideTapped(s: Override, now: Long): MergeStep =
             if (now - s.at > TOKEN_MS) Looking(s.confirm, "That look was over two minutes old: looked again. Check it, then merge.")
             else Merging(s.confirm, true)
+
+        /**
+         * The PR changed under [s] (it was [was] when the step was taken, it
+         * is [now]): a merge under way, done, or a look under way holds; any
+         * other step (Merge anyway, the look's Merge, a failure) only while
+         * the PR is as it was (`PrModel.mergePrint`). Else it looks again, so
+         * the buttons come from the PR as it is now: CI fixed, no more
+         * "Merge anyway" (20 Nov: one kept it after "checks pass").
+         */
+        fun afterPrChange(s: MergeStep, was: Pr?, now: Pr?): MergeStep = when {
+            s is Looking || s is Merging || s is Merged -> s
+            was == null || (now != null && PrModel.mergePrint(was) == PrModel.mergePrint(now)) -> s
+            else -> Looking(shown(s), "PR #${now?.number ?: was.number} changed since you looked: ${if (now == null) "the tower doesn't list it any more" else PrModel.changed(was, now)}. Looked again.")
+        }
+
+        /** Words went from its merge card to the PR's session: a step taken before is over (not a merge under way); it looks again. */
+        fun afterWords(s: MergeStep): MergeStep = when (s) {
+            is Looking, is Merging, is Merged -> s
+            else -> Looking(shown(s), "More was asked of its session: looked again. What it changes isn't in yet.")
+        }
+
+        /** The look a step shows. */
+        fun shown(s: MergeStep): MergeConfirm? = when (s) {
+            is Looking -> s.last
+            is Ready -> s.confirm
+            is Override -> s.confirm
+            is Merging -> s.confirm
+            is Failed -> s.last
+            is Merged -> null
+        }
+
+        /** How many words went from merge cards to [prKey]'s session (a note for all of a card's PRs counts for each). */
+        fun wordsOn(decisions: List<dev.herdertower.phone.api.Decision>, prKey: String): Int =
+            decisions.filter { d -> d.kind == "merge" && d.prs.any { it.key == prKey } }
+                .sumOf { d -> d.notes.count { it.prs.isEmpty() || prKey in it.prs } }
 
         fun merged(r: MergeResult): MergeStep = Merged(r.pr)
 
