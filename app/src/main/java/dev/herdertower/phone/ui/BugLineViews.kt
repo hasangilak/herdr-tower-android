@@ -82,7 +82,7 @@ object BugLineModel {
     /** What the snackbar says once the tower took it. */
     fun moved(move: FindingMove, q: WaitingFinding): String = when (move) {
         FindingMove.First -> "${q.id} is first in line: its space opens next."
-        FindingMove.Drop -> "Dropped ${q.id}: its space won't open. Only First on the Mac brings it back."
+        FindingMove.Drop -> "Dropped ${q.id}: its space won't open. `tower finding bump ${q.id}` on the Mac brings it back."
     }
 
     /** Why it didn't move. */

@@ -55,7 +55,7 @@ class BugLineModelTest {
 
     @Test fun whatFirstAndDropSay() {
         assertEquals("f14 is first in line: its space opens next.", BugLineModel.moved(FindingMove.First, f14))
-        assertEquals("Dropped f14: its space won't open. Only First on the Mac brings it back.", BugLineModel.moved(FindingMove.Drop, f14))
+        assertEquals("Dropped f14: its space won't open. `tower finding bump f14` on the Mac brings it back.", BugLineModel.moved(FindingMove.Drop, f14))
         assertEquals("f14 isn't in line any more: its space opened, or it was dropped.", BugLineModel.failed(f14, TowerApiException(409, "not_in_line", "f14 isn't in line")))
         assertEquals("The tower doesn't know f14 any more.", BugLineModel.failed(f14, TowerApiException(404, "no_finding", "no finding f14")))
         assertEquals("The tower didn't take f14 as a finding's id.", BugLineModel.failed(f14, TowerApiException(400, "bad_finding", "a finding looks like f12")))
