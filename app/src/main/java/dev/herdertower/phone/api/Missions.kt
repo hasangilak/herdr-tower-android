@@ -313,6 +313,8 @@ data class MissionsResponse(
     val spaces: List<Mission> = emptyList(),
     val quiet: List<String> = emptyList(),
     @SerialName("closed_today") val closedToday: List<String> = emptyList(),
+    /** The bug spaces' line, as sent (read with `FindingsApi.parse`, so a line this app can't read never loses the spaces); null: a tower without it. */
+    val findings: kotlinx.serialization.json.JsonElement? = null,
 )
 
 /** A message one session sent another (`GET /v1/thread`), newest last; [delivered] false: its receiver was gone. */

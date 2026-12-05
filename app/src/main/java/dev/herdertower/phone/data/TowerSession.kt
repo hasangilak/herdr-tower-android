@@ -1249,6 +1249,17 @@ class TowerSession(
         _missions.value = MissionsApi.fromSpaces(_spaces.value, _jobs.value, _decisions.value)
     }
 
+    /**
+     * First or Drop on a finding waiting for a bug space: the line as the
+     * tower has it after shows at once (the next `missions` event carries it
+     * too). One that left the line meanwhile (its space opened): the missions
+     * are read again, so the list shows where things are.
+     */
+    suspend fun moveFinding(id: String, move: dev.herdertower.phone.api.FindingMove): Result<dev.herdertower.phone.api.FindingMoved> =
+        act { it.moveFinding(id, move) }
+            .onSuccess { r -> if (dev.herdertower.phone.api.FindingsApi.parse(r.line) != null) _missions.value = _missions.value.copy(findings = r.line) }
+            .onFailure { e -> if (e is TowerApiException && (e.code == "no_finding" || e.code == "not_in_line")) scope.launch { loadMissions() } }
+
     private suspend fun loadMissions() {
         if (_missionsSupported.value == false) return
         val c = client ?: return
