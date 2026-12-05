@@ -71,8 +71,10 @@ fun MissionsScreen(session: TowerSession, onSpace: (String) -> Unit, onNew: () -
     var quietOpen by rememberSaveable { mutableStateOf(false) }
     // In the tower's own order, as its window on the Mac lists them.
     val list = missions.spaces
-    // Each space's time at work moves between reads: the list's clock ticks while any has a count.
-    val now = rememberNow(list.any { it.active != null })
+    // The bugs waiting for a space of their own (a tower with the line; else nothing).
+    val line = remember(missions.findings) { dev.herdertower.phone.api.FindingsApi.parse(missions.findings) }
+    // Each space's time at work, and how long each bug has waited, move between reads: the clock ticks while either shows.
+    val now = rememberNow(list.any { it.active != null } || line?.queued?.isNotEmpty() == true)
 
     Column(Modifier.fillMaxSize()) {
         TopBar("Spaces", MissionsModel.counts(missions))
@@ -93,6 +95,7 @@ fun MissionsScreen(session: TowerSession, onSpace: (String) -> Unit, onNew: () -
                 item(key = "new") {
                     Row(Modifier.padding(start = 2.dp, top = 12.dp, bottom = 8.dp)) { PillButton("New space", primary = true, icon = Icons.Filled.Add, onClick = onNew) }
                 }
+                line?.takeIf { it.queued.isNotEmpty() }?.let { l -> item(key = "bug-line") { BugLineSection(session, l, now) } }
                 if (missions.quiet.isNotEmpty()) {
                     item(key = "quiet") {
                         Row(

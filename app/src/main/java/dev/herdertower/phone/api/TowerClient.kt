@@ -401,6 +401,14 @@ class TowerClient(
     /** `GET /v1/missions`: every open space as a mission, the quiet ones and today's closed ones by name. */
     suspend fun missions(): MissionsResponse = get(MissionsResponse.serializer(), "missions")
 
+    /**
+     * First or Drop on a finding waiting for a bug space (`POST /v1/findings/{id}/bump|drop`):
+     * a bumped one is first in line (a dropped one comes back in), a dropped one never opens.
+     * `404 no_finding`, `409 not_in_line` (its space opened already, or it was never published), `400 bad_finding`.
+     */
+    suspend fun moveFinding(id: String, move: FindingMove): FindingMoved =
+        post(FindingMoved.serializer(), "{}".toRequestBody(JSON), "findings", id, move.path)
+
     private suspend fun mission(body: RequestBody, vararg segments: String): Mission? =
         fetch(http.newCall(request(url(*segments)).post(body).build())) {
             val text = it.body.string()

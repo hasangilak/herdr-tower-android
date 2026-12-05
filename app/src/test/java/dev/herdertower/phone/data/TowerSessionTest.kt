@@ -1222,4 +1222,41 @@ class TowerSessionTest {
         assertEquals(listOf("h5"), s.spaceThreads.value["sandbox"]?.messages?.map { it.id })
         until(what = "the event's message") { s.spaceThreads.value["sandbox"]?.messages?.map { it.id } == listOf("h5", "h9") }
     }
+
+    /**
+     * The bug spaces' line: First and Drop go to the finding's route, and the
+     * line the tower answers with shows at once; one that left the line
+     * meanwhile reads the missions again.
+     */
+    @Test fun firstAndDropMoveAFindingInTheBugLine() = runBlocking {
+        fun q(place: Int, id: String) = """{"place":$place,"id":"$id","title":"Bug $id","space":"checkout","session":"t3","session_name":"checkout web","url":"","queued_at":1000,"again":0,"error":"","tries":0,"stuck":false}"""
+        fun line(vararg ids: String) = """{"cap":4,"at_work":4,"full":"4 bug spaces at work, at most 4 at once","queued":[${ids.mapIndexed { i, id -> q(i + 1, id) }.joinToString(",")}]}"""
+        val missionsRead = java.util.concurrent.atomic.AtomicInteger()
+        extra = { r ->
+            when {
+                r.url.encodedPath == "/v1/missions" -> {
+                    missionsRead.incrementAndGet()
+                    json("""{"spaces":[],"quiet":[],"closed_today":[],"findings":${line("f12", "f14")}}""")
+                }
+                r.url.encodedPath == "/v1/findings/f14/bump" -> json("""{"id":"f14","state":"queued","line":${line("f14", "f12")}}""")
+                r.url.encodedPath == "/v1/findings/f12/drop" -> json("""{"error":{"code":"not_in_line","message":"f12 isn't in line: it has its space already"}}""", 409)
+                r.url.encodedPath.startsWith("/v1/decisions") -> json("""{"decisions":[]}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the line") { dev.herdertower.phone.api.FindingsApi.parse(s.missions.value.findings)?.queued?.size == 2 }
+        // First: to its route, and the tower's line at once.
+        val moved = s.moveFinding("f14", dev.herdertower.phone.api.FindingMove.First).getOrThrow()
+        assertEquals("queued", moved.state)
+        assertTrue(calls.any { it == "POST /v1/findings/f14/bump {}" })
+        assertEquals(listOf("f14", "f12"), dev.herdertower.phone.api.FindingsApi.parse(s.missions.value.findings)!!.queued.map { it.id })
+        // Drop, on one whose space opened meanwhile: refused, and the missions read again.
+        val before = missionsRead.get()
+        val e = s.moveFinding("f12", dev.herdertower.phone.api.FindingMove.Drop).exceptionOrNull()
+        assertTrue(calls.any { it == "POST /v1/findings/f12/drop {}" })
+        assertEquals("not_in_line", (e as dev.herdertower.phone.api.TowerApiException).code)
+        until(what = "the missions read again") { missionsRead.get() > before }
+    }
 }

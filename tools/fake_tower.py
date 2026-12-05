@@ -953,6 +953,62 @@ QUIET_NAMES = ["B2C support", "eyz-mediaroom-serverless", "b2c", "b2c-tickets", 
 CLOSED_TODAY = []
 THREADS = {}
 ACTIONS = {}         # id -> a launch or a close a phone started
+
+# The bug spaces' line (herder-tower PR #19, docs/mobile-api.md "Bugs waiting for a space"): bug spaces open a few at a
+# time, the rest wait in line, first first. FAKE_FINDINGS: line (default; full, three waiting, one whose space failed to
+# open three times), room (one may open: under the cap), none (a tower without the line: no `findings`, its routes 404).
+FINDINGS_MODE = os.environ.get("FAKE_FINDINGS", "line")
+FINDINGS_ROOM = {"cap": 4, "at_work": 3 if FINDINGS_MODE == "room" else 5}
+FINDINGS = [  # in line, first first; all invented
+    {"id": "f12", "title": "The total ignores a voucher added after the address", "space": "sandbox", "session": "s1", "session_name": "eyzflow",
+     "url": "https://claude.ai/code/artifact/00000000-0000-4000-8000-0000000000f12", "queued_at": T0 - 14 * MIN, "again": 2, "error": "", "tries": 0},
+    {"id": "f14", "title": "Search drops the last letter typed on a slow phone", "space": "isa", "session": "s4", "session_name": "isa",
+     "url": "https://claude.ai/code/artifact/00000000-0000-4000-8000-0000000000f14", "queued_at": T0 - 125 * MIN, "again": 0,
+     "error": "its space didn't open: no session started in it", "tries": 3},
+    {"id": "f15", "title": "The tour's last clip plays twice", "space": "isa", "session": "s5", "session_name": "mediaroom",
+     "url": "", "queued_at": T0 - 3 * MIN, "again": 0, "error": "", "tries": 0},
+]
+FINDINGS_DROPPED = {}  # id -> the finding, out of the line (only First brings it back)
+
+
+def findings_line():
+    """As `findings::line_view` writes it: the room, and each finding waiting, numbered."""
+    n, cap = FINDINGS_ROOM["at_work"], FINDINGS_ROOM["cap"]
+    queued = [dict(f, place=i + 1, repo="/src/" + f["session_name"], places=[], writeup=f"/state/findings/{f['id']}.md", follows="", stuck=f["tries"] >= 3)
+              for i, f in enumerate(FINDINGS)]
+    return {"cap": cap, "session_cap": 0, "sessions": None, "at_work": n, "spaces": [f"bug-{i}" for i in range(n)],
+            "full": f"{n} bug spaces at work, at most {cap} at once" if cap and n >= cap else None, "queued": queued}
+
+
+def findings_route(h, method, seg):
+    """GET /v1/findings/queue, POST /v1/findings/<id>/bump|drop; True when handled."""
+    if FINDINGS_MODE == "none":
+        return False
+    if seg == ["findings", "queue"] and method == "GET":
+        h.send(200, findings_line())
+        return True
+    if len(seg) == 3 and seg[0] == "findings" and seg[2] in ("bump", "drop") and method == "POST":
+        fid, how = seg[1], seg[2]
+        if not re.fullmatch(r"f\d+", fid):
+            h.err(400, "bad_finding", "a finding looks like f12")
+            return True
+        f = next((f for f in FINDINGS if f["id"] == fid), None)
+        if f is None and how == "bump" and fid in FINDINGS_DROPPED:
+            f = FINDINGS_DROPPED.pop(fid)
+            FINDINGS.append(f)
+        if f is None:
+            h.err(404, "no_finding", f"no finding {fid}") if fid not in FINDINGS_DROPPED else h.err(409, "not_in_line", f"{fid} isn't in line: it was dropped")
+            return True
+        FINDINGS.remove(f)
+        if how == "bump":
+            FINDINGS.insert(0, dict(f, tries=0, error=""))
+        else:
+            FINDINGS_DROPPED[fid] = f
+        print(f"finding {fid}: {how}", flush=True)
+        h.send(200, {"id": fid, "state": "queued" if how == "bump" else "dropped", "line": findings_line()})
+        publish("missions", missions())
+        return True
+    return False
 CLOSED_DECISIONS = []
 MODEL = {"program": "claude", "model": "claude-opus-5-5", "effort": "high",
          "choices": {"models": [{"id": "claude-fable-5-2", "label": "Fable 5.2"}, {"id": "claude-opus-5-5", "label": "Opus 5.5"},
@@ -1477,7 +1533,10 @@ def m_view(m):
 
 
 def missions():
-    return {"spaces": [m_view(m) for m in MISSIONS], "quiet": QUIET_NAMES, "closed_today": CLOSED_TODAY}
+    m = {"spaces": [m_view(m) for m in MISSIONS], "quiet": QUIET_NAMES, "closed_today": CLOSED_TODAY}
+    if FINDINGS_MODE != "none":
+        m["findings"] = findings_line()
+    return m
 
 
 def d_event():
@@ -2055,6 +2114,11 @@ class H(BaseHTTPRequestHandler):
             return prs_route(self, method, seg, dev, self.body() if method == "POST" else b"")
         if seg[:1] in (["questions"], ["questions-policy"]):
             if questions_route(self, method, seg, q, self.body() if method in ("POST", "PUT") else b""):
+                return
+        if QUIET[0] and seg[:1] == ["findings"]:
+            if method == "POST":
+                self.body()  # read, so the connection's next request starts clean
+            if findings_route(self, method, seg):
                 return
         if QUIET[0] and (seg[:1] in (["decisions"], ["missions"], ["thread"], ["setups"], ["launch"], ["tell"], ["actions"], ["model"], ["acts"]) or (len(seg) == 3 and seg[0] == "spaces")):
             if quiet_route(self, method, seg, q, self.body() if method in ("POST", "PUT") else b""):
