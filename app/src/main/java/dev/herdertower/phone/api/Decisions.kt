@@ -78,6 +78,8 @@ data class Decision(
     /** How many sessions are blocked on it now; 0: nothing is blocked. */
     val waiting: Int = 0,
     val title: String = "",
+    /** The whole title, as asked (null: an older tower). */
+    @SerialName("title_full") val titleFull: String? = null,
     val why: String = "",
     val options: List<DecisionOption> = emptyList(),
     /** The tower's pick: an option's label. */
@@ -94,6 +96,10 @@ data class Decision(
     val muted: Boolean = false,
     /** What it is about in full (a command, a plan), when the title alone doesn't say (from a question set). */
     val detail: String = "",
+    /** What it is about in a sentence or two, plain words: shown whole ("": a command or a plan, or an older tower). */
+    val summary: String = "",
+    /** All there is to read, in markdown, when the card shows less of it ("": it shows all of it). */
+    val full: String = "",
     /** On hold: the user took it off their plate until it changes (it is listed apart, never counted or notified). */
     val hold: DecisionHold? = null,
     /** Back from hold: why it came back (it stays on the card until it is answered or held again). */

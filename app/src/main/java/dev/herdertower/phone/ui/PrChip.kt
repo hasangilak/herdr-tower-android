@@ -68,6 +68,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import dev.herdertower.phone.api.MergeConfirm
 import dev.herdertower.phone.api.Pr
@@ -217,7 +218,7 @@ fun PrChip(pr: Pr, onMerge: () -> Unit, modifier: Modifier = Modifier, highlight
 fun ScoreLine(line: String, needsReview: Boolean, modifier: Modifier = Modifier) {
     Text(
         line, modifier, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
-        color = if (needsReview) tc.decisionInk else tc.live, maxLines = 3, overflow = TextOverflow.Ellipsis,
+        color = if (needsReview) tc.decisionInk else tc.live,
     )
 }
 
@@ -291,6 +292,8 @@ fun MergeSheet(
     chain: String? = null,
     /** Merged: the next of a merge of several opens instead of the sheet closing. */
     onMerged: (() -> Unit)? = null,
+    /** What it does, in a sentence or two, as its merge card says it. */
+    about: String? = null,
 ) {
     val ref = pr.ref
     if (ref == null) {
@@ -338,10 +341,14 @@ fun MergeSheet(
         ) {
             chain?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = tc.decisionInk, fontWeight = FontWeight.SemiBold) }
             Text("Merge PR #${p.number}?", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = tc.text, fontWeight = FontWeight.SemiBold)
-            Text(p.title.ifBlank { p.id }, style = MaterialTheme.typography.bodyLarge, color = tc.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(p.title.ifBlank { p.id }, style = MaterialTheme.typography.bodyMedium, color = if (about == null) tc.text else tc.muted, fontWeight = FontWeight.Medium)
+                about?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = tc.text) }
+            }
             Column(Modifier.alpha(if (busy && shown != null) 0.6f else 1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Fact("Repo", p.repo)
-                Fact("Into", if (p.head.isNotBlank()) "${p.base}  ←  ${p.head}" else p.base, strong = PrModel.isProd(p.base))
+                Fact("Into", p.base, strong = PrModel.isProd(p.base))
+                Fact("From", PrModel.breakable(p.head))
                 PrModel.checks(p).let { (t, tone) -> Fact("Checks", t, tone = tone) }
                 PrModel.mergeable(p)?.let { (t, tone) -> Fact("Conflicts", t, tone = tone) }
                 shown?.let { Fact("Method", PrModel.method(it.method)) }
@@ -363,7 +370,7 @@ fun MergeSheet(
                 }
                 is MergeStep.Ready -> {
                     s.note?.let { Notice(it, tc.blocked, Icons.Filled.Refresh) }
-                    PrModel.warnings(s.confirm.pr.base.ifBlank { pr.base }, s.confirm.warnings).forEach { Notice(it, tc.blocked, Icons.Filled.Warning) }
+                    PrModel.warnings(s.confirm.pr.base.ifBlank { pr.base }, s.confirm.warnings).forEach { Notice(PrModel.breakable(it), tc.blocked, Icons.Filled.Warning) }
                     s.confirm.needsOverride?.let { Notice(it, tc.failed, Icons.Filled.Error) }
                     s.blocked?.let { Notice(it, tc.failed, Icons.Filled.Block) }
                     Actions(onCancel = onDismiss) {
@@ -375,7 +382,7 @@ fun MergeSheet(
                 }
                 is MergeStep.Override -> {
                     // The second yes: the failure, and what still holds (into main, …), stay in view.
-                    PrModel.warnings(s.confirm.pr.base.ifBlank { pr.base }, s.confirm.warnings).forEach { Notice(it, tc.blocked, Icons.Filled.Warning) }
+                    PrModel.warnings(s.confirm.pr.base.ifBlank { pr.base }, s.confirm.warnings).forEach { Notice(PrModel.breakable(it), tc.blocked, Icons.Filled.Warning) }
                     Notice(s.confirm.needsOverride ?: "Checks fail. Merge anyway only if you know the failure is unrelated.", tc.failed, Icons.Filled.Error)
                     Text("Are the failing checks unrelated to this change?", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = tc.text, fontWeight = FontWeight.SemiBold)
                     Actions(onCancel = onDismiss, cancel = "Don't merge") {
@@ -404,11 +411,15 @@ fun MergeSheet(
 @Composable
 private fun Fact(label: String, value: String, tone: PrModel.Tone? = null, strong: Boolean = false) {
     if (value.isBlank()) return
-    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(88.dp), style = MaterialTheme.typography.labelLarge, color = tc.faint)
-        tone?.let { Icon(toneIcon(it), null, Modifier.padding(end = 6.dp).size(16.dp), tint = toneColor(it)) }
+    // The label on the first line of its value, however many lines that takes; as wide as the text size needs.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val wide = with(density) { 84.sp.toDp() }
+    val icon = with(density) { 16.sp.toDp() }
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        Text(label, Modifier.width(wide).alignByBaseline(), style = MaterialTheme.typography.labelLarge, color = tc.faint)
+        tone?.let { Icon(toneIcon(it), null, Modifier.padding(end = 6.dp, top = icon / 5).size(icon), tint = toneColor(it)) }
         Text(
-            value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            value, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
             color = if (tone == PrModel.Tone.Bad) tc.failed else tc.text, fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal,
         )
     }

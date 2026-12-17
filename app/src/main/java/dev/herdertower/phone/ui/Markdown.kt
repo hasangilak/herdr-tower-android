@@ -1,9 +1,10 @@
 package dev.herdertower.phone.ui
 
 /**
- * The little markdown the tower's typed answers use: **bold**, *italic*,
- * `code`, [links](https://…) and bare URLs, `-`/`*` bullets, numbered
- * lists, headings and fenced code. Unclosed markers stay as text.
+ * The markdown the tower's typed answers and GitHub's descriptions use:
+ * **bold**, *italic*, `code`, [links](https://…) and bare URLs, `-`/`*`
+ * bullets, checklists, numbered lists, headings, tables and fenced code.
+ * Unclosed markers stay as text.
  */
 object Markdown {
     data class Run(
@@ -17,26 +18,84 @@ object Markdown {
     sealed interface Block {
         data class Paragraph(val runs: List<Run>) : Block
         data class Heading(val runs: List<Run>) : Block
-        data class Bullet(val runs: List<Run>, val depth: Int) : Block
+        /** [done]: a checklist's item, ticked or not; null for a plain bullet. */
+        data class Bullet(val runs: List<Run>, val depth: Int, val done: Boolean? = null) : Block
         data class Numbered(val number: String, val runs: List<Run>, val depth: Int) : Block
         data class Code(val text: String) : Block
+        /** A table: its header's cells, and each row's. */
+        data class Table(val head: List<List<Run>>, val rows: List<List<List<Run>>>) : Block
     }
 
     private val BULLET = Regex("""^(\s*)[-*•+]\s+(.*)$""")
     private val NUMBER = Regex("""^(\s*)(\d{1,3})[.)]\s+(.*)$""")
     private val HEADING = Regex("""^#{1,6}\s+(.*)$""")
+    private val TICK = Regex("""^\[([ xX])]\s+(.*)$""")
+    private val QUOTE = Regex("""^\s*>\s?""")
+    private val RULE = Regex("""^\s*([-*_])(\s*\1){2,}\s*$""")
+    private val TABLE_RULE = Regex("""^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$""")
+    private val HIDDEN = Regex("""<!--.*?(-->|\z)""", RegexOption.DOT_MATCHES_ALL)
 
-    fun parse(text: String): List<Block> {
+    /** A line at least this long that goes on in the next one was wrapped by its writer's editor. */
+    private const val WRAPPED = 50
+
+    /**
+     * A description or a session's message, written for a wide window: a
+     * line its editor wrapped goes on as one sentence, GitHub's hidden
+     * comments are out, a picture is a link to it.
+     */
+    fun document(text: String): List<Block> =
+        parse(shown(text).replace("![](", "![picture](").replace("![", "["), reflow = true)
+
+    /** [text] without GitHub's hidden comments. */
+    fun shown(text: String): String = text.replace(HIDDEN, "")
+
+    /** A table row's cells; a `|` inside `code` or written `\|` is the cell's own. */
+    private fun cells(line: String): List<String> {
+        val out = mutableListOf<String>()
+        val cell = StringBuilder()
+        var code = false
+        val t = line.trim().removePrefix("|")
+        var i = 0
+        while (i < t.length) {
+            val c = t[i]
+            when {
+                c == '\\' && i + 1 < t.length && t[i + 1] == '|' -> { cell.append('|'); i++ }
+                c == '|' && !code -> { out += cell.toString().trim(); cell.setLength(0) }
+                else -> { if (c == '`') code = !code; cell.append(c) }
+            }
+            i++
+        }
+        if (cell.isNotBlank()) out += cell.toString().trim()
+        return out
+    }
+
+    fun parse(text: String, reflow: Boolean = false): List<Block> {
         val blocks = mutableListOf<Block>()
         val para = mutableListOf<String>()
         fun flush() {
-            if (para.isNotEmpty()) blocks += Block.Paragraph(inline(para.joinToString("\n")))
+            if (para.isNotEmpty()) blocks += Block.Paragraph(inline(
+                if (!reflow) para.joinToString("\n")
+                else para.drop(1).foldIndexed(para[0].trim()) { k, all, line -> all + (if (para[k].length >= WRAPPED) " " else "\n") + line.trim() },
+            ))
             para.clear()
         }
+        // A list item's text as written, until its last line is in: the lines under it, indented, go on with it.
+        var item: String? = null
         val lines = text.replace("\r\n", "\n").split("\n")
         var i = 0
         while (i < lines.size) {
-            val line = lines[i]
+            val line = if (reflow) lines[i].replace(QUOTE, "") else lines[i]
+            val goesOn = item
+            item = null
+            if (i + 1 < lines.size && line.contains('|') && TABLE_RULE.matches(lines[i + 1])) {
+                flush()
+                val head = cells(line)
+                i += 2
+                val rows = mutableListOf<List<String>>()
+                while (i < lines.size && lines[i].contains('|') && lines[i].isNotBlank()) rows += cells(lines[i++])
+                blocks += Block.Table(head.map(::inline), rows.map { r -> List(head.size) { inline(r.getOrElse(it) { "" }) } })
+                continue
+            }
             if (line.trimStart().startsWith("```")) {
                 flush()
                 val body = mutableListOf<String>()
@@ -51,13 +110,26 @@ object Markdown {
             val h = HEADING.matchEntire(line)
             when {
                 line.isBlank() -> flush()
+                reflow && RULE.matches(line) -> flush()
                 b != null && b.groupValues[2].isNotBlank() -> {
                     flush()
-                    blocks += Block.Bullet(inline(b.groupValues[2]), b.groupValues[1].length / 2)
+                    val tick = TICK.matchEntire(b.groupValues[2])
+                    item = tick?.groupValues?.get(2) ?: b.groupValues[2]
+                    blocks += Block.Bullet(inline(item), b.groupValues[1].length / 2, tick?.let { it.groupValues[1] != " " })
                 }
                 n != null -> {
                     flush()
-                    blocks += Block.Numbered(n.groupValues[2], inline(n.groupValues[3]), n.groupValues[1].length / 2)
+                    item = n.groupValues[3]
+                    blocks += Block.Numbered(n.groupValues[2], inline(item), n.groupValues[1].length / 2)
+                }
+                // Indented under a list item: the rest of it, not a paragraph of its own.
+                goesOn != null && line.startsWith("  ") && h == null -> {
+                    item = goesOn + " " + line.trim()
+                    blocks[blocks.lastIndex] = when (val was = blocks.last()) {
+                        is Block.Bullet -> was.copy(runs = inline(item))
+                        is Block.Numbered -> was.copy(runs = inline(item))
+                        else -> was
+                    }
                 }
                 h != null -> {
                     flush()

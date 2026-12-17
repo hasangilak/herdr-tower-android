@@ -40,7 +40,7 @@ fun ValidationLine(v: PrValidation?, modifier: Modifier = Modifier) {
     val line = ValidationModel.line(v) ?: return
     Text(
         line, modifier, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
-        color = validationColor(ValidationModel.tone(v)), maxLines = 3, overflow = TextOverflow.Ellipsis,
+        color = validationColor(ValidationModel.tone(v)),
     )
 }
 

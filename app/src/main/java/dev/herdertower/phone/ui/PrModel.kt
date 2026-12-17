@@ -111,6 +111,23 @@ object PrModel {
     fun score(s: dev.herdertower.phone.api.PrScore?): Pair<String, Boolean>? =
         s?.line?.takeIf { it.isNotBlank() }?.let { it to s.needsReview }
 
+    /** The same for a card: what needs the user's eyes, without the files in brackets (they are in the merge sheet's warning). */
+    fun scoreShort(s: dev.herdertower.phone.api.PrScore?): Pair<String, Boolean>? = score(s)?.let { (line, needs) ->
+        val out = StringBuilder()
+        var depth = 0
+        line.forEach { c ->
+            when {
+                c == '(' -> if (depth++ == 0) out.setLength(out.trimEnd().length)
+                c == ')' && depth > 0 -> depth--
+                depth == 0 -> out.append(c)
+            }
+        }
+        out.toString() to needs
+    }
+
+    /** A branch or a path as it may break over lines: after its own separators, not in the middle of a word. */
+    fun breakable(s: String): String = s.replace(Regex("""([-/_.])(?=\w)"""), "$1\u200B")
+
     /** The tower tried to merge it itself and couldn't: why. */
     fun autoFailed(pr: Pr): String? = pr.auto?.takeIf { it.state == "failed" && pr.open }?.let { "The tower couldn't merge it" + (it.why?.let { w -> ": $w" } ?: "") }
 
