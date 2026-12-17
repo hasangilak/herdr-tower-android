@@ -667,9 +667,15 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals("$asked\n\nDev is **ahead**.", DecisionModel.unshown(made))
         assertNull("all of it shows", DecisionModel.unshown(Decision(kind = "question", title = "Ship it?", titleFull = "Ship it?", summary = "The flag is in.")))
         assertNull("an older tower", DecisionModel.unshown(Decision(kind = "question", title = "Ship it?", detail = "The flag is in.")))
-        // A command is never retold: it shows as it is.
-        assertTrue(DecisionModel.verbatim(Decision(kind = "permission")) && !DecisionModel.verbatim(cut))
-        assertNull(DecisionModel.unshown(Decision(kind = "permission", title = "Run it?", titleFull = "Run it?", full = "rm -rf build")))
+    }
+
+    @Test fun aCommandIsToldInWordsAndShownOnRequest() {
+        val bare = Decision(kind = "permission", title = "Allow: Clear the build?", titleFull = "Allow: Clear the build?", detail = "rm -rf build", full = "rm -rf build")
+        assertTrue(DecisionModel.verbatim(bare))
+        assertNull("nothing is said of it yet (or by an older tower): the command shows as it is", DecisionModel.unshown(bare))
+        val told = bare.copy(title = "Delete the old build?", summary = "Deletes the build folder. The next build makes it again.")
+        assertEquals("Delete the old build?", DecisionModel.headline(told))
+        assertEquals("only the command, not its old title too", "rm -rf build", DecisionModel.unshown(told))
     }
 
     @Test fun aScoreOnACardLeavesItsFilesOut() {

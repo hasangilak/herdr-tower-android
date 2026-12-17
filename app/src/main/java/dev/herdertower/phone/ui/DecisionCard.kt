@@ -221,16 +221,18 @@ object DecisionModel {
     /** The question as the card's headline: never one cut short ("…"), which is shown as it was asked. */
     fun headline(d: Decision): String = if (d.title.endsWith("…")) d.titleFull?.takeIf { it.isNotBlank() } ?: d.title else d.title
 
-    /** Its text is a command or a plan the user approves: shown word for word, not as prose. */
+    /** Its text is a command or a plan the user approves: shown word for word, not as prose (a command only on request, once the tower says what it does: `summary`). */
     fun verbatim(d: Decision): Boolean = d.kind == "permission" || d.kind == "blocked" || dev.herdertower.phone.api.PlansApi.isRevisionCard(d)
 
     /**
      * What the card has and doesn't show: the question as it was asked
-     * (when the headline is shorter) and the whole message, or null. A
-     * tower without `summary` sends neither.
+     * (when the headline is shorter) and the whole message; for a command
+     * the tower told in words, the command itself; or null. A tower without
+     * `summary` sends neither.
      */
     fun unshown(d: Decision): String? {
-        if (verbatim(d) || d.summary.isBlank()) return null
+        if (d.summary.isBlank()) return null
+        if (verbatim(d)) return d.full.trim().ifEmpty { null }
         val asked = d.titleFull?.trim().orEmpty().takeIf { it.isNotEmpty() && it != headline(d).trim() }
         return listOfNotNull(asked, d.full.trim().ifEmpty { null }).joinToString("\n\n").ifEmpty { null }
     }
@@ -625,10 +627,10 @@ fun DecisionCard(
             Text(head, Modifier.semantics { heading() }, style = if (head.length > 120) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color = tc.text, fontWeight = FontWeight.SemiBold)
             // What it is about, in a sentence or two: whole, right under the question; all of it on request.
             if (d.summary.isNotBlank()) Text(d.summary.trim(), style = MaterialTheme.typography.bodyLarge, color = tc.text)
-            DecisionModel.unshown(d)?.let { ReadMore(d.id, "Full message", it) }
+            DecisionModel.unshown(d)?.let { if (DecisionModel.verbatim(d)) ReadMore(d.id, "Show the command", it, code = true) else ReadMore(d.id, "Full message", it) }
             // Its risk and confidence, as the Mac's card says them (amber when the risk is high).
             d.scores?.let { ScoresLine(it) }
-            // A command or a plan, word for word (a plan's revision shows its diff whole; anything else in a box that
+            // A plan, or a command nothing is said of yet, word for word (a plan's revision shows its diff whole; anything else in a box that
             // scrolls), and what an older tower sends of a message.
             val whole = dev.herdertower.phone.api.PlansApi.isRevisionCard(d)
             if (d.summary.isBlank()) (d.full.takeIf { it.isNotBlank() && DecisionModel.verbatim(d) } ?: DecisionModel.detail(d))?.let { detail -> DetailBox(d.id, detail, whole, prose = !DecisionModel.verbatim(d)) }

@@ -1240,6 +1240,14 @@ def quiet_world():
          "scores": {"risk": "high", "risk_why": "it reads production data", "floor": "high", "floor_why": "a production database",
                     "confidence": 0.9, "confidence_why": "the brain said 0.90", "brain_confidence": 0.9,
                     "decided": "escalate", "decided_why": "high risk always comes to you", "kind": "sandbox|bash:psql", "line": "risk high · confidence 0.90"}},
+        # A command the tower told in words (`title`, `summary`): the command itself (`full`) on request.
+        {"id": "d-exports", "key": "ask:sandbox:exports", "kind": "permission", "space": "sandbox", "sessions": ["s2"],
+         "title": "Delete the shop's exports older than 30 days?", "title_full": "Allow: Clear the old exports?",
+         "summary": "Removes old export files from the shop project's exports folder and prints how many went. The files can't be brought back, but the shop can export them again.",
+         "detail": "", "full": "cd ~/Work/shop\nnode --input-type=module - <<'EOF'\nimport { readdir, unlink } from \"node:fs/promises\"\n"
+                               "const old = (await readdir(\"exports\")).filter((f) => ageInDays(f) > 30)\nfor (const f of old) await unlink(`exports/${f}`)\n"
+                               "console.log(\"removed\", old.length)\nEOF",
+         "why": "it deletes or overwrites", "options": [{"label": "Yes", "why": "", "pick": True}, {"label": "No", "why": "", "pick": False}], "prs": [], "first_ms": now() - 3 * MIN, "count": 1},
         # The tower's view since 24c1c47: a short title (its first sentence), the rest leading the detail, the whole in title_full;
         # asked again minutes after it was answered (the same id), twice in all; its pick not the first option.
         {"id": "d-roll", "key": "question:sandbox:checkout-rollout", "kind": "choice", "space": "sandbox", "sessions": ["s2"],
@@ -1380,7 +1388,11 @@ def quiet_world():
     shop["score"] = {"needs_review": True, "line": "Needs review: a database migration (src/migrations/0042-order-delivery-columns.ts); infrastructure (.github/workflows/deploy-update-functions.yml and 2 more); and 1 more",
                      "reasons": ["a database migration"], "flags": ["migration"], "planned": "p3#1", "sha": shop["head_sha"]}
     shop["validation"] = {"checks": [check(1, "Express shows only where the shop has it", "npm test -- checkout", "test output", "passed", "14 passing", mins=20),
-                                     check(2, "An Express order keeps its choice", "place an order on dev", "the order's row", "passed", "delivery: express", mins=12)], "edge_cases": []}
+                                     check(2, "An Express order keeps its choice", "place an order on dev", "the order's row", "passed", "delivery: express", mins=12),
+                                     # A session's own check: named by its words, its evidence with the Mac's paths.
+                                     {"id": "Shoppers keep the delivery they picked when they come back", "what": "Shoppers keep the delivery they picked when they come back", "how": "its session's own check",
+                                      "evidence": "", "status": "passed", "proof": "31 visits replayed, all kept it: see /private/tmp/shop/out/visits.html and /private/tmp/shop/out/timing.csv", "by": "s5", "at_ms": now() - 9 * MIN}],
+                          "edge_cases": []}
     PRS["example/shop#318"] = shop
     # Validation (feature validation): each planned PR's checks as its session reported them.
     PRS["example/mediaroom#1273"]["validation"] = {
