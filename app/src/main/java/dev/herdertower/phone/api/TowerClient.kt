@@ -56,8 +56,10 @@ class TowerClient(
 
     private val http: OkHttpClient = base.newBuilder()
         // Calls are queued on OkHttp's dispatcher (so they can be cancelled); the tower serves one request per
-        // connection, and a reconnect asks for several things at once: don't hold them to OkHttp's 5 per host.
-        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 32; maxRequestsPerHost = 16 })
+        // connection and takes at most 8 at once from one address (MAX_PER_IP): a reconnect asks for many things at
+        // once, and past that the tower refuses them (they failed as unreachable). The stream holds one, a probe may
+        // need another: 6 at a time, the rest wait their turn.
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 32; maxRequestsPerHost = MAX_PER_TOWER })
         .sslSocketFactory(trust.sslContext().socketFactory, trust)
         .hostnameVerifier(PinnedTrustManager.ANY_HOST)
         // The tower speaks HTTP/1.1 only.
@@ -352,6 +354,15 @@ class TowerClient(
     suspend fun merge(ref: PrRef, token: String, override: Boolean = false): MergeResult =
         post(MergeResult.serializer(), json(MergeRequest.serializer(), MergeRequest(token, override.takeIf { it })), "prs", ref.owner, ref.repo, ref.number.toString(), "merge")
 
+    /**
+     * "Resolve conflicts": the PR's session (else another of its space in its
+     * repo, else a new one) is asked through the queue to merge the latest
+     * base in, resolve the conflicts, re-run its checks and push. It never
+     * merges. `409 not_resolvable`: nothing to resolve, or nobody to ask.
+     */
+    suspend fun resolvePr(ref: PrRef): PrResolved =
+        post(PrResolved.serializer(), "{}".toRequestBody(JSON), "prs", ref.owner, ref.repo, ref.number.toString(), "resolve")
+
     // Quiet Tower (herder-tower docs/quiet-tower.md, "Step 11: the phone")
 
     /** `GET /v1/decisions`: the main queue in order (muted spaces left out), or one [space]'s own (muted or not). */
@@ -386,6 +397,9 @@ class TowerClient(
     /** `POST /v1/merges/{id}/stop`: nothing more of that chain is merged. */
     suspend fun stopMerges(id: String): MergeChain =
         post(MergeChainResponse.serializer(), "{}".toRequestBody(JSON), "merges", id, "stop").merge
+
+    /** `GET /v1/answered`: what the tower answered for the user, newest first, and the thresholds it answers from (a tower with `scoring`). */
+    suspend fun answered(limit: Int = 50): AnsweredResponse = get(AnsweredResponse.serializer(), "answered", query = mapOf("limit" to limit.toString()))
 
     /** `GET /v1/progress`: how each working session's turn goes (a tower with `progress`). */
     suspend fun progress(): ProgressList = get(ProgressList.serializer(), "progress")
@@ -565,6 +579,9 @@ class TowerClient(
         private fun closeOffMain(r: Response) {
             Dispatchers.IO.asExecutor().execute { runCatching { r.close() } }
         }
+
+        /** Calls open at once to the tower: its limit per address (8) less the stream and a probe. */
+        const val MAX_PER_TOWER = 6
 
         val JSON = "application/json; charset=utf-8".toMediaType()
         val WAV = "audio/wav".toMediaType()

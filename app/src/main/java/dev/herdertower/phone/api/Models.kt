@@ -399,11 +399,17 @@ data class StreamHello(
     /** Each Claude account's usage, and what the failover moved. */
     val accounts: Boolean get() = features.orEmpty().contains("accounts")
 
+    /** Risk and confidence on questions and their decisions, and what was answered for the user (`/v1/answered`). */
+    val scoring: Boolean get() = features.orEmpty().contains("scoring")
+
     /** How each working session's turn goes, and asking one aside (`/v1/sessions/{t}/progress`). */
     val progress: Boolean get() = features.orEmpty().contains("progress")
 
     /** "Merge all N" from the phone: the tower merges a card's PRs in order (`/v1/decisions/{id}/merge-all`). */
     val mergeChain: Boolean get() = features.orEmpty().contains("merge_chain")
+
+    /** "Resolve conflicts" on a PR's merge sheet: its session merges the base in and resolves them (`/v1/prs/{…}/resolve`). */
+    val resolve: Boolean get() = features.orEmpty().contains("resolve")
 }
 
 /** A screenshot a session sent to the tower (`GET /v1/screenshots`). */

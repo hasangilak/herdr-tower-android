@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
@@ -56,6 +57,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -232,7 +234,7 @@ private fun Pill(text: String, color: Color) {
 
 /** A 48dp pill button; [danger] for the merge that goes past failing checks. */
 @Composable
-private fun MergeButton(text: String, enabled: Boolean, prominent: Boolean, modifier: Modifier = Modifier, label: String = text, why: String? = null, danger: Boolean = false, onClick: () -> Unit) {
+private fun MergeButton(text: String, enabled: Boolean, prominent: Boolean, modifier: Modifier = Modifier, label: String = text, why: String? = null, danger: Boolean = false, icon: ImageVector = Icons.Filled.Merge, onClick: () -> Unit) {
     val bg = when {
         !enabled -> tc.faint.copy(alpha = 0.18f)
         danger -> tc.failed
@@ -258,7 +260,7 @@ private fun MergeButton(text: String, enabled: Boolean, prominent: Boolean, modi
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Merge, null, Modifier.size(18.dp), tint = fg)
+            Icon(icon, null, Modifier.size(18.dp), tint = fg)
             Spacer(Modifier.width(6.dp))
             Text(text, style = MaterialTheme.typography.labelLarge, color = fg, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -302,23 +304,53 @@ fun MergeSheet(
     }
     val snack = LocalSnack.current
     var step by remember(pr.id) { mutableStateOf<MergeStep>(MergeStep.Looking()) }
+    // "Resolve conflicts": its session asked (or being asked); the tower's line, or why it couldn't be.
+    var resolve by remember(pr.id) { mutableStateOf<ResolveStep?>(null) }
+    val resolveOn by session.resolveSupported.collectAsStateWithLifecycle()
+    LaunchedEffect(resolve) {
+        if (resolve != ResolveStep.Asking) return@LaunchedEffect
+        session.resolveConflicts(ref)
+            .onSuccess { r ->
+                val line = PrModel.resolvedLine(r, pr)
+                resolve = ResolveStep.Asked(line)
+                snack(line)
+            }
+            .onFailure { resolve = ResolveStep.Failed(PrModel.resolveFailed(it)) }
+    }
     // While it merges the sheet stays: the answer must be seen.
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || step !is MergeStep.Merging })
+    // The PR as the step was taken on it (as the phone had it once the look came back): when it changes, the step is over.
+    var seen by remember(pr.id) { mutableStateOf<Pr?>(null) }
+    fun land(next: MergeStep) {
+        seen = session.prs.value[pr.id] ?: pr
+        step = next
+    }
     // Each look and each try is its own call; whatever step it leads to, the sheet shows.
     LaunchedEffect(step) {
         when (val s = step) {
             is MergeStep.Looking -> session.confirmMerge(ref)
-                .onSuccess { step = MergeStep.looked(it, System.currentTimeMillis(), s.note) }
-                .onFailure { step = MergeStep.lookFailed(it, s.last) }
+                .onSuccess { land(MergeStep.looked(it, System.currentTimeMillis(), s.note)) }
+                .onFailure { land(MergeStep.lookFailed(it, s.last)) }
             is MergeStep.Merging -> session.merge(ref, s.confirm.token, s.override)
                 .onSuccess {
                     step = MergeStep.merged(it)
                     snack("Merged PR #${ref.number} into ${s.confirm.pr.base.ifBlank { pr.base }}")
                     (onMerged ?: onDismiss)()
                 }
-                .onFailure { step = MergeStep.mergeFailed(it, s) }
+                .onFailure { land(MergeStep.mergeFailed(it, s)) }
             else -> {}
         }
+    }
+    // Its commit, state, conflicts, checks or review changed: the buttons come from the PR as it is now
+    // (no "Merge anyway" once its CI passes), not from a look before. A merge under way holds.
+    LaunchedEffect(PrModel.mergePrint(pr)) { step = MergeStep.afterPrChange(step, seen, pr) }
+    // Words from its merge card (here or on the Mac) went to its session: a step taken before is over.
+    val decisions by session.decisions.collectAsStateWithLifecycle()
+    val words = MergeStep.wordsOn(decisions, pr.id)
+    var wordsSeen by remember(pr.id) { mutableStateOf(words) }
+    LaunchedEffect(words) {
+        if (words > wordsSeen) step = MergeStep.afterWords(step)
+        wordsSeen = words
     }
     val busy = step is MergeStep.Looking || step is MergeStep.Merging
     ModalBottomSheet(
@@ -326,14 +358,7 @@ fun MergeSheet(
         sheetState = sheet,
         containerColor = if (tc.dark) Color(0xFF17110E) else Color(0xFFFFF8F1),
     ) {
-        val shown: MergeConfirm? = when (val s = step) {
-            is MergeStep.Looking -> s.last
-            is MergeStep.Ready -> s.confirm
-            is MergeStep.Override -> s.confirm
-            is MergeStep.Merging -> s.confirm
-            is MergeStep.Failed -> s.last
-            is MergeStep.Merged -> null
-        }
+        val shown: MergeConfirm? = MergeStep.shown(step)
         val p = shown?.pr?.takeIf { it.id.isNotBlank() } ?: pr
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 16.dp).navigationBarsPadding(),
@@ -373,8 +398,26 @@ fun MergeSheet(
                     PrModel.warnings(s.confirm.pr.base.ifBlank { pr.base }, s.confirm.warnings).forEach { Notice(PrModel.breakable(it), tc.blocked, Icons.Filled.Warning) }
                     s.confirm.needsOverride?.let { Notice(it, tc.failed, Icons.Filled.Error) }
                     s.blocked?.let { Notice(it, tc.failed, Icons.Filled.Block) }
-                    Actions(onCancel = onDismiss) {
-                        MergeButton(
+                    // Its conflicts (or being behind): its session resolves them at the user's word; the merge stays the user's after.
+                    // GitHub's answer just now, with the freshest fix known (the PR's copy here carries one asked a moment ago).
+                    val live = p.copy(fix = pr.fix ?: p.fix)
+                    val offer = PrModel.resolveOffer(live, supported = resolveOn, step = resolve)
+                    val asking = resolve == ResolveStep.Asking
+                    when (val r = resolve) {
+                        is ResolveStep.Asked -> Notice(r.line, tc.accentHi, Icons.Filled.Build)
+                        is ResolveStep.Failed -> Notice(r.why, tc.failed, Icons.Filled.Error)
+                        else -> if (offer == null) PrModel.fixLine(live)?.takeIf { PrModel.fixing(live) }?.let { Notice(it, tc.accentHi, Icons.Filled.Build) }
+                    }
+                    // Mergeable but behind its base: Bring up to date beside Merge, not in its place.
+                    if (offer != null && s.blocked == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        QuietButton(if (asking) "Asking its session…" else offer, icon = Icons.Filled.Build) { if (!asking) resolve = ResolveStep.Asking }
+                    }
+                    Actions(onCancel = onDismiss, cancel = if (resolve is ResolveStep.Asked) "Close" else "Cancel") {
+                        if (offer != null && s.blocked != null) MergeButton(
+                            if (asking) "Asking its session…" else offer, enabled = !asking, prominent = true,
+                            label = "$offer: PR #${p.number}'s session resolves them, then it is yours to merge", icon = Icons.Filled.Build, modifier = it,
+                        ) { resolve = ResolveStep.Asking }
+                        else MergeButton(
                             "Merge into ${p.base}", enabled = s.blocked == null, prominent = true, why = s.blocked,
                             label = if (s.blocked == null) "Merge PR #${p.number} into ${p.base}" else "Merge: not possible", modifier = it,
                         ) { step = MergeStep.mergeTapped(s, System.currentTimeMillis()) }
@@ -406,6 +449,13 @@ fun MergeSheet(
             }
         }
     }
+}
+
+/** "Resolve conflicts" on the merge sheet: being asked, asked (the tower's line), or why it couldn't be. */
+sealed interface ResolveStep {
+    data object Asking : ResolveStep
+    data class Asked(val line: String) : ResolveStep
+    data class Failed(val why: String) : ResolveStep
 }
 
 @Composable

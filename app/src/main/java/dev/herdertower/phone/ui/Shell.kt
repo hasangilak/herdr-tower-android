@@ -86,6 +86,8 @@ sealed interface Route {
     data object Behaviors : Route
     /** One behavior, or a new one ([id] null). */
     data class Behavior(val id: String?) : Route
+    /** What the tower answered for the user, and why. */
+    data object Answered : Route
 
     /** The tab a route belongs to, or null for one that opens over any of them. */
     val tab: Tab?
@@ -94,7 +96,7 @@ sealed interface Route {
             Spaces, is Space, is Session, NewSpace, Plan -> Tab.Spaces
             Record -> Tab.Record
             is Shots -> Tab.Shots
-            Settings, is Chat, is Question, Behaviors, is Behavior -> null
+            Settings, is Chat, is Question, Behaviors, is Behavior, Answered -> null
         }
 
     /** One of the four places themselves. */
@@ -126,10 +128,12 @@ sealed interface Route {
             is Question -> "question:${r.id}"
             Behaviors -> "behaviors"
             is Behavior -> "behavior:${r.id.orEmpty()}"
+            Answered -> "answered"
         }
 
         fun decode(s: String): Route = when {
             s == "spaces" -> Spaces
+            s == "answered" -> Answered
             s == "record" -> Record
             s == "new" -> NewSpace
             s == "plan" -> Plan
@@ -339,7 +343,8 @@ fun Shell(
                             )
                             Route.Record -> RecordScreen(session, onSession = { go(Route.Session(it)) }, onShot = { go(Route.Shots(open = it)) }, onChat = { go(Route.Chat()) })
                             is Route.Shots -> ScreenshotsScreen(session, route.session, route.open, onBack = if (route.isTab) null else ({ back() }))
-                            Route.Settings -> SettingsScreen(session, theme, onTheme, onBack = { back() }, onRepair = onRepair, onBehaviors = { go(Route.Behaviors) })
+                            Route.Settings -> SettingsScreen(session, theme, onTheme, onBack = { back() }, onRepair = onRepair, onBehaviors = { go(Route.Behaviors) }, onAnswered = { go(Route.Answered) })
+                            Route.Answered -> AnsweredScreen(session, onBack = { back() })
                             is Route.Chat -> ChatScreen(
                                 session, onClose = { back() },
                                 onVoice = {

@@ -62,6 +62,8 @@ data class Question(
     val error: String? = null,
     @SerialName("answered_with") val answeredWith: JsonElement? = null,
     @SerialName("at_ms") val atMs: Long = 0,
+    /** Its risk and confidence once the brain recommended an answer (a tower with `scoring`). */
+    val scores: Scores? = null,
 ) {
     /** Who asks: the session's name, else its address. */
     val who: String get() = name?.takeIf { it.isNotBlank() } ?: session

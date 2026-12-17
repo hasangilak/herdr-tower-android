@@ -129,11 +129,31 @@ object DecisionModel {
     /** "Back from hold: PR #829 merged, which it waited for", on a card that came back; null otherwise. */
     fun backLine(d: Decision): String? = d.back?.takeIf { d.hold == null }?.why?.trim()?.takeIf { it.isNotEmpty() }?.let { "Back from hold: $it" }
 
+    /**
+     * The same card asked again (the same id, minutes after it closed): the
+     * tower's words and when, "Asked again: you answered “10% first” at
+     * 20:37". Null when it wasn't, or when it is back from hold (that line
+     * shows instead, as on the Mac).
+     */
+    fun againLine(d: Decision, clock: (Long) -> String = { dayClock(it) }): String? {
+        if (backLine(d) != null) return null
+        val a = d.again ?: return null
+        val why = a.why.trim().trimEnd('.').takeIf { it.isNotEmpty() } ?: return null
+        return if (a.atMs > 0) "$why at ${clock(a.atMs)}" else why
+    }
+
+    /** The amber line above a card: back from hold, else asked again. */
+    fun topLine(d: Decision, clock: (Long) -> String = { dayClock(it) }): String? = backLine(d) ?: againLine(d, clock)
+
     /** An On hold card's lines: the user's words in quotes (none: nothing), and who held it and since when ("Held by you, on a phone, since 14:20"). */
-    fun holdReason(d: Decision): String? = d.hold?.reason?.trim()?.takeIf { it.isNotEmpty() }?.let { "“$it”" }
+    fun holdReason(d: Decision): String? = if (d.heldByTower) null else d.hold?.reason?.trim()?.takeIf { it.isNotEmpty() }?.let { "“$it”" }
+
+    /** Held by the tower (a merge raise): it waits for its PR's merge card, where the merge is asked. */
+    const val TOWER_HOLD = "Waiting for its merge card"
 
     fun holdLine(d: Decision): String {
         val h = d.hold ?: return "On hold"
+        if (d.heldByTower) return TOWER_HOLD
         val since = if (h.sinceMs > 0) " since ${clock(h.sinceMs)}" else ""
         val waits = h.untilPrs.takeIf { it.isNotEmpty() }?.joinToString(", ") { "#" + it.substringAfter('#') }?.let { " · back when $it merges" }.orEmpty()
         return "Held by ${DecisionsApi.heldBy(h.by)}$since$waits"
@@ -142,14 +162,45 @@ object DecisionModel {
     /** "On hold · 2". */
     fun holdLabel(n: Int): String = "On hold · $n"
 
+    /** Whether "Back to waiting" is offered: a hold the user (or another screen) made; never the tower's own, which ends with its merge card. */
+    fun unholdable(d: Decision): Boolean = d.held && !d.heldByTower
+
     /** Whether it can be put on hold from here: open, the tower's own (not one made here). */
     fun holdable(d: Decision): Boolean = d.open && !d.legacy && d.hold == null
 
     /** "3 sessions wait · 2 min". */
     fun stakeLine(d: Decision, now: Long): String = listOf(DecisionsApi.stake(d), DecisionsApi.waited(d, now)).filter { it.isNotBlank() }.joinToString(" · ")
 
-    /** A waiting row's second line: "sandbox · 3 sessions wait · 2 min". */
-    fun rowLine(d: Decision, now: Long): String = listOf(d.space, DecisionsApi.stake(d).lowercase(), DecisionsApi.waited(d, now)).filter { it.isNotBlank() }.joinToString(" · ")
+    /**
+     * A waiting row's second line: "sandbox · asked 3× · 3 sessions wait ·
+     * 2 min". Under its space's header the space is left out ([withSpace]).
+     */
+    fun rowLine(d: Decision, now: Long, withSpace: Boolean = true): String =
+        listOf(if (withSpace) d.space else "", if (d.count > 1) "asked ${d.count}×" else "", DecisionsApi.stake(d).lowercase(), DecisionsApi.waited(d, now))
+            .filter { it.isNotBlank() }.joinToString(" · ")
+
+    /**
+     * The waiting cards by space, in the queue's order within each and the
+     * spaces in the order their first card comes: grouped only when they are
+     * from more than one space (else one group, no header: the first is "").
+     */
+    fun bySpace(list: List<Decision>): List<Pair<String, List<Decision>>> {
+        val groups = list.groupBy { it.space.trim() }.toList()
+        return if (groups.size > 1) groups else listOf("" to list)
+    }
+
+    /** A space's header over its cards: "sandbox", or "No space" for those outside every space. */
+    fun spaceHead(space: String): String = space.ifBlank { "No space" }
+
+    /**
+     * The order a card's answers show in, as indexes into its options: the
+     * tower's pick first, the rest as given. A merge keeps its order (one
+     * answer per PR, in the order to merge them).
+     */
+    fun answerOrder(d: Decision): List<Int> = DecisionsApi.answerOrder(d)
+
+    /** How many answers show as full-width buttons; the rest are smaller, beside each other. */
+    const val BIG_ANSWERS = 2
 
     /** A PR's checks in the card's words (the tower's own when it gives them) and whether they're bad news. */
     fun checks(pr: DecisionPr): Pair<String, PrModel.Tone>? {
@@ -535,6 +586,8 @@ fun DecisionCard(
     val blocked = DecisionModel.blockedSet(d, sets)
     Card(modifier, strong = true) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Back from hold, or asked again: in amber, above the rest.
+            DecisionModel.topLine(d)?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk, fontWeight = FontWeight.Medium) }
             Row(verticalAlignment = Alignment.Top) {
                 FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     if (tag != null) Text(
@@ -570,10 +623,11 @@ fun DecisionCard(
             // The tower's short title, whole; one it had to cut is shown as it was asked, smaller when that takes lines.
             val head = DecisionModel.headline(d)
             Text(head, Modifier.semantics { heading() }, style = if (head.length > 120) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color = tc.text, fontWeight = FontWeight.SemiBold)
-            DecisionModel.backLine(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk, fontWeight = FontWeight.Medium) }
             // What it is about, in a sentence or two: whole, right under the question; all of it on request.
             if (d.summary.isNotBlank()) Text(d.summary.trim(), style = MaterialTheme.typography.bodyLarge, color = tc.text)
             DecisionModel.unshown(d)?.let { ReadMore(d.id, "Full message", it) }
+            // Its risk and confidence, as the Mac's card says them (amber when the risk is high).
+            d.scores?.let { ScoresLine(it) }
             // A command or a plan, word for word (a plan's revision shows its diff whole; anything else in a box that
             // scrolls), and what an older tower sends of a message.
             val whole = dev.herdertower.phone.api.PlansApi.isRevisionCard(d)
@@ -605,14 +659,17 @@ fun DecisionCard(
                     // Several go in: one button names exactly those, merged in order (each still shows what it does first).
                     val all = if (perPr(d) && !d.legacy) DecisionModel.mergeAllLabel(d, known) else null
                     if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known)) { host.mergeAllTapped(d, DecisionModel.goes(d, known)) }
-                    if (DecisionModel.answerable(d)) d.options.forEachIndexed { i, o ->
+                    // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
+                    val order = DecisionModel.answerOrder(d)
+                    val small = if (d.kind == "merge" || !DecisionModel.answerable(d)) emptyList() else order.drop(DecisionModel.BIG_ANSWERS)
+                    if (DecisionModel.answerable(d)) order.filter { it !in small }.forEach { i -> val o = d.options[i]
                         // Left out of the merge: its words say so ("#840 isn't in this merge: it's a draft"), not a button.
                         val out = DecisionModel.leftOut(d, i, known)
                         // A merge's PR, as the Mac's row: its title and what it does, a breaking change (rose), its review score
                         // (amber: needs review; cyan: low risk; not when the break is its only reason), its planned checks, or that
                         // nothing outside depends on it. Above its button, all on the card's own edge: read, then decide.
                         if (d.kind == "merge") d.prs.getOrNull(i)?.let { p ->
-                            if (i > 0 || all != null) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = tc.edge)
+                            if (i != order.first() || all != null) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = tc.edge)
                             PrAbout(p, titled = true)
                             BreakingBox(p.impact)
                             if (scoreShown(p.score, p.impact)) PrModel.scoreShort(p.score)?.let { (line, needs) -> ScoreLine(line, needs) }
@@ -621,6 +678,9 @@ fun DecisionCard(
                         }
                         val label = if (out) DecisionModel.leftOutLabel(d, i, known) else if (all != null) d.prs.getOrNull(i)?.let { "Merge only #${it.number} into ${it.base.ifBlank { "its base" }}" } ?: o.label else o.label
                         BigAnswer(label, primary = o.pick && !out && all == null, why = o.why, enabled = !out) { host.answer(d, i) }
+                    }
+                    if (small.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        small.forEach { i -> PillButton(d.options[i].label) { host.answer(d, i) } }
                     }
                     // Under the Merge button: more for its PRs, in the user's words, and what was asked already.
                     if (DecisionModel.takesPrWords(d)) PrWords(d, host)
@@ -682,6 +742,15 @@ private fun PrWords(d: Decision, host: DecisionHost) {
                 }
             }
         }
+    }
+}
+
+/** A space's header over its waiting cards: its name and how many. */
+@Composable
+fun SpaceHead(space: String, count: Int, modifier: Modifier = Modifier) {
+    Row(modifier.padding(start = 4.dp, top = 4.dp).semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(DecisionModel.spaceHead(space), style = MaterialTheme.typography.labelLarge, color = tc.muted, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("$count", style = MaterialTheme.typography.labelLarge, color = tc.faint)
     }
 }
 
@@ -818,7 +887,7 @@ fun DecisionDone(d: Decision, modifier: Modifier = Modifier) {
 
 /** A decision waiting behind the open one: its title and what waits on it. Tap to open it. */
 @Composable
-fun DecisionRow(d: Decision, now: Long, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun DecisionRow(d: Decision, now: Long, onClick: () -> Unit, modifier: Modifier = Modifier, withSpace: Boolean = true) {
     Column(
         modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card)
             .clickable(role = Role.Button, onClickLabel = "Open this decision", onClick = onClick)
@@ -826,7 +895,7 @@ fun DecisionRow(d: Decision, now: Long, onClick: () -> Unit, modifier: Modifier 
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(d.title, style = MaterialTheme.typography.titleMedium, color = tc.text, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(DecisionModel.rowLine(d, now), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(DecisionModel.rowLine(d, now, withSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         DecisionModel.backLine(d)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     }
 }
@@ -858,7 +927,7 @@ fun HeldCard(
             Text(d.title, style = MaterialTheme.typography.titleMedium, color = tc.muted, fontWeight = FontWeight.SemiBold, maxLines = if (open) 6 else 2, overflow = TextOverflow.Ellipsis)
             DecisionModel.holdReason(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.text) }
             Text(DecisionModel.holdLine(d), style = MaterialTheme.typography.bodySmall, color = tc.faint)
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (DecisionModel.unholdable(d)) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton("Back to waiting", primary = true) { host.unhold(d) }
             }
         }
@@ -901,4 +970,14 @@ fun RuleOffers(session: TowerSession, space: String? = null, modifier: Modifier 
             }
         }
     }
+}
+
+/** A question's risk and confidence in a line ("Risk medium (it reaches a remote service) · confidence 0.62 · yours: …"), amber when high. */
+@Composable
+fun ScoresLine(s: dev.herdertower.phone.api.Scores, modifier: Modifier = Modifier) {
+    Text(
+        dev.herdertower.phone.api.ScoringApi.text(s), modifier.semantics { contentDescription = dev.herdertower.phone.api.ScoringApi.text(s) },
+        style = MaterialTheme.typography.bodySmall, color = if (s.high) tc.decisionInk else tc.muted,
+        fontWeight = if (s.high) FontWeight.SemiBold else FontWeight.Normal,
+    )
 }

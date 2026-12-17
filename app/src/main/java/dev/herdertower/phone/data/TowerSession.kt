@@ -85,11 +85,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 sealed interface Link {
     /** No tower paired yet. */
     data object Unpaired : Link
-    /** In the background and not the voice: the stream is closed on purpose. */
+    /** In the background a while (past [TowerSession.BACKGROUND_KEEP_MS]) and not the voice: the stream is closed on purpose, and opens again quietly when the app comes back. */
     data object Idle : Link
     /** Opening the stream; [failing] is why the last attempt failed (null on a first try), so a retry in flight still shows it. */
     data class Connecting(val attempt: Int, val failing: String? = null) : Link
-    data class Live(val voice: Boolean) : Link
+    /**
+     * The stream is open. [resuming]: it is being opened again after the app
+     * was away (or a live stream dropped), and the app stays live meanwhile,
+     * so nothing flashes "not connected"; it lands in a moment, or turns into
+     * [Connecting] after [TowerSession.RESUME_GRACE_MS].
+     */
+    data class Live(val voice: Boolean, val resuming: Boolean = false) : Link
     /** Dropped; trying again in [seconds]. */
     data class Retrying(val seconds: Int, val reason: String, val attempt: Int) : Link
     /**
@@ -107,7 +113,8 @@ sealed interface Link {
 
 /**
  * Everything the app knows about the tower and the one event stream it
- * keeps open: the panel's feed while the app is on screen, or the voice
+ * keeps open: the panel's feed while the app is on screen (and for a few
+ * minutes after it leaves, so switching apps doesn't drop it), or the voice
  * stream (`?voice=1`) for as long as the phone is the tower's voice, screen
  * on or off (kept alive by [dev.herdertower.phone.voice.VoiceService]).
  */
@@ -124,6 +131,8 @@ class TowerSession(
     private val giveUpMs: Long = GIVE_UP_MS,
     /** And how many tries it takes at least ([GIVE_UP_TRIES]). */
     private val giveUpTries: Int = GIVE_UP_TRIES,
+    /** How long the stream is held off screen, and when a dropped or silent one opens again at once (tests shorten them). */
+    private val timing: StreamTiming = StreamTiming(),
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -195,6 +204,27 @@ class TowerSession(
     /** After this phone asks something, the stream stays open a while even in the background, so the reply isn't missed. */
     private val _lingering = MutableStateFlow(false)
     private var lingerJob: CoJob? = null
+    /**
+     * The app just went to the background: the panel's feed stays open for
+     * [StreamTiming.keepMs], so switching to another app and back doesn't drop it.
+     */
+    private val _kept = MutableStateFlow(false)
+    private var keepJob: CoJob? = null
+    /**
+     * The connection service runs ([LinkService]): the process stays in the
+     * foreground as far as Android is concerned, so the panel's feed stays
+     * open off screen for as long as it runs, and retries there like the voice.
+     */
+    private val _held = MutableStateFlow(false)
+    private val _stayConnected = MutableStateFlow(settings.stayConnected)
+    /** Whether the connection is kept open in the background, by [LinkService] and its notification. */
+    val stayConnected: StateFlow<Boolean> = _stayConnected.asStateFlow()
+    /** When the app last left the screen; null while on it. */
+    private var awaySince: Long? = null
+    /** When the stream last brought anything (a ping at least, every 10 s): a kept stream silent for longer is dead. */
+    @Volatile private var lastHeardMs = 0L
+    /** The next stream opens quietly: the app was live when it went (or its kept stream dropped in the background). */
+    private var quietNext = false
     /** The last clip heard (or seen) here, to ask for what was missed after a gap. */
     @Volatile private var lastClip: String? = settings.lastClip
         set(v) {
@@ -211,6 +241,8 @@ class TowerSession(
     val offline: StateFlow<Boolean> = _offline.asStateFlow()
 
     private val _foreground = MutableStateFlow(false)
+    /** Whether the app is on screen (what may start a foreground service). */
+    val foreground: StateFlow<Boolean> = _foreground.asStateFlow()
     /**
      * Skip the backoff: conflated, so a tap (or the Wi-Fi coming back) while
      * an attempt is still in flight isn't lost; it retries as soon as that
@@ -237,28 +269,38 @@ class TowerSession(
         scope.launch {
             // Keyed on the mode, not on each flag: with the phone as the voice, going to the background
             // or back must not reopen the voice stream (the Mac would take over mid-reply).
-            combine(_creds, _voiceOn, _foreground, _lingering, _blocked) { c, v, fg, linger, blocked ->
+            // Held open off screen: a reply being waited for, or the app only just gone to the background.
+            val holding = combine(_lingering, _kept, _held) { linger, kept, held -> linger || kept || held }
+            combine(_creds, _voiceOn, _foreground, holding, _blocked) { c, v, fg, hold, blocked ->
                 // The pairing, not its address list: the tower sending its current addresses mustn't reopen the stream.
-                if (c == null) null else Want("${c.deviceId}|${c.fingerprint}|${c.token.hashCode()}", streamMode(v, fg, linger), blocked)
+                if (c == null) null else Want("${c.deviceId}|${c.fingerprint}|${c.token.hashCode()}", streamMode(v, fg, hold), blocked)
             }
                 .distinctUntilChanged()
                 .collectLatest { want ->
                     when {
                         want == null -> {
                             player.hush()
+                            quietNext = false
                             _link.value = Link.Unpaired
                         }
                         want.blocked != null -> {
                             player.hush()
+                            quietNext = false
                             _link.value = want.blocked
                         }
                         want.mode == StreamMode.Idle -> {
                             player.hush()
+                            // Closed while live: the app coming back opens it again quietly.
+                            if (_link.value is Link.Live) quietNext = true
+                            Log.i(TAG, "stream: closed in the background")
                             _link.value = Link.Idle
                         }
                         else -> {
                             if (want.mode != StreamMode.Voice) player.hush()
-                            stream(want.mode == StreamMode.Voice)
+                            // Live (another mode) or closed while live: no flash of "not connected" while it opens.
+                            val quiet = quietNext || _link.value is Link.Live
+                            quietNext = false
+                            stream(want.mode == StreamMode.Voice, quiet)
                         }
                     }
                 }
@@ -289,12 +331,82 @@ class TowerSession(
     /** Which stream to keep open: none, the panel's feed, or the voice stream (which also feeds the panel). */
     enum class StreamMode { Idle, Panel, Voice }
 
+    /** What to do when the stream drops (see [afterDrop]). */
+    enum class Drop {
+        /** Wait the backoff and try again (the retry card shows). */
+        Backoff,
+        /** Open it again now; the app stays live meanwhile. */
+        AtOnce,
+        /** Off screen, held open only because the app just left: stop, and open it again when the app comes back. */
+        StopInBackground,
+    }
+
+    /**
+     * The app came on screen ([fg]) or left it. Leaving keeps the panel's feed
+     * open for [StreamTiming.keepMs]; coming back within that finds it still open (a
+     * stream that went silent meanwhile is replaced at once, quietly, see
+     * [checkKeptStream]), and after it reopens it quietly. The flags change
+     * in the order that never passes through Idle, so the stream isn't
+     * dropped in between.
+     */
     fun setForeground(fg: Boolean) {
-        _foreground.value = fg
-        // On screen, the cards show: their notifications go.
-        if (fg) decisionNotices.clearAll()
-        // The app opened: the one time the phone tries again by itself after giving up.
-        if (fg && _offline.value) tryAgain()
+        val now = System.currentTimeMillis()
+        if (fg) {
+            _foreground.value = true
+            keepJob?.cancel()
+            _kept.value = false
+            val away = awaySince?.let { now - it }
+            awaySince = null
+            // On screen, the cards show: their notifications go.
+            decisionNotices.clearAll()
+            // The app opened: the one time the phone tries again by itself after giving up.
+            if (_offline.value) tryAgain() else if (away != null) checkKeptStream(away)
+        } else {
+            if (!_foreground.value) return
+            awaySince = now
+            keepJob?.cancel()
+            _kept.value = true
+            keepJob = scope.launch {
+                delay(timing.keepMs)
+                _kept.value = false
+            }
+            _foreground.value = false
+        }
+    }
+
+    /**
+     * Back on screen after [awayMs] with the stream still open: the process
+     * may have been frozen or the network cut (Doze) meanwhile. What it
+     * buffered arrives at once on waking, a ping at least every 10 s; a
+     * stream that brought nothing for [StreamTiming.staleMs] is dead, and is replaced now
+     * (the app stays live meanwhile) instead of after its read timeout.
+     */
+    private fun checkKeptStream(awayMs: Long) {
+        scope.launch {
+            delay(RESUME_CHECK_MS)
+            val link = _link.value
+            if (link !is Link.Live || link.resuming) return@launch
+            val silent = System.currentTimeMillis() - lastHeardMs
+            if (silent > timing.staleMs) {
+                Log.i(TAG, "stream: back after ${awayMs / 1000} s, nothing heard for ${silent / 1000} s: opening it again quietly")
+                kick.trySend(Unit)
+            } else {
+                Log.i(TAG, "stream: back after ${awayMs / 1000} s, still open (heard ${silent / 1000} s ago)")
+            }
+        }
+    }
+
+    /** Keep the connection open in the background (with its notification), or not. */
+    fun setStayConnected(on: Boolean) {
+        settings.stayConnected = on
+        _stayConnected.value = on
+    }
+
+    /** The connection service started ([on]) or stopped: while it runs the stream is held open off screen. */
+    fun setHeld(on: Boolean) {
+        if (_held.value == on) return
+        Log.i(TAG, if (on) "stream: held open by the connection service" else "stream: the connection service stopped")
+        _held.value = on
     }
 
     fun setVoice(on: Boolean) {
@@ -356,7 +468,7 @@ class TowerSession(
             tryAgain()
             return
         }
-        if (_link.value !is Link.Live) {
+        if ((_link.value as? Link.Live)?.resuming != false) {
             retryNow.trySend(Unit)
             return
         }
@@ -558,21 +670,51 @@ class TowerSession(
 
     // The stream
 
-    private suspend fun stream(voice: Boolean) {
+    /** Turns a quiet open that takes too long into Connecting; cancelled once it lands or fails. */
+    private var graceJob: CoJob? = null
+
+    /**
+     * Keeps the stream open until cancelled. [quiet]: the app was live a
+     * moment ago (back from the background, or another mode), so it stays
+     * live while this opens (see [Link.Live.resuming]).
+     */
+    private suspend fun stream(voice: Boolean, quiet: Boolean = false) {
+        try {
+            streamLoop(voice, quiet)
+        } finally {
+            graceJob?.cancel()
+        }
+    }
+
+    private suspend fun streamLoop(voice: Boolean, startQuiet: Boolean) {
         var attempt = 0
         var failing: String? = null
         var switching = false
+        var quiet = startQuiet
         // When this outage began (its first failed try); null while the tower answers.
         var downSince: Long? = null
         while (true) {
             val creds = _creds.value ?: return
             // Moving to another route: the app stays "live" until it lands (no flash of Not connected).
-            if (!switching) _link.value = Link.Connecting(attempt, failing)
-            Log.i(TAG, "stream: connecting (try ${attempt + 1}${if (voice) ", voice" else ""})")
+            // Opening again after being away: live meanwhile too, for a moment (the grace).
+            val startedAt = System.currentTimeMillis()
+            graceJob?.cancel()
+            if (quiet && !switching) {
+                _link.value = Link.Live(voice, resuming = true)
+                val at = attempt
+                graceJob = scope.launch {
+                    delay(RESUME_GRACE_MS)
+                    if ((_link.value as? Link.Live)?.resuming == true) _link.value = Link.Connecting(at, null)
+                }
+            } else if (!switching) {
+                _link.value = Link.Connecting(attempt, failing)
+            }
+            Log.i(TAG, "stream: connecting (try ${attempt + 1}${if (voice) ", voice" else ""}${if (quiet) ", quietly" else ""})")
             switching = false
             kick.tryReceive() // a move asked for before this connect
             var route: TowerHost? = null
             var live = false
+            var liveAt = 0L
             val reason = try {
                 val c = when (val p = pick(creds)) {
                     is Pick.Found -> useRoute(creds, p.host).also { route = p.host }
@@ -590,6 +732,7 @@ class TowerSession(
                     throw StreamEnded()
                 }
                 merge(events, kick.receiveAsFlow().map<Unit, TowerEvent> { throw RouteChanged() }).collect { ev ->
+                    lastHeardMs = System.currentTimeMillis()
                     if (ev is TowerEvent.Hello) {
                         // What this tower has is checked once, on connecting: the Quiet Tower, or the calls from before it.
                         quiet(ev.hello.quiet)
@@ -600,9 +743,15 @@ class TowerSession(
                         _impactSupported.value = ev.hello.impact
                         _releasesSupported.value = ev.hello.releases
                         _mergeChainSupported.value = ev.hello.mergeChain
+                        _resolveSupported.value = ev.hello.resolve
                         _progressSupported.value = ev.hello.progress
+                        _scoringSupported.value = ev.hello.scoring
                         _pairingSupported.value = ev.hello.pairing
                         live = true
+                        liveAt = lastHeardMs
+                        graceJob?.cancel()
+                        if (quiet) Log.i(TAG, "stream: open again in ${liveAt - startedAt} ms, quietly")
+                        quiet = false
                         route?.let {
                             _activeRoute.value = ActiveRoute(it)
                             settings.lastRoute = it.id
@@ -646,12 +795,37 @@ class TowerSession(
             } catch (e: Exception) {
                 e.message ?: "Connection lost."
             }
+            graceJob?.cancel()
             if (switching) {
                 // Straight on to the new route: no backoff, no retry card.
                 attempt = 0
                 failing = null
                 continue
             }
+            val after = System.currentTimeMillis()
+            when (afterDrop(voice, _foreground.value, _lingering.value || _held.value, if (live) after - liveAt else null, timing.minLiveMs)) {
+                Drop.StopInBackground -> {
+                    // Only held open because the app just left the screen: no retrying off screen (Doze would make
+                    // that look like the Mac being offline). It opens again, quietly, when the app comes back.
+                    Log.i(TAG, "stream: dropped in the background ($reason): opening it again when the app comes back")
+                    quietNext = live || _link.value is Link.Live
+                    _link.value = Link.Idle
+                    _kept.value = false // no longer wanted: this is cancelled
+                    kotlinx.coroutines.awaitCancellation()
+                }
+                Drop.AtOnce -> {
+                    // It had been live a while: open it again at once, the app live meanwhile.
+                    Log.i(TAG, "stream: dropped after ${(after - liveAt) / 1000} s live ($reason): opening it again at once")
+                    if (voice) player.hush()
+                    quiet = true
+                    attempt = 0
+                    failing = null
+                    downSince = null
+                    continue
+                }
+                Drop.Backoff -> {}
+            }
+            quiet = false
             // A clip half-played when the voice dropped won't be resumed; the Mac takes over.
             if (voice) player.hush()
             attempt++
@@ -863,7 +1037,7 @@ class TowerSession(
                 }
                 return
             } catch (e: Exception) {
-                Log.i(TAG, "decisions: ${e.javaClass.simpleName}")
+                Log.i(TAG, "decisions: ${e.javaClass.simpleName}: ${e.message}")
             }
             if (wait < 0 || _link.value !is Link.Live) return
             delay(wait)
@@ -1076,7 +1250,8 @@ class TowerSession(
     suspend fun checkInBackground(force: Boolean = false): String {
         val creds = _creds.value ?: return "not paired"
         if (_blocked.value != null) return "blocked: ${_blocked.value}"
-        if (_link.value is Link.Live) return "the stream is open"
+        // A stream kept open off screen may have died while the phone slept: only one heard lately does the check's work.
+        if ((_link.value as? Link.Live)?.resuming == false && System.currentTimeMillis() - lastHeardMs <= timing.staleMs) return "the stream is open"
         // The Mac is offline: no tries in the background until the app opens or the network changes ([force]).
         if (_offline.value && !force) return "the Mac is offline: not trying"
         val c = when (val p = pick(creds)) {
@@ -1181,8 +1356,19 @@ class TowerSession(
     /** Whether the tower takes a merge card's "Merge all" from the phone (else the phone merges each PR itself, in order). */
     val mergeChainSupported: StateFlow<Boolean> = _mergeChainSupported.asStateFlow()
 
+    private val _resolveSupported = MutableStateFlow(false)
+    /** Whether the tower has its session resolve a PR's conflicts at the user's word ("Resolve conflicts" on the merge sheet). */
+    val resolveSupported: StateFlow<Boolean> = _resolveSupported.asStateFlow()
+
     /** Hands a merge card's PRs ([keys], in order) to the tower, which merges them one after the other. */
     suspend fun mergeAll(d: Decision, keys: List<String>): Result<dev.herdertower.phone.api.MergeChain> = act { it.mergeAll(d.id, keys) }
+
+    private val _scoringSupported = MutableStateFlow(false)
+    /** Whether the tower scores its recommendations (risk, confidence) and lists what it answered for the user. */
+    val scoringSupported: StateFlow<Boolean> = _scoringSupported.asStateFlow()
+
+    /** What the tower answered for the user lately, and the thresholds it answers from. */
+    suspend fun answered(): Result<dev.herdertower.phone.api.AnsweredResponse> = act { it.answered() }
 
     private val _progressSupported = MutableStateFlow(false)
     /** Whether the tower says how working sessions' turns go, and can ask one aside. */
@@ -1647,6 +1833,21 @@ class TowerSession(
     suspend fun confirmMerge(ref: PrRef): Result<MergeConfirm> =
         act { it.confirmMerge(ref) }.onSuccess { if (it.pr.id.isNotBlank()) setPrs(listOf(it.pr)) }
 
+    /**
+     * "Resolve conflicts" on [ref]: its session is asked to resolve them
+     * (never to merge). The PR's copy here carries the fix at once, so its
+     * chip and its card say "Being fixed by …" before the next `pr` event.
+     */
+    suspend fun resolveConflicts(ref: PrRef): Result<dev.herdertower.phone.api.PrResolved> =
+        act { it.resolvePr(ref) }.onSuccess { r ->
+            val now = r.pr?.takeIf { it.id.isNotBlank() } ?: _prs.value[ref.key]
+            if (now != null) {
+                val fixed = if (r.fix != null) now.copy(fix = r.fix) else now
+                _prs.value = _prs.value + (fixed.id.ifBlank { ref.key } to fixed)
+                deriveDecisions()
+            }
+        }
+
     /** Step two: merges with the token from [confirmMerge]; [override] after the user's second yes to failing checks. */
     suspend fun merge(ref: PrRef, token: String, override: Boolean = false): Result<MergeResult> =
         act { it.merge(ref, token, override) }.onSuccess { r -> r.pr?.let { setPrs(listOf(it)) } }
@@ -1770,7 +1971,7 @@ class TowerSession(
         } catch (e: SSLMismatch) {
             block(Link.CertificateChanged(e.mismatch.got))
         } catch (e: Exception) {
-            Log.i(TAG, "refresh failed: ${e.javaClass.simpleName}")
+            Log.i(TAG, "refresh failed: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -2036,7 +2237,9 @@ class TowerSession(
         _impactSupported.value = false
         _releasesSupported.value = false
         _mergeChainSupported.value = false
+        _resolveSupported.value = false
         _progressSupported.value = false
+        _scoringSupported.value = false
         _ruleOffers.value = emptyList()
         _tellVoice.value = null
         _spaceThreads.value = emptyMap()
@@ -2096,9 +2299,33 @@ class TowerSession(
         private const val DISCOVERY_EVERY_MS = 30_000L
         private const val ACTION_WATCH_MS = 15 * 60_000L
 
+        /** How long the panel's feed stays open after the app leaves the screen (switching apps and back doesn't drop it). */
+        const val BACKGROUND_KEEP_MS = 5 * 60_000L
+        /** How long a quiet open may take before the app says it is connecting. */
+        const val RESUME_GRACE_MS = 4_000L
+        /** Back on screen: how long the kept stream gets to deliver what it buffered before it is judged. */
+        const val RESUME_CHECK_MS = 1_500L
+        /** A stream silent this long is dead: the tower pings every 10 s. */
+        const val STALE_MS = 15_000L
         /** A note the tower's event already carries: the same words, sent within this of the phone's. */
         const val NOTE_SAME_MS = 60_000L
-        /** The stream to keep open: the voice whenever this phone is it (on screen or not), else the feed while on screen or lingering. */
+        /** A stream live at least this long that drops is opened again at once (a shorter one backs off: no tight loop). */
+        const val MIN_LIVE_MS = 10_000L
+
+        /**
+         * After the stream dropped: [liveForMs] how long it had been live (null:
+         * it never got through). The panel's feed off screen (not the voice,
+         * no reply awaited, not held by the connection service: [lingering]
+         * covers both) stops; a stream live for [MIN_LIVE_MS] or more
+         * opens again at once; anything else backs off.
+         */
+        fun afterDrop(voice: Boolean, foreground: Boolean, lingering: Boolean, liveForMs: Long?, minLiveMs: Long = MIN_LIVE_MS): Drop = when {
+            !voice && !foreground && !lingering -> Drop.StopInBackground
+            liveForMs != null && liveForMs >= minLiveMs -> Drop.AtOnce
+            else -> Drop.Backoff
+        }
+
+        /** The stream to keep open: the voice whenever this phone is it (on screen or not), else the feed while on screen or held ([lingering]: a reply awaited, or the app only just in the background). */
         fun streamMode(voice: Boolean, foreground: Boolean, lingering: Boolean): StreamMode = when {
             voice -> StreamMode.Voice
             foreground || lingering -> StreamMode.Panel
@@ -2139,3 +2366,15 @@ class SpaceBusy(val sessions: List<BusySession>, message: String) : Exception(me
 
 /** An undo the tower held back: these sessions would lose work. Undoing anyway ends them all the same (a worktree with changes is still kept). */
 class ActHeld(val sessions: List<HeldSession>, message: String) : Exception(message)
+
+/**
+ * The stream's timings off screen: how long the panel's feed stays open
+ * after the app leaves the screen ([keepMs]), how long a stream must have
+ * been live for a drop to reopen it at once ([minLiveMs]), and how long a
+ * kept stream may stay silent before it counts as dead ([staleMs]).
+ */
+data class StreamTiming(
+    val keepMs: Long = TowerSession.BACKGROUND_KEEP_MS,
+    val minLiveMs: Long = TowerSession.MIN_LIVE_MS,
+    val staleMs: Long = TowerSession.STALE_MS,
+)

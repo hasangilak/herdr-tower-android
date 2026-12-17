@@ -1,6 +1,7 @@
 package dev.herdertower.phone.api
 
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -40,6 +41,31 @@ class TowerClientTest {
         MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build()
 
     private fun taken(): RecordedRequest = server.takeRequest(5, TimeUnit.SECONDS) ?: error("no request")
+
+    /**
+     * A reconnect asks for many things at once; the tower takes at most 8
+     * connections from one address and refuses the rest. The client keeps to
+     * 6 at a time (the stream and a probe have the others): every call still
+     * gets its answer, the rest waiting their turn.
+     */
+    @Test fun neverMoreCallsAtOnceThanTheTowerTakesFromOnePhone() = runBlocking {
+        val open = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                most.accumulateAndGet(open.incrementAndGet(), ::maxOf)
+                Thread.sleep(150)
+                open.decrementAndGet()
+                return json("""{"api": 1}""")
+            }
+        }
+        val c = client()
+        val calls = (1..14).map { async(kotlinx.coroutines.Dispatchers.IO) { c.hello() } }
+        calls.forEach { it.await() }
+        assertEquals(14, server.requestCount)
+        assertTrue("at most ${TowerClient.MAX_PER_TOWER} at once (was ${most.get()})", most.get() <= TowerClient.MAX_PER_TOWER)
+        assertTrue("still several at once (${most.get()})", most.get() >= 3)
+    }
 
     @Test fun pairsWithoutATokenAndReturnsTheTokenOnce() = runBlocking {
         token = null

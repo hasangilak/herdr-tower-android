@@ -44,6 +44,8 @@ class DecisionNotices internal constructor(
         fun active(): Set<String>
         /** An answer from the notification didn't go in: say so on it. */
         fun failed(d: Decision, why: String) {}
+        /** The decision showing changed (its count, its words, asked again): its notification is replaced, silently. */
+        fun update(d: Decision) {}
     }
 
     /** The ids already seen, in the order seen, kept across restarts: a decision notifies once, also after the process was stopped. */
@@ -54,6 +56,9 @@ class DecisionNotices internal constructor(
 
     private val known = LinkedHashSet(seen.load())
 
+    /** What each notification showing says, by decision: one whose card changed is replaced (silently). */
+    private val shownAs = mutableMapOf<String, String>()
+
     /**
      * Follows the decisions (every open one, a muted space's marked): one
      * whose id the phone has not seen notifies when it is open, not muted,
@@ -62,6 +67,9 @@ class DecisionNotices internal constructor(
      * asked again keeps its id, and a muted space's decision is never
      * notified, not when its space is unmuted either. A notification goes
      * when its decision is being answered, is muted, or leaves the list.
+     * One per card id: a card that changes (its count, its words, asked
+     * again with the same id) replaces its notification without a sound, and
+     * never alerts again; only a new id, or one back from hold, does.
      */
     fun follow(all: List<Decision>, background: Boolean) {
         var changed = false
@@ -74,10 +82,18 @@ class DecisionNotices internal constructor(
                 if (!new) out.cancel(d.id)
                 continue
             }
-            if ((new || back) && background && canPost()) out.post(d)
+            val showing = out.active()
+            if ((new || back) && background && canPost()) {
+                out.post(d)
+                shownAs[d.id] = face(d)
+            } else if (d.id in showing && shownAs[d.id] != face(d) && canPost()) {
+                out.update(d)
+                shownAs[d.id] = face(d)
+            }
         }
         val here = all.map { it.id }.toSet()
         (out.active() - here).forEach(out::cancel)
+        shownAs.keys.retainAll(out.active())
         if (changed) {
             while (known.size > MAX_SEEN) known.remove(known.first())
             seen.save(known.toList())
@@ -143,7 +159,9 @@ class DecisionNotices internal constructor(
 
         override fun failed(d: Decision, why: String) = show(d, why)
 
-        private fun show(d: Decision, failure: String?) {
+        override fun update(d: Decision) = show(d, null, silent = true)
+
+        private fun show(d: Decision, failure: String?, silent: Boolean = false) {
             channel()
             val open = PendingIntent.getActivity(
                 context, d.id.hashCode(),
@@ -167,7 +185,9 @@ class DecisionNotices internal constructor(
                         .setContentTitle("A decision waits for you").setCategory(NotificationCompat.CATEGORY_REMINDER).build(),
                 )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setOnlyAlertOnce(failure != null)
+                // Replaced (a failure said, the card changed): no sound, no buzz, no peek.
+                .setOnlyAlertOnce(failure != null || silent)
+                .setSilent(silent)
                 .setContentIntent(open)
                 .setAutoCancel(true)
             actions(d).forEach { (index, label) ->
@@ -257,19 +277,24 @@ class DecisionNotices internal constructor(
         /** "sandbox · 3 sessions wait". */
         fun line(d: Decision): String =
             d.back?.why?.takeIf { it.isNotBlank() }?.let { "Back from hold: $it" }
-                ?: listOf(d.why, DecisionsApi.stake(d)).filter { it.isNotBlank() }.joinToString(" · ")
+                ?: d.again?.why?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() }
+                ?: listOf(d.why, DecisionsApi.stake(d), if (d.count > 1) "asked ${d.count}×" else "").filter { it.isNotBlank() }.joinToString(" · ")
+
+        /** What a notification shows of [d]: when this changes, it is replaced. */
+        internal fun face(d: Decision): String =
+            listOf(d.title, d.detail, d.why, d.count, d.waiting, d.again?.why, d.again?.atMs, d.back?.why, d.options.map { it.label }).joinToString("\u0000")
 
         /** The seen set's mark for a decision back from hold at [atMs]. */
         internal fun backMark(id: String, atMs: Long) = "$id@back:$atMs"
 
         /**
-         * The answers a notification offers: the first two, each with its
-         * index. None for a merge (merging shows what it would do first, in
+         * The answers a notification offers: the first two as the card shows
+         * them (the tower's pick first), each with its index. None for a merge (merging shows what it would do first, in
          * the app) or for a decision with nothing to pick.
          */
         fun actions(d: Decision): List<Pair<Int, String>> =
             if (d.kind == "merge" || !DecisionsApi.answerable(d)) emptyList()
-            else d.options.withIndex().filter { it.value.label.isNotBlank() }.take(2).map { it.index to it.value.label.take(40) }
+            else DecisionsApi.answerOrder(d).filter { d.options[it].label.isNotBlank() }.take(2).map { it to d.options[it].label.take(40) }
 
         /**
          * Whether a notification may be posted: the app's notifications on,
