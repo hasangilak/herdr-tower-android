@@ -81,7 +81,7 @@ fun BreakingBox(i: PrImpact?, modifier: Modifier = Modifier) {
 fun QuietImpactLine(i: PrImpact?, modifier: Modifier = Modifier) {
     if (!LocalImpact.current) return
     val line = ImpactModel.quiet(i) ?: return
-    Text(line, modifier, style = MaterialTheme.typography.labelSmall, color = tc.faint, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    Text(line, modifier, style = MaterialTheme.typography.labelSmall, color = tc.faint)
 }
 
 /** The merge sheet's way to see every dependent: by what it uses, each with its repo, file:line, function and the line itself. */

@@ -25,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -217,6 +218,23 @@ object DecisionModel {
         return word to tone
     }
 
+    /** The question as the card's headline: never one cut short ("…"), which is shown as it was asked. */
+    fun headline(d: Decision): String = if (d.title.endsWith("…")) d.titleFull?.takeIf { it.isNotBlank() } ?: d.title else d.title
+
+    /** Its text is a command or a plan the user approves: shown word for word, not as prose. */
+    fun verbatim(d: Decision): Boolean = d.kind == "permission" || d.kind == "blocked" || dev.herdertower.phone.api.PlansApi.isRevisionCard(d)
+
+    /**
+     * What the card has and doesn't show: the question as it was asked
+     * (when the headline is shorter) and the whole message, or null. A
+     * tower without `summary` sends neither.
+     */
+    fun unshown(d: Decision): String? {
+        if (verbatim(d) || d.summary.isBlank()) return null
+        val asked = d.titleFull?.trim().orEmpty().takeIf { it.isNotEmpty() && it != headline(d).trim() }
+        return listOfNotNull(asked, d.full.trim().ifEmpty { null }).joinToString("\n\n").ifEmpty { null }
+    }
+
     /** What the box under the title shows: what the detail says beyond the title (a question's whole text often starts with it), or null. */
     fun detail(d: Decision): String? {
         val full = d.detail.trim()
@@ -318,6 +336,8 @@ object DecisionModel {
 class DecisionHost(private val session: TowerSession, private val scope: CoroutineScope, private val snack: (String) -> Unit) {
     var words by mutableStateOf<Decision?>(null)
     var merging by mutableStateOf<Pr?>(null)
+    /** What that PR does, in a sentence or two, as its card says it. */
+    private var about by mutableStateOf<String?>(null)
     /** A merge of several, in order, while its sheet steps through them: the PRs and which one is up. */
     var chain by mutableStateOf<Pair<List<DecisionPr>, Int>?>(null)
 
@@ -449,6 +469,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     /** A PR's own Merge: the sheet that looks first, then merges. */
     fun merge(pr: DecisionPr) {
+        about = pr.summary.trim().ifEmpty { null }
         merging = session.prs.value[pr.key] ?: Pr(key = pr.key, repo = pr.repo, number = pr.number, base = pr.base, title = pr.title, url = pr.url.orEmpty(), merge = pr.merge ?: dev.herdertower.phone.api.PrGate(can = true))
     }
 
@@ -478,7 +499,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             val prs by session.prs.collectAsStateWithLifecycle()
             val c = chain
             MergeSheet(
-                session, prs[p.id] ?: p,
+                session, prs[p.id] ?: p, about = about,
                 onDismiss = { merging = null; chain = null },
                 chain = c?.let { (list, i) -> DecisionModel.chainNote(list, i) },
                 onMerged = if (c != null) ({ mergedOne() }) else null,
@@ -599,13 +620,18 @@ fun DecisionCard(
                     }
                 }
             }
-            // The tower's short title, whole (never cut here); a long one's rest leads the detail.
-            Text(d.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = tc.text, fontWeight = FontWeight.SemiBold)
+            // The tower's short title, whole; one it had to cut is shown as it was asked, smaller when that takes lines.
+            val head = DecisionModel.headline(d)
+            Text(head, Modifier.semantics { heading() }, style = if (head.length > 120) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color = tc.text, fontWeight = FontWeight.SemiBold)
+            // What it is about, in a sentence or two: whole, right under the question; all of it on request.
+            if (d.summary.isNotBlank()) Text(d.summary.trim(), style = MaterialTheme.typography.bodyLarge, color = tc.text)
+            DecisionModel.unshown(d)?.let { ReadMore(d.id, "Full message", it) }
             // Its risk and confidence, as the Mac's card says them (amber when the risk is high).
             d.scores?.let { ScoresLine(it) }
-            // A plan's revision shows its diff whole; anything else in a box that scrolls.
+            // A command or a plan, word for word (a plan's revision shows its diff whole; anything else in a box that
+            // scrolls), and what an older tower sends of a message.
             val whole = dev.herdertower.phone.api.PlansApi.isRevisionCard(d)
-            DecisionModel.detail(d)?.let { detail -> DetailBox(d.id, detail, whole) }
+            if (d.summary.isBlank()) (d.full.takeIf { it.isNotBlank() && DecisionModel.verbatim(d) } ?: DecisionModel.detail(d))?.let { detail -> DetailBox(d.id, detail, whole, prose = !DecisionModel.verbatim(d)) }
             // A merge with an answer per PR says it all in its answers; its links are in the menu.
             if (d.prs.isNotEmpty() && !perPr(d)) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 d.prs.forEach { pr ->
@@ -639,19 +665,19 @@ fun DecisionCard(
                     if (DecisionModel.answerable(d)) order.filter { it !in small }.forEach { i -> val o = d.options[i]
                         // Left out of the merge: its words say so ("#840 isn't in this merge: it's a draft"), not a button.
                         val out = DecisionModel.leftOut(d, i, known)
+                        // A merge's PR, as the Mac's row: its title and what it does, a breaking change (rose), its review score
+                        // (amber: needs review; cyan: low risk; not when the break is its only reason), its planned checks, or that
+                        // nothing outside depends on it. Above its button, all on the card's own edge: read, then decide.
+                        if (d.kind == "merge") d.prs.getOrNull(i)?.let { p ->
+                            if (i != order.first() || all != null) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = tc.edge)
+                            PrAbout(p, titled = true)
+                            BreakingBox(p.impact)
+                            if (scoreShown(p.score, p.impact)) PrModel.scoreShort(p.score)?.let { (line, needs) -> ScoreLine(line, needs) }
+                            ValidationLine(p.validation)
+                            QuietImpactLine(p.impact)
+                        }
                         val label = if (out) DecisionModel.leftOutLabel(d, i, known) else if (all != null) d.prs.getOrNull(i)?.let { "Merge only #${it.number} into ${it.base.ifBlank { "its base" }}" } ?: o.label else o.label
                         BigAnswer(label, primary = o.pick && !out && all == null, why = o.why, enabled = !out) { host.answer(d, i) }
-                        // A merge's row, as the Mac's: a breaking change first (rose), its review score (amber: needs review; cyan: low
-                        // risk; not when the break is its only reason), its planned checks, or that nothing outside depends on it.
-                        if (d.kind == "merge") d.prs.getOrNull(i)?.let { p ->
-                            val pad = Modifier.padding(start = 16.dp, end = 8.dp)
-                            // What it does, in a sentence or two; the whole description on request.
-                            PrAbout(p, pad)
-                            BreakingBox(p.impact)
-                            if (scoreShown(p.score, p.impact)) PrModel.score(p.score)?.let { (line, needs) -> ScoreLine(line, needs, pad) }
-                            ValidationLine(p.validation, pad)
-                            QuietImpactLine(p.impact, pad)
-                        }
                     }
                     if (small.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         small.forEach { i -> PillButton(d.options[i].label) { host.answer(d, i) } }
@@ -729,12 +755,18 @@ fun SpaceHead(space: String, count: Int, modifier: Modifier = Modifier) {
 }
 
 /**
- * What a card is about beyond its title (a long title's rest first, then
- * the command or the plan): folded to two lines, tapped open whole. A plan's
- * revision shows its diff whole from the start.
+ * What a card is about beyond its title: a command or a plan word for word,
+ * folded to a few lines, tapped open whole. A plan's revision shows its
+ * diff whole from the start. [prose]: an older tower's message, as it reads.
  */
 @Composable
-private fun DetailBox(id: String, detail: String, whole: Boolean) {
+private fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolean = false) {
+    if (prose) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.text.copy(alpha = 0.05f)).padding(14.dp)) {
+            MarkdownText(detail, tc.text, style = MaterialTheme.typography.bodyMedium, document = true)
+        }
+        return
+    }
     var open by remember(id) { mutableStateOf(whole) }
     var more by remember(id) { mutableStateOf(false) }
     Column(
@@ -746,7 +778,7 @@ private fun DetailBox(id: String, detail: String, whole: Boolean) {
         Text(
             detail, Modifier.then(if (open && !whole) Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()) else Modifier),
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.screenText,
-            maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+            maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) more = it.hasVisualOverflow },
         )
         if (!whole && (more || open)) Text(if (open) "Fold ▴" else "Show it all ▾", style = MaterialTheme.typography.labelMedium, color = tc.faint)

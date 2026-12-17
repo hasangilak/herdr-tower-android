@@ -817,6 +817,56 @@ def questions_route(h, method, seg, q, b):
     return True
 
 
+LONG_BODY = """## What changes
+
+A shop that has **Express** switched on shows it as a third delivery choice in
+the checkout, next to Standard and Pickup. Its price comes from the shop's own
+`express_price` setting, and the order keeps which choice was made.
+
+## Before and after
+
+| | Standard | Pickup | Express |
+|---|---|---|---|
+| Shown in the checkout | yes | yes | only where the shop has it |
+| Price | by weight | free | the shop's `express_price` |
+| Order e-mail | unchanged | unchanged | names the choice |
+
+## How it was checked
+
+- [x] Unit tests for the price (14 new, all pass)
+- [x] Opened the checkout in three shops:
+  - one without Express: nothing new is shown
+  - one with Express and no price: the choice is greyed out, with
+    "Ask the shop" under it
+- [ ] The e-mail in German (needs the translation from EX-41)
+
+### Risk
+
+1. A migration adds two empty columns to `orders`; it changes no existing rows.
+2. The order export has one more column at the end, see
+   [the export's page](https://example.com/docs/export).
+
+```
+npm run test -- checkout
+```
+"""
+LONG_QUESTION = ("May the backend session open the release PR from dev into main now, carrying #407 (the cache switch, off until each step is "
+                 "approved) plus two analytics changes with one database migration, leaving the merge to you?")
+LONG_MESSAGE = """The release is ready to go. Dev has three changes that production doesn't have yet:
+
+- **#407:** the new cache, behind a switch from this ticket. It stays off until you approve each step.
+- **#405 and #406:** two analytics changes by Robin, on dev since this morning.
+- **One database migration, from #406:** it adds four empty columns to the `subscriptions` table and changes no existing data.
+
+| Step | What turns on | Who sees it |
+|---|---|---|
+| 1 | the cache for `GET /plans` | nobody, it only warms up |
+| 2 | reads from the cache | 10% of shops |
+| 3 | all reads | everyone |
+
+Merging the release PR deploys production at once, so the merge is yours. After that deploy, I'll ask you about the first cache step.
+
+May I open the release PR from dev into main now? It would contain #407 and also Robin's #405 and #406 with one database migration, and I would leave the merge to you."""
 # FAKE_FAIL_FIRST_ANSWER=1: the first answer stops with 409 changed (to see the failed state).
 FAIL_NEXT = [bool(os.environ.get("FAKE_FAIL_FIRST_ANSWER"))]
 
@@ -1177,6 +1227,24 @@ def quiet_world():
                  {"repo": "example/support", "number": 842, "base": "dev", "title": "Support Studio: count open knowledge gaps in the column",
                   "body": "", "asked_body": True}],
          "first_ms": now() - 45 * MIN},
+        # A description as sessions write them (wrapped lines, a table, a checklist, lists in lists), and a question with
+        # its short line, its summary and its session's whole message: what an open card must lay out.
+        {"id": "d-long", "key": "merge:isa:example/shop", "kind": "merge", "space": "isa", "sessions": [],
+         "title": "Merge PR #318 into dev (example/shop)", "why": "merge", "detail": "", "options": [],
+         "prs": [{"repo": "example/shop", "number": 318, "base": "dev", "title": "feat(checkout): a third delivery choice, Express, can be picked and priced where the shop has it",
+                  "body": LONG_BODY,
+                  "summary": "Shoppers can pick Express delivery, with its price shown, in shops that switched it on. Two new columns are added to the orders table; shops without Express see no change."}],
+         "first_ms": now() - 3 * MIN},
+        {"id": "d-ask", "key": "question:isa:release-pr", "kind": "question", "space": "isa", "sessions": ["s5"], "why": "it deploys or releases",
+         "title": "Open the release PR from dev into main now?", "title_full": LONG_QUESTION,
+         "summary": "It carries the cache switch, still off, and two analytics changes by Robin with one database migration. Opening it changes nothing; merging it deploys production at once.",
+         "full": LONG_MESSAGE, "detail": LONG_QUESTION + "\n\n…" + LONG_MESSAGE[-500:],
+         "options": [{"label": "Yes, open the release PR", "why": "You said go for prod. The migration only adds empty columns, and opening the PR changes nothing until you merge it.", "pick": True},
+                     {"label": "Check with Robin first", "why": "Two analytics changes and their migration would go to production with ours.", "pick": False},
+                     {"label": "Wait", "why": "Leave production as it is for now.", "pick": False}],
+         "prs": [], "first_ms": now() - 2 * MIN,
+         "scores": {"risk": "high", "risk_why": "it deploys or releases", "floor": "high", "floor_why": "it deploys or releases", "confidence": 0.7, "confidence_why": "", "brain_confidence": 0.7,
+                    "decided": "escalate", "decided_why": "high risk: always yours", "kind": "isa|question:release", "line": "risk high · confidence 0.70"}},
         {"id": "d-planq", "key": "plan:p4:q3", "kind": "choice", "space": "sandbox", "sessions": [], "why": "plan",
          "title": "Publish to MediaRoom at once, or batch every 5 minutes?", "detail": "decides stage 3's webhook",
          "options": [{"label": "At once", "why": "simplest", "pick": True}, {"label": "Batch every 5 minutes", "why": "fewer calls", "pick": False}], "prs": [],
@@ -1250,6 +1318,14 @@ def quiet_world():
     PRS["example/landing#42"].update(score=dict(low, planned="p4#1", sha=PRS["example/landing#42"]["head_sha"]),
                                      auto={"state": "merged", "why": "low risk, into dev; its checks passed and its reviewer agreed", "sha": PRS["example/landing#42"]["head_sha"], "at_ms": T0 - 35 * MIN})
     STATE["auto_merge"] = True
+    # The PR of the long card (d-long): every line a merge card can have under it.
+    shop = _pr("example/shop", 318, "feat(checkout): a third delivery choice, Express, can be picked and priced where the shop has it", "dev", "feature/checkout-express-delivery-third-choice-and-price",
+               [("CI / build", True), ("CI / test", True), ("CI / lint", True)], "s5", "shop", "isa", 3, waiting=True)
+    shop["score"] = {"needs_review": True, "line": "Needs review: a database migration (src/migrations/0042-order-delivery-columns.ts); infrastructure (.github/workflows/deploy-update-functions.yml and 2 more); and 1 more",
+                     "reasons": ["a database migration"], "flags": ["migration"], "planned": "p3#1", "sha": shop["head_sha"]}
+    shop["validation"] = {"checks": [check(1, "Express shows only where the shop has it", "npm test -- checkout", "test output", "passed", "14 passing", mins=20),
+                                     check(2, "An Express order keeps its choice", "place an order on dev", "the order's row", "passed", "delivery: express", mins=12)], "edge_cases": []}
+    PRS["example/shop#318"] = shop
     # Validation (feature validation): each planned PR's checks as its session reported them.
     PRS["example/mediaroom#1273"]["validation"] = {
         "checks": [check(1, "Each clip plays at its step of the tour", "npm test -- tour-clips", "test output", "passed", "14 passing (tour-clips)", mins=40),

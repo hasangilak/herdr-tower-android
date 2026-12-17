@@ -97,6 +97,10 @@ data class Decision(
     val muted: Boolean = false,
     /** What it is about in full (a command, a plan), when the title alone doesn't say (from a question set). */
     val detail: String = "",
+    /** What it is about in a sentence or two, plain words: shown whole ("": a command or a plan, or an older tower). */
+    val summary: String = "",
+    /** All there is to read, in markdown, when the card shows less of it ("": it shows all of it). */
+    val full: String = "",
     /** A question's risk and confidence, and what they decided (a tower with `scoring`). */
     val scores: Scores? = null,
     /** On hold: the user took it off their plate until it changes (it is listed apart, never counted or notified). */

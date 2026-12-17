@@ -120,7 +120,11 @@ class QuietModelsTest {
         assertNull("not looked at, or an older tower", DescriptionModel.about(p.copy(body = null)))
         assertEquals("No description on GitHub. The tower asked its session to write one.", DescriptionModel.missingLine(true))
         assertEquals("No description on GitHub.", DescriptionModel.missingLine(false))
-        assertEquals(listOf("Summary", "Support Studio gets a Knowledge gaps column:", "counts open gaps", "Testing", "ran it"), DescriptionModel.lines(body))
+val long = "One whole sentence here. ".repeat(12).trim()
+        assertTrue(DescriptionModel.opening(long).let { it.length <= 220 && it.endsWith("here.") })
+        assertTrue(DescriptionModel.opening("word ".repeat(80)).endsWith("word…"))
+        assertEquals("Shoppers see one price.", DescriptionModel.opening("<!-- say what\nchanges -->\n## Before and after\n\n| | a |\n|---|---|\n| Price | 1 |\n\nShoppers see **one** price.\n\nMore."))
+        assertEquals("Adds the price (14 tests). Opened it in three shops: one without it", DescriptionModel.opening("- [x] Adds the price (14 tests)\n- Opened it in three shops:\n  - one without it"))
         // As the tower sends it.
         val wire = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
             .decodeFromString(DecisionPr.serializer(), """{"repo":"o/app","number":842,"body":"","asked_body":true,"summary":""}""")
@@ -651,5 +655,27 @@ class QuietModelsTest {
         assertEquals("Restart v2 training · quiet, possibly stuck", SessionModel.jobLine(dev.herdertower.phone.api.AgentJob(what = "Restart v2 training", stuck = true)))
         assertEquals("npm run dev · port 3002", SessionModel.serverLine(dev.herdertower.phone.api.AgentServer("npm run dev", ports = listOf(3002))))
         assertEquals("Postgres in Docker", SessionModel.serverLine(dev.herdertower.phone.api.AgentServer("Postgres in Docker")))
+    }
+
+    @Test fun aQuestionIsShownWholeWithItsSummaryAndTheRestOnRequest() {
+        val asked = "May I open the release PR from dev into main now, carrying the switch and two more changes, leaving the merge to you?"
+        val cut = Decision(kind = "question", title = "May I open the release PR from dev into main now, carrying…", titleFull = asked, summary = "It carries one switch, still off.", full = "Dev is **ahead**.")
+        assertEquals("never a question cut short", asked, DecisionModel.headline(cut))
+        assertEquals("Dev is **ahead**.", DecisionModel.unshown(cut))
+        val made = cut.copy(title = "Open the release PR now?")
+        assertEquals("Open the release PR now?", DecisionModel.headline(made))
+        assertEquals("$asked\n\nDev is **ahead**.", DecisionModel.unshown(made))
+        assertNull("all of it shows", DecisionModel.unshown(Decision(kind = "question", title = "Ship it?", titleFull = "Ship it?", summary = "The flag is in.")))
+        assertNull("an older tower", DecisionModel.unshown(Decision(kind = "question", title = "Ship it?", detail = "The flag is in.")))
+        // A command is never retold: it shows as it is.
+        assertTrue(DecisionModel.verbatim(Decision(kind = "permission")) && !DecisionModel.verbatim(cut))
+        assertNull(DecisionModel.unshown(Decision(kind = "permission", title = "Run it?", titleFull = "Run it?", full = "rm -rf build")))
+    }
+
+    @Test fun aScoreOnACardLeavesItsFilesOut() {
+        val s = dev.herdertower.phone.api.PrScore(needsReview = true, line = "Needs review: a database migration (db/0042_x.sql); infrastructure (a.yml (2 jobs) and 1 more); and 1 more")
+        assertEquals("Needs review: a database migration; infrastructure; and 1 more" to true, PrModel.scoreShort(s))
+        assertNull(PrModel.scoreShort(null))
+        assertEquals("feature/\u200Bthird-\u200Bchoice", PrModel.breakable("feature/third-choice"))
     }
 }
