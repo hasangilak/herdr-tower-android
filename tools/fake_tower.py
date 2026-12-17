@@ -149,7 +149,8 @@ PRS = {f"{p['repo']}#{p['number']}": p for p in [
     _pr("example/web", 41, "spike: a second payment provider", "dev", "spike-pay", [("CI / build", True)], "t5", "web", "Storefront", 85, state="closed"),
     _pr("example/web", 12, "chore: bump the UI kit to 4.0", "main", "deps-ui-4", [("CI / build", True), ("CI / test", True)], "t5", "web", "Storefront", 50, mergeable="conflicting"),
     _pr("example/api", 88, "fix: retry uploads that time out", "dev", "retry-uploads", [("CI / build", True), ("CI / test", True), ("CI / lint", None), ("e2e", None), ("deploy preview", None)], "t3", "api", "Storefront", 9),
-    _pr("example/api", 91, "feat: export orders as CSV", "dev", "orders-csv", [("CI / build", True), ("CI / test", True), ("CI / lint", True)], "t3", "api", "Storefront", 7, waiting=True),
+    # Behind dev, still mergeable (the repo doesn't require it up to date): "Bring up to date" beside Merge.
+    dict(_pr("example/api", 91, "feat: export orders as CSV", "dev", "orders-csv", [("CI / build", True), ("CI / test", True), ("CI / lint", True)], "t3", "api", "Storefront", 7, waiting=True), merge_state="behind"),
     _pr("example/mediaroom", 1250, "release: support tickets can open a new request beside an open one", "main", "dev",
         [("CI / build", True), ("CI / test", True), ("CI / lint", False), ("e2e", True), ("deploy preview", True)], "t9", "b2c tickets mediaroom", "Infra", 5, waiting=True),
 ]}
@@ -354,6 +355,24 @@ def pr_life():
     pr_changed("example/api#88")
 
 
+CI_LOOKED = threading.Event()
+
+
+def ci_fixed(after_s):
+    """FAKE_CI_FIXED_S=<s>: the failing PR's session pushes its fix that long after a merge sheet first looks at it (#1277 on the merge card,
+    whose e2e fails from that look; #1250 without the Quiet Tower, failing from the start): a new commit, every check passing (20 Nov: a PR's
+    merge card kept "Merge anyway" after this). A merge sheet at "Merge anyway" then looks again."""
+    CI_LOOKED.wait()
+    time.sleep(after_s)
+    key = next(k for n in ("#1277", "#1250") for k in PRS if k.endswith(n))
+    p = PRS[key]
+    p["head_sha"] = hashlib.sha1(f"{key} fixed {now()}".encode()).hexdigest()
+    n = p["checks"]["total"]
+    p["checks"] = {"state": "passing", "failing": [], "pending": [], "passed": n, "total": n}
+    print(f"PR {key}: the fix landed, checks pass", flush=True)
+    pr_changed(key)
+
+
 def prs_route(h, method, seg, dev, b):
     if seg == ["prs"] and method == "GET":
         day = now() - 86400_000
@@ -369,10 +388,36 @@ def prs_route(h, method, seg, dev, b):
     if len(seg) == 4 and method == "GET":
         return h.send(200, {"pr": pr_view(p)})
     if seg[4:] == ["confirm"] and method == "POST":
+        if p.pop("conflicts_on_look", False):
+            p["mergeable"] = "conflicting"
+        if p.pop("fails_on_look", False):
+            p["checks"] = {"state": "failing", "failing": ["e2e"], "pending": [], "passed": p["checks"]["total"] - 1, "total": p["checks"]["total"]}
+        if p["checks"]["state"] == "failing":
+            CI_LOOKED.set()
+            p["checked_ms"] = now()  # asked GitHub just now (a phone keeps the newest copy it has)
         tok = secrets.token_hex(12)
         PR_TOKENS[tok] = (dev["id"], key, p["head_sha"], now() + 2 * MIN)
         g = pr_gate(p)
         return h.send(200, {"token": tok, "expires_ms": now() + 2 * MIN, "pr": pr_view(p), "method": "squash", **g})
+    if seg[4:] == ["resolve"] and method == "POST":
+        # The user's "Resolve conflicts": its session is asked; some seconds on it pushes the fix and GitHub says it merges cleanly.
+        behind = p.get("merge_state") == "behind"
+        if p["state"] != "open" or (p["mergeable"] != "conflicting" and not behind):
+            return h.err(409, "not_resolvable", f"PR #{p['number']} has no conflicts GitHub knows of")
+        doing = f"bringing it up to date with {p['base']}" if behind and p["mergeable"] != "conflicting" else f"resolving its conflicts with {p['base']}"
+        f = p.get("fix")
+        if f and not f.get("back"):
+            return h.send(200, {"asked": False, "line": f"Being fixed by {p['name']}: {doing}.", "fix": f, "pr": pr_view(p)})
+        p["fix"] = {"what": "behind" if doing.startswith("bringing") else "conflicts", "to": p["session"], "to_name": p["name"], "asked_ms": now(), "tries": (f or {}).get("tries", 0) + 1, "back": None}
+        print(f"PR {key}: {p['session']} asked to resolve its conflicts with {p['base']}", flush=True)
+        pr_changed(key, "update")
+
+        def fixed():
+            time.sleep(int(os.environ.get("FAKE_RESOLVE_S", "40")))
+            p.update(mergeable="mergeable", merge_state="clean", fix=None, checked_ms=now())
+            pr_changed(key, "update")
+        threading.Thread(target=fixed, daemon=True).start()
+        return h.send(200, {"asked": True, "line": f"Being fixed by {p['name']}: {doing}.", "fix": p["fix"], "pr": pr_view(p)})
     if seg[4:] == ["merge"] and method == "POST":
         d = json.loads(b or b"{}")
         t = PR_TOKENS.pop(d.get("token", ""), None)
@@ -1190,11 +1235,40 @@ def quiet_world():
         {"id": "d-db", "key": "raised:sandbox:production-read", "kind": "permission", "space": "sandbox", "sessions": ["s1", "s2", "s3"],
          "title": "Allow one read of the production database", "why": "Production data",
          "detail": "psql $PROD_READONLY -c \"select id, status, updated_at from storefront_drafts limit 200\"",
-         "options": [{"label": "Allow once", "why": "", "pick": True}, {"label": "No", "why": "", "pick": False}], "prs": [], "first_ms": now() - 2 * MIN},
+         "options": [{"label": "Allow once", "why": "", "pick": True}, {"label": "No", "why": "", "pick": False}], "prs": [], "first_ms": now() - 2 * MIN, "count": 3,
+         # Risk and confidence (feature scoring): high risk always comes to the user.
+         "scores": {"risk": "high", "risk_why": "it reads production data", "floor": "high", "floor_why": "a production database",
+                    "confidence": 0.9, "confidence_why": "the brain said 0.90", "brain_confidence": 0.9,
+                    "decided": "escalate", "decided_why": "high risk always comes to you", "kind": "sandbox|bash:psql", "line": "risk high · confidence 0.90"}},
+        # The tower's view since 24c1c47: a short title (its first sentence), the rest leading the detail, the whole in title_full;
+        # asked again minutes after it was answered (the same id), twice in all; its pick not the first option.
+        {"id": "d-roll", "key": "question:sandbox:checkout-rollout", "kind": "choice", "space": "sandbox", "sessions": ["s2"],
+         "title": "Roll the new checkout out to 10% of shoppers first, or to everyone at once?",
+         "title_full": "Roll the new checkout out to 10% of shoppers first, or to everyone at once? The flag is ready on both apps, the dashboards "
+                       "watch conversion and errors per variant, and the last rollout this size took two days to settle.",
+         "detail": "The flag is ready on both apps, the dashboards watch conversion and errors per variant, and the last rollout this size took two days to settle."
+                   "\n\nflag: checkout_v2 · dashboards: conversion, errors · rollback: one switch",
+         "why": "Rollout", "count": 2, "again": {"why": "Asked again: you answered \u201c10% first\u201d", "at_ms": now() - 6 * MIN},
+         "options": [{"label": "Everyone at once", "why": "", "pick": False}, {"label": "10% first", "why": "the tower's pick: a smaller blast radius", "pick": True},
+                     {"label": "Wait until Monday", "why": "", "pick": False}],
+         "prs": [], "first_ms": now() - 3 * MIN},
+        # A merge raise the tower holds until its PR's merge card (the merge is asked there): under On hold, no Back to waiting.
+        {"id": "d-raise", "key": "raised:isa:merge-845", "kind": "raised", "space": "isa", "sessions": ["s5"],
+         "title": "Merge PR #845 into dev once its review passes (example/support)", "why": "merge", "detail": "", "options": [], "prs": [],
+         "hold": {"reason": "until its PR's merge card: the merge is asked there", "by": "tower", "since_ms": now() - 2 * MIN, "until_prs": []},
+         "first_ms": now() - 2 * MIN},
+        # One the user held, for the difference: Back to waiting.
+        {"id": "d-later", "key": "raised:industrial-landing-page:launch-post", "kind": "raised", "space": "industrial-landing-page", "sessions": ["s6"],
+         "title": "Post the launch note on the blog?", "why": "Content", "detail": "", "options": [], "prs": [],
+         "hold": {"reason": "after the launch", "by": "phone:d_demo", "since_ms": now() - 20 * MIN, "until_prs": []},
+         "first_ms": now() - 40 * MIN},
         {"id": "d-pick", "key": "question:industrial-landing-page:which-microscope-drawing", "kind": "choice", "space": "industrial-landing-page", "sessions": ["s6"],
          "title": "Which microscope drawing?", "why": "Design choice", "detail": "",
          "options": [{"label": "B, magnified view", "why": "the tower's pick: it reads at small sizes", "pick": True}, {"label": "A", "why": "", "pick": False}, {"label": "C", "why": "", "pick": False}],
-         "prs": [], "first_ms": now() - 4 * MIN},
+         "prs": [], "first_ms": now() - 4 * MIN,
+         "scores": {"risk": "low", "risk_why": "a drawing on a page, easy to change back", "floor": "low", "floor_why": "",
+                    "confidence": 0.55, "confidence_why": "the brain said 0.70; you chose another than its pick 2 of 4 times for this kind", "brain_confidence": 0.7,
+                    "decided": "escalate", "decided_why": "low risk needs confidence 0.60 (it has 0.55)", "kind": "industrial-landing-page|choice:which drawing", "line": "risk low · confidence 0.55"}},
         # The tower's merge card as it is now: only the PRs ready for the user (its drafts wait outside it), each saying
         # what it does; one without a description says so, and its session was asked for one.
         {"id": "d-gaps", "key": "merge:isa:example/support", "kind": "merge", "space": "isa", "sessions": [],
@@ -1242,7 +1316,7 @@ def quiet_world():
          "prs": [{"repo": "example/mediaroom", "number": 1273, "base": "dev"}, {"repo": "example/mediaroom", "number": 1277, "base": "main"}],
          "first_ms": now() - 31 * MIN},
     ]:
-        DECISIONS[d["id"]] = dict(d, question_id=None, last_ms=d["first_ms"], count=1, state="open")
+        DECISIONS[d["id"]] = dict(d, question_id=None, last_ms=d["first_ms"], count=d.get("count", 1), state="open")
     THREADS.clear()
     THREADS["sandbox"] = [
         {"at": T0 - 26 * MIN, "from": "s3", "from_name": "project", "to": "s1", "to_name": "eyzflow", "text": "Four changes to the plan summary."},
@@ -1280,12 +1354,17 @@ def quiet_world():
     ]
     PRS.clear()
     for pr in [
-        _pr("example/mediaroom", 1273, "feat: voice clips for the Ingest tour", "dev", "ingest-clips", [("CI / build", True), ("CI / test", True)], "s5", "mediaroom", "isa", 33, waiting=True),
+        # Clean in the list, conflicting once the merge sheet asks GitHub: "Resolve conflicts".
+        dict(_pr("example/mediaroom", 1273, "feat: voice clips for the Ingest tour", "dev", "ingest-clips", [("CI / build", True), ("CI / test", True)], "s5", "mediaroom", "isa", 33, waiting=True), conflicts_on_look=True),
         _pr("example/mediaroom", 1277, "release: the Ingest tour with its voice clips", "main", "dev", [("CI / build", True), ("CI / test", True), ("e2e", True)], "s5", "mediaroom", "isa", 31, waiting=True),
         _pr("example/landing", 42, "feat: the microscope drawing, variant B", "dev", "drawing-microscope-b", [("CI / build", True), ("CI / test", True)],
             "s6", "landing", "industrial-landing-page", 40, state="merged", merged_by="tower"),
     ]:
         PRS[f"{pr['repo']}#{pr['number']}"] = pr
+    if os.environ.get("FAKE_CI_FIXED_S"):
+        # Passing in the list, its e2e fails once the merge sheet asks GitHub (the look is newer), until its session's
+        # fix lands (ci_fixed): the sheet asks "Merge anyway" meanwhile.
+        next(p for k, p in PRS.items() if k.endswith("#1277"))["fails_on_look"] = True
     # Review scores (feature scores): the release into main needs review, the rest are low risk; the tower merged #42 itself.
     low = {"needs_review": False, "line": "Low risk: no migration, breaking change, secrets, infrastructure or auth", "reasons": [], "flags": []}
     PRS["example/mediaroom#1273"].update(score=dict(low, planned="p3#1", sha=PRS["example/mediaroom#1273"]["head_sha"]))
@@ -1374,7 +1453,11 @@ def quiet_world():
         "moving": [], "waiting": []}
     H_ = lambda mins, kind, **kw: dict({"at": T0 - mins * MIN, "kind": kind}, **kw)
     HISTORY[:] = sorted([
-        H_(10 * 60 + 40, "answered", session="s5", name="mediaroom", space="isa", text="answered for you: Where to start? -> Start with the small fix to the analysis description."),
+        H_(10 * 60 + 40, "answered", session="s5", name="mediaroom", space="isa", status="auto", text="answered for you: Where to start? -> Start with the small fix to the analysis description, because it's routine (risk low · confidence 0.82; risk: stays in its project and can be undone)"),
+        H_(25, "answered", session="s6", name="landing", space="industrial-landing-page", status="auto",
+           text="answered for you: Which package manager? -> pnpm, because the repo has a pnpm-lock.yaml (risk low · confidence 0.91; risk: stays in its project and can be undone)"),
+        H_(70, "answered", session="s3", name="project", space="sandbox", status="auto",
+           text="answered for you: Run the migration on the local database? -> Yes, run it locally, because the plan says local first (risk medium · confidence 0.88; risk: it changes the local database schema)"),
         H_(10 * 60 + 35, "job", session="s4", name="eyzflow", space="isa", status="done", text="Uploaded 12 clips to production and to dev.", account="orca"),
         H_(9 * 60, "screenshot", session="s4", name="eyzflow", space="isa", account="orca", id=SHOTS[5]["id"], caption="3 screenshots of the Ingest walk on dev.", path=SHOTS[5]["path"], text="3 screenshots of the Ingest walk on dev."),
         H_(8 * 60 + 10, "job", session="s10", name="mediaroom", space="Anna", status="done", text="Release live, health check passing.", account="orca"),
@@ -1459,13 +1542,18 @@ def d_all():
 def d_queue(space=None, with_muted=False):
     """In order: sessions waiting x minutes waited, heaviest first, then the oldest. The main queue leaves muted spaces out."""
     muted = muted_spaces()
-    ds = [d_view(d) for d in d_all() if (d["space"] == space if space else (with_muted or d["space"] not in muted))]
+    ds = [d_view(d) for d in d_all() if not d.get("hold") and (d["space"] == space if space else (with_muted or d["space"] not in muted))]
     mins = lambda d: max(0, (now() - d["first_ms"]) // MIN)
     return sorted(ds, key=lambda d: (-d["waiting"] * mins(d), d["first_ms"]))
 
 
 def d_count():
     return len(d_queue())
+
+
+def d_held():
+    """On hold, newest hold first: open still, off the queue and every count (a merge raise the tower holds until its PR's merge card too)."""
+    return sorted((d_view(d) for d in d_all() if d.get("hold")), key=lambda d: -d["hold"]["since_ms"])
 
 
 # Each space's active time (herder-tower's `active` on a mission): how long its sessions have been at work, and waited on the user.
@@ -1616,7 +1704,7 @@ def missions():
 
 
 def d_event():
-    return {"count": d_count(), "decisions": d_queue(with_muted=True)}
+    return {"count": d_count(), "decisions": d_queue(with_muted=True), "on_hold": d_held()}
 
 
 def d_sync():
@@ -1861,7 +1949,7 @@ def quiet_route(h, method, seg, q, b):
     body = json.loads(b or b"{}") if method in ("POST", "PUT") and not h.headers.get("Content-Type", "").startswith("multipart/") else {}
     if seg == ["decisions"] and method == "GET":
         space = q.get("space")
-        r = {"space": space, "count": len(d_queue(space)) if space else d_count(), "decisions": d_queue(space)}
+        r = {"space": space, "count": len(d_queue(space)) if space else d_count(), "decisions": d_queue(space), "on_hold": [] if space else d_held()}
         if q.get("all") == "1":
             r["closed"] = [d_view(d) for d in CLOSED_DECISIONS[:50]]
         h.send(200, r)
@@ -2179,7 +2267,7 @@ class H(BaseHTTPRequestHandler):
             nv = network_view() if QUIET[0] else {}
             nv.pop("tailscale", None)
             return self.send(200, {"token": tok, "device": {"id": dev["id"], "name": dev["name"]}, "fingerprint": FP, "api": 1, "repaired": bool(old),
-                                   **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases"], **nv} if QUIET[0] else {})})
+                                   **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring", "resolve"], **nv} if QUIET[0] else {})})
         dev = self.device()
         if dev is None:
             return self.err(401, "unauthorized", "unknown token")
@@ -2204,7 +2292,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, network_view())
             if seg == ["hello"]:
                 return self.send(200, {"api": 1, "tower": "fake", "device": dev, "voice": "af_bella", "phone_is_voice": any(v for _, v in SUBS), "audio_route": ROUTE.get(dev["id"], "phone"),
-                                       **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases"]} if QUIET[0] else {})})
+                                       **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring", "resolve"]} if QUIET[0] else {})})
             if seg == ["device", "audio"]:
                 return self.send(200, {"route": ROUTE.get(dev["id"], "phone")})
             if seg == ["audio"]:
@@ -2237,6 +2325,10 @@ class H(BaseHTTPRequestHandler):
                     t = [m for m in t if at is not None and m["at"] < at]
                 lim = int(q.get("limit", 50))
                 return self.send(200, {"messages": t[-lim:], "more": len(t) > lim})
+            if seg == ["answered"]:
+                rows = [{"at": e["at"], "session": e.get("session"), "name": e.get("name"), "space": e.get("space"), "text": e["text"]}
+                        for e in reversed(HISTORY) if e.get("kind") == "answered" and e.get("status") == "auto"]
+                return self.send(200, {"answered": rows[:50], "scoring": {"low": 0.6, "medium": 0.85, "learn": True}, "preset": "balanced"})
             if seg == ["accounts"]:
                 return self.send(200, {"default": "main", "accounts": [{"name": "main", "email": "main@example.com"}, {"name": "studio", "email": "studio@example.com"}]})
             if seg == ["screenshots"]:
@@ -2362,7 +2454,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
-            out("hello", {"api": 1, "device": dev["id"], "voice": voice, **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases"], **network_view()} if QUIET[0] else {})})
+            out("hello", {"api": 1, "device": dev["id"], "voice": voice, **({"features": ["quiet", "acts", "pairing", "scores", "validation", "impact", "releases", "scoring", "resolve"], **network_view()} if QUIET[0] else {})})
             out("state", STATE)
             if QUIET[0]:
                 # Right after the first state: the whole open list (a muted space's marked), then the missions.
@@ -2453,5 +2545,7 @@ if __name__ == "__main__":
         threading.Thread(target=questions_life, daemon=True).start()
     if not QUIET[0]:
         threading.Thread(target=pr_life, daemon=True).start()
+    if os.environ.get("FAKE_CI_FIXED_S"):
+        threading.Thread(target=ci_fixed, args=(float(os.environ["FAKE_CI_FIXED_S"]),), daemon=True).start()
     print(f"fake tower on https://{a.host}:{a.port}\ncode {CODE}\nfingerprint {' '.join(FP[i:i+4] for i in range(0, 64, 4))}\nLINK {link}", flush=True)
     srv.serve_forever()
