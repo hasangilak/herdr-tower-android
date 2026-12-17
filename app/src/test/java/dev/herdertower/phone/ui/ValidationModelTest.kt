@@ -28,6 +28,25 @@ class ValidationModelTest {
         assertNull(ValidationModel.line(PrValidation()))
     }
 
+    /** A session's own check is named by its words: said once, never in the narrow column a "c2" has. */
+    @Test fun aCheckNamedByItsWordsHasNoNumber() {
+        val own = check("Shoppers keep the delivery they picked", "passed", what = "Shoppers keep the delivery they picked")
+        assertNull(ValidationModel.tag(own))
+        assertEquals("Shoppers keep the delivery they picked", ValidationModel.short(own))
+        assertEquals("c2", ValidationModel.tag(check("c2", "passed")))
+        assertEquals("a command stays as it is typed", "npm test", ValidationModel.how(own))
+        assertEquals("Its session's own check", ValidationModel.how(own.copy(how = "its session's own check")))
+        assertNull("a long name beside other words is no number either", ValidationModel.tag(check("cart-tests", "passed")))
+    }
+
+    @Test fun evidenceNamesItsFilesWithoutTheMacsFolders() {
+        val of = { s: String -> ValidationModel.evidence(check("c1", "passed", proof = s)) }
+        assertEquals("Evidence: 31 visits replayed: visits.html and timing.csv.", of("31 visits replayed: /private/tmp/shop/b-1/out/visits.html and /private/tmp/shop/b-1/out/timing.csv."))
+        assertEquals("Evidence: trace.json, opened in Chrome", of("~/work/shop/out/trace.json, opened in Chrome"))
+        // A route, a link and a path of the project stay as they are.
+        for (s in listOf("GET /api/v1/carts answers 200", "https://example.com/tmp/a/b.png", "src/cart/total.test.ts passes")) assertEquals("Evidence: $s", of(s))
+    }
+
     @Test fun itsColour() {
         assertEquals(ValidationModel.Tone.Passed, ValidationModel.tone(PrValidation(listOf(check("c1", "passed")))))
         assertEquals(ValidationModel.Tone.Failed, ValidationModel.tone(PrValidation(listOf(check("c1", "not_run"), check("c2", "failed")))))

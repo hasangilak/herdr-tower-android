@@ -57,7 +57,7 @@ private fun StageCheck(`when`: String, c: PrCheck) {
     val (mark, bad) = PlansApi.checkMark(c)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(mark, Modifier.width(14.dp), style = MaterialTheme.typography.bodySmall, color = if (bad) tc.failed else if (mark == "✓") tc.live else tc.faint)
-        Text("$`when` ${c.id}", Modifier.width(52.dp), style = MaterialTheme.typography.bodySmall, color = tc.faint, maxLines = 1)
+        Text(listOfNotNull(`when`, ValidationModel.tag(c)).joinToString(" "), Modifier.width(52.dp), style = MaterialTheme.typography.bodySmall, color = tc.faint, maxLines = 1)
         Column(Modifier.weight(1f)) {
             Text(c.what, style = MaterialTheme.typography.bodySmall, color = tc.text)
             if (c.how.isNotBlank()) Text(c.how, style = MaterialTheme.typography.bodySmall, color = tc.muted)

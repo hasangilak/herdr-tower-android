@@ -26,11 +26,22 @@ object ValidationModel {
         else -> Tone.Missing
     }
 
-    /** "c2 The total on dev matches the order": its id and what it shows, cut to 60 characters. */
+    /** A planned check's number ("c2"), to stand beside what it shows; null for a session's own check, whose id is its whole name. */
+    fun tag(c: PrCheck): String? = c.id.trim().takeIf { it.isNotEmpty() && it.length <= 6 && it != c.what.trim() }
+
+    /** "c2 The total on dev matches the order": its number and what it shows, cut to 60 characters. */
     fun short(c: PrCheck): String {
-        val what = c.what.take(60).trimEnd()
-        return "${c.id} $what${if (c.what.length > 60) "…" else ""}"
+        val what = c.what.take(60).trimEnd() + if (c.what.length > 60) "…" else ""
+        return listOfNotNull(tag(c), what).joinToString(" ")
     }
+
+    /** How it is checked, as written (often a command); the tower's "its session's own check" as a line of its own. */
+    fun how(c: PrCheck): String = if (c.how == "its session's own check") "Its session's own check" else c.how
+
+    private val MAC_PATH = Regex("(?<![\\w/.:~-])(?:~|/(?:private|tmp|var|Users|Volumes|opt|home))/[\\w.@+~/-]*/([\\w.@+~-]*[\\w@+~-])")
+
+    /** A text with the Mac's long file paths as their file's name ("visits.html"): the phone can't open them, and they fill its lines. */
+    fun plainPaths(text: String): String = MAC_PATH.replace(text, "$1")
 
     private fun missing(v: PrValidation) = v.checks.filter { it.status != "passed" }
 
@@ -67,7 +78,7 @@ object ValidationModel {
 
     /** What a check on a real PR has to show: the evidence its session gave, or what it should give. */
     fun evidence(c: PrCheck): String =
-        c.proof?.trim()?.takeIf { it.isNotEmpty() }?.let { "Evidence: $it" } ?: "Evidence wanted: ${c.evidence}"
+        c.proof?.trim()?.takeIf { it.isNotEmpty() }?.let { "Evidence: ${plainPaths(it)}" } ?: "Evidence wanted: ${c.evidence}"
 
     /** The checks that cover an edge case: "c1, c2". */
     fun covers(e: EdgeCase): String = e.checks.joinToString(", ")
