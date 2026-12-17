@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,14 +83,15 @@ private fun SmallHead(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun CheckRow(c: PrCheck, real: Boolean) {
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.Top) {
-        Text(c.id, Modifier.width(30.dp), style = MaterialTheme.typography.bodySmall, color = tc.muted, fontWeight = FontWeight.SemiBold)
+        // Its number in a column of its own; a check named by its words has none, and the whole width.
+        ValidationModel.tag(c)?.let { Text(it, Modifier.widthIn(min = 30.dp).padding(end = 6.dp), style = MaterialTheme.typography.bodySmall, color = tc.muted, fontWeight = FontWeight.SemiBold, maxLines = 1) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(c.what, style = MaterialTheme.typography.bodySmall, color = tc.text)
             if (real) Text(
                 ValidationModel.statusWord(c).replaceFirstChar { it.uppercase() },
                 style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = validationColor(ValidationModel.tone(c)),
             )
-            if (c.how.isNotBlank()) Text(c.how, style = MaterialTheme.typography.bodySmall, color = tc.muted)
+            if (c.how.isNotBlank()) Text(ValidationModel.how(c), style = MaterialTheme.typography.bodySmall, color = tc.muted)
             Text(
                 if (real) ValidationModel.evidence(c) else "Evidence: ${c.evidence}",
                 style = MaterialTheme.typography.bodySmall, color = tc.faint, maxLines = 6, overflow = TextOverflow.Ellipsis,

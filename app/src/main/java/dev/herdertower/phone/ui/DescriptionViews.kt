@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.herdertower.phone.api.DecisionPr
@@ -98,9 +99,9 @@ fun PrAbout(p: DecisionPr, modifier: Modifier = Modifier, titled: Boolean = fals
     }
 }
 
-/** A line that opens [text] (markdown, as a description or a message is written) whole under it, and folds it again. */
+/** A line that opens [text] whole under it, and folds it again: markdown, as a description or a message is written, or [code] as it is. */
 @Composable
-fun ReadMore(key: String, what: String, text: String, modifier: Modifier = Modifier) {
+fun ReadMore(key: String, what: String, text: String, modifier: Modifier = Modifier, code: Boolean = false) {
     var open by rememberSaveable(key) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
@@ -109,7 +110,10 @@ fun ReadMore(key: String, what: String, text: String, modifier: Modifier = Modif
                 .heightIn(min = 36.dp).padding(vertical = 8.dp),
             style = MaterialTheme.typography.labelLarge, color = tc.live, fontWeight = FontWeight.SemiBold,
         )
-        if (open) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.text.copy(alpha = 0.05f)).padding(14.dp)) {
+        if (open && code) Text(
+            text, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.screen).padding(12.dp),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.screenText,
+        ) else if (open) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.text.copy(alpha = 0.05f)).padding(14.dp)) {
             MarkdownText(text, tc.text, style = MaterialTheme.typography.bodyMedium, document = true)
         }
     }
