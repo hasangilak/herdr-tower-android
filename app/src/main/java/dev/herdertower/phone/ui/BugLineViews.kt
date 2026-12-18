@@ -15,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,14 +43,25 @@ import kotlinx.coroutines.launch
 
 /** What the bug spaces' line says, in words: as the Mac's panel says it (herder-tower `orb/model.rs`, `BugLine`). */
 object BugLineModel {
-    /** "Waiting for a bug space · 3". */
-    fun head(line: BugLine): String = "Waiting for a bug space · ${line.queued.size}"
+    /** "Waiting for a bug space · 3", "… · paused"; "Bug queue · paused" with nothing in line. */
+    fun head(line: BugLine): String = when {
+        line.paused && line.queued.isEmpty() -> "Bug queue · paused"
+        line.paused -> "Waiting for a bug space · ${line.queued.size} · paused"
+        else -> "Waiting for a bug space · ${line.queued.size}"
+    }
+
+    /** The line's button: Play while it is paused, else Pause. */
+    fun toggle(line: BugLine): String = if (line.paused) "Play" else "Pause"
 
     /** "5 at work, at most 4": how full the bug spaces are. */
     fun room(line: BugLine): String = if (line.cap == 0L) "${line.atWork} at work, no cap" else "${line.atWork} at work, at most ${line.cap}"
 
-    /** Why they wait: the tower's reason none opens now, or that the first opens soon. */
-    fun why(line: BugLine): String = line.full?.takeIf { it.isNotBlank() }
+    /** Why they wait: paused (and what still holds it after Play), the tower's reason none opens now, or that the first opens soon. */
+    fun why(line: BugLine): String = if (line.paused) {
+        line.roomFull?.takeIf { it.isNotBlank() }
+            ?.let { "Paused: no bug space opens by itself until you press Play. After that it still waits: $it." }
+            ?: "Paused: no bug space opens by itself until you press Play. Bug spaces at work go on."
+    } else line.full?.takeIf { it.isNotBlank() }
         ?.let { "${it.replaceFirstChar { c -> c.uppercase() }}. Each opens by itself, first first, when a bug space closes, goes quiet or ready." }
         ?: "${room(line)}: the first opens at the tower's next look."
 
@@ -85,6 +98,16 @@ object BugLineModel {
         FindingMove.Drop -> "Dropped ${q.id}: its space won't open. `tower finding bump ${q.id}` on the Mac brings it back."
     }
 
+    /** What the snackbar says once the tower paused or played the line. */
+    fun pausedSaid(paused: Boolean): String =
+        if (paused) "Bug queue paused: no bug space opens by itself until you press Play." else "Bug queue plays again: the first opens at the tower's next look."
+
+    /** Why Pause or Play didn't take. */
+    fun pauseFailed(pause: Boolean, e: Throwable): String = when {
+        e is TowerApiException && e.status == 404 -> "This tower can't pause its bug queue yet: update the tower on the Mac."
+        else -> "Couldn't ${if (pause) "pause" else "play"} the bug queue: ${TowerSession.describe(e)}"
+    }
+
     /** Why it didn't move. */
     fun failed(q: WaitingFinding, e: Throwable): String = when {
         e is TowerApiException && e.code == "no_finding" -> "The tower doesn't know ${q.id} any more."
@@ -98,12 +121,13 @@ object BugLineModel {
  * The bugs waiting in line for a space of their own, under the spaces: why
  * they wait, then each with its number, what it is, where it was found, how
  * long it has waited, why its space didn't open (if it didn't), and First,
- * Drop and its write-up. Nothing when nothing waits.
+ * Drop and its write-up; Pause or Play for the whole line. Nothing when
+ * nothing waits and it plays.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BugLineSection(session: TowerSession, line: BugLine, now: Long, modifier: Modifier = Modifier) {
-    if (line.queued.isEmpty()) return
+    if (line.queued.isEmpty() && !line.paused) return
     val scope = rememberCoroutineScope()
     val snack = LocalSnack.current
     val context = LocalContext.current
@@ -119,8 +143,29 @@ fun BugLineSection(session: TowerSession, line: BugLine, now: Long, modifier: Mo
             moving = moving - q.id
         }
     }
+    // Pause or Play on its way: the button waits.
+    var pausing by remember { mutableStateOf(false) }
+    fun toggle() {
+        if (pausing) return
+        pausing = true
+        val pause = !line.paused
+        scope.launch {
+            session.pauseQueue(pause)
+                .onSuccess { snack(BugLineModel.pausedSaid(it.paused)) }
+                .onFailure { snack(BugLineModel.pauseFailed(pause, it)) }
+            pausing = false
+        }
+    }
     Column(modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(BugLineModel.head(line), Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = tc.muted, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(BugLineModel.head(line), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = tc.muted, fontWeight = FontWeight.SemiBold)
+            PillButton(
+                BugLineModel.toggle(line),
+                primary = line.paused,
+                enabled = !pausing,
+                icon = if (line.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+            ) { toggle() }
+        }
         Text(BugLineModel.why(line), style = MaterialTheme.typography.bodySmall, color = tc.faint)
         line.queued.forEach { q ->
             val busy = q.id in moving

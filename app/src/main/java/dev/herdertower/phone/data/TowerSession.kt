@@ -1446,6 +1446,11 @@ class TowerSession(
             .onSuccess { r -> if (dev.herdertower.phone.api.FindingsApi.parse(r.line) != null) _missions.value = _missions.value.copy(findings = r.line) }
             .onFailure { e -> if (e is TowerApiException && (e.code == "no_finding" || e.code == "not_in_line")) scope.launch { loadMissions() } }
 
+    /** Pause (`true`) or Play for the bug spaces' line; the line the tower answers with is shown at once. */
+    suspend fun pauseQueue(pause: Boolean): Result<dev.herdertower.phone.api.QueuePaused> =
+        act { it.pauseQueue(pause) }
+            .onSuccess { r -> if (dev.herdertower.phone.api.FindingsApi.parse(r.line) != null) _missions.value = _missions.value.copy(findings = r.line) }
+
     private suspend fun loadMissions() {
         if (_missionsSupported.value == false) return
         val c = client ?: return

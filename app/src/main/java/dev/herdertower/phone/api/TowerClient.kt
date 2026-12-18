@@ -423,6 +423,14 @@ class TowerClient(
     suspend fun moveFinding(id: String, move: FindingMove): FindingMoved =
         post(FindingMoved.serializer(), "{}".toRequestBody(JSON), "findings", id, move.path)
 
+    /**
+     * Pause or Play for the whole line (`POST /v1/findings/queue/pause|play`): while it is
+     * paused no bug space opens by itself, nor for a finding published now; those at work go on.
+     * A tower without it answers 404.
+     */
+    suspend fun pauseQueue(pause: Boolean): QueuePaused =
+        post(QueuePaused.serializer(), "{}".toRequestBody(JSON), "findings", "queue", if (pause) "pause" else "play")
+
     private suspend fun mission(body: RequestBody, vararg segments: String): Mission? =
         fetch(http.newCall(request(url(*segments)).post(body).build())) {
             val text = it.body.string()

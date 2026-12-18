@@ -24,6 +24,12 @@ data class BugLine(
     @SerialName("at_work") val atWork: Long = 0,
     /** Why none opens now ("5 bug spaces at work, at most 4 at once"); null: one may. */
     val full: String? = null,
+    /** The user paused the line: no bug space opens by itself until Play (`full` says so first). */
+    val paused: Boolean = false,
+    /** Since when it is paused (ms; 0: it plays). */
+    @SerialName("paused_at") val pausedAt: Long = 0,
+    /** What still holds it once it plays (the caps, memory, Herdr): null, nothing. */
+    @SerialName("room_full") val roomFull: String? = null,
     val queued: List<WaitingFinding> = emptyList(),
 )
 
@@ -54,6 +60,10 @@ data class WaitingFinding(
 /** `POST /v1/findings/{id}/bump` or `/drop`: its state now (`queued`, `dropped`) and the line after. */
 @Serializable
 data class FindingMoved(val id: String = "", val state: String = "", val line: JsonElement? = null)
+
+/** `POST /v1/findings/queue/pause` or `/play`: paused now or not, whether that changed it, and the line after. */
+@Serializable
+data class QueuePaused(val paused: Boolean = false, val changed: Boolean = false, val line: JsonElement? = null)
 
 /** First (to the front of the line) or Drop (out of it: its space never opens). */
 enum class FindingMove(val path: String) { First("bump"), Drop("drop") }
