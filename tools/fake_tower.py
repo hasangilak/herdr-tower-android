@@ -1064,6 +1064,7 @@ FINDINGS = [  # in line, first first; all invented
      "url": "", "queued_at": T0 - 3 * MIN, "again": 0, "error": "", "tries": 0},
 ]
 FINDINGS_DROPPED = {}  # id -> the finding, out of the line (only First brings it back)
+FINDINGS_PAUSED = [os.environ.get("FAKE_FINDINGS_PAUSED") == "1"]  # the user paused the line (POST /v1/findings/queue/pause|play)
 
 
 def findings_line():
@@ -1071,16 +1072,27 @@ def findings_line():
     n, cap = FINDINGS_ROOM["at_work"], FINDINGS_ROOM["cap"]
     queued = [dict(f, place=i + 1, repo="/src/" + f["session_name"], places=[], writeup=f"/state/findings/{f['id']}.md", follows="", stuck=f["tries"] >= 3)
               for i, f in enumerate(FINDINGS)]
+    room = f"{n} bug spaces at work, at most {cap} at once" if cap and n >= cap else None
+    paused = FINDINGS_PAUSED[0]
     return {"cap": cap, "session_cap": 0, "sessions": None, "at_work": n, "spaces": [f"bug-{i}" for i in range(n)],
-            "full": f"{n} bug spaces at work, at most {cap} at once" if cap and n >= cap else None, "queued": queued}
+            "full": "the bug queue is paused" if paused else room, "paused": paused, "paused_at": T0 if paused else 0,
+            "room_full": room, "queued": queued}
 
 
 def findings_route(h, method, seg):
-    """GET /v1/findings/queue, POST /v1/findings/<id>/bump|drop; True when handled."""
+    """GET /v1/findings/queue, POST /v1/findings/<id>/bump|drop and /v1/findings/queue/pause|play; True when handled."""
     if FINDINGS_MODE == "none":
         return False
     if seg == ["findings", "queue"] and method == "GET":
         h.send(200, findings_line())
+        return True
+    if len(seg) == 3 and seg[:2] == ["findings", "queue"] and seg[2] in ("pause", "play") and method == "POST":
+        on = seg[2] == "pause"
+        changed = FINDINGS_PAUSED[0] != on
+        FINDINGS_PAUSED[0] = on
+        print(f"bug queue: {seg[2]}", flush=True)
+        h.send(200, {"paused": on, "changed": changed, "line": findings_line()})
+        publish("missions", missions())
         return True
     if len(seg) == 3 and seg[0] == "findings" and seg[2] in ("bump", "drop") and method == "POST":
         fid, how = seg[1], seg[2]

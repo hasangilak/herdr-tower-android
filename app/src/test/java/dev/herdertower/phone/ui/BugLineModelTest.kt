@@ -31,6 +31,27 @@ class BugLineModelTest {
         )
     }
 
+    @Test fun pausedItSaysSoAndWhatStillHoldsItAfterPlay() {
+        val paused = BugLine(cap = 4, atWork = 2, full = "the bug queue is paused", paused = true, pausedAt = 5, queued = listOf(f12, f14))
+        assertEquals("Waiting for a bug space · 2 · paused", BugLineModel.head(paused))
+        assertEquals("Play", BugLineModel.toggle(paused))
+        assertEquals("Paused: no bug space opens by itself until you press Play. Bug spaces at work go on.", BugLineModel.why(paused))
+        // Something besides the pause holds it: said, so Play isn't a surprise.
+        assertEquals(
+            "Paused: no bug space opens by itself until you press Play. After that it still waits: 9 sessions live on this Mac, the towers' included, at most 8 before a bug space opens.",
+            BugLineModel.why(paused.copy(roomFull = "9 sessions live on this Mac, the towers' included, at most 8 before a bug space opens")),
+        )
+        // Nothing in line, still paused: the line shows, so Play stays at hand.
+        assertEquals("Bug queue · paused", BugLineModel.head(paused.copy(queued = emptyList())))
+        // Playing: Pause, and the words as before.
+        val playing = paused.copy(paused = false, pausedAt = 0, full = null)
+        assertEquals("Pause", BugLineModel.toggle(playing))
+        assertEquals("Waiting for a bug space · 2", BugLineModel.head(playing))
+        assertEquals("Bug queue paused: no bug space opens by itself until you press Play.", BugLineModel.pausedSaid(true))
+        assertEquals("Bug queue plays again: the first opens at the tower's next look.", BugLineModel.pausedSaid(false))
+        assertEquals("This tower can't pause its bug queue yet: update the tower on the Mac.", BugLineModel.pauseFailed(true, TowerApiException(404, "not_found", "no route")))
+    }
+
     @Test fun eachRowSaysWhereItWasFoundAndHowLongItWaited() {
         assertEquals("from checkout · f12 · just now · found 2× more", BugLineModel.row(f12, now = 30_000))
         assertEquals("from checkout · f12 · waiting 14m · found 2× more", BugLineModel.row(f12, now = 14 * min))

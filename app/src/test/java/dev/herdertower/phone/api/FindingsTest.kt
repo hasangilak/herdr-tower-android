@@ -69,4 +69,20 @@ class FindingsTest {
         assertEquals(listOf("f3"), mixed.queued.map { it.id })
         assertFalse(mixed.queued.single().stuck)
     }
+
+    @Test fun aPausedLineIsReadWithWhatStillHoldsIt() {
+        val paused = """{"cap":4,"at_work":2,"full":"the bug queue is paused","paused":true,"paused_at":1700,"room_full":"2 bug spaces at work, at most 2 at once","queued":[]}"""
+        val l = FindingsApi.parse(MissionsApi.event("""{"spaces":[$space],"quiet":[],"closed_today":[],"findings":$paused}""")!!.findings)!!
+        assertTrue(l.paused)
+        assertEquals(1700L, l.pausedAt)
+        assertEquals("2 bug spaces at work, at most 2 at once", l.roomFull)
+        // A tower from before sends none of it: it plays.
+        val old = FindingsApi.parse(MissionsApi.event("""{"spaces":[$space],"quiet":[],"closed_today":[],"findings":$line}""")!!.findings)!!
+        assertFalse(old.paused)
+        assertNull(old.roomFull)
+        // Pause's answer: paused, changed, and the line after.
+        val r = TowerJson.decodeFromString(QueuePaused.serializer(), """{"paused":true,"changed":true,"line":$paused}""")
+        assertTrue(r.paused && r.changed)
+        assertNotNull(FindingsApi.parse(r.line))
+    }
 }

@@ -95,7 +95,7 @@ fun MissionsScreen(session: TowerSession, onSpace: (String) -> Unit, onNew: () -
                 item(key = "new") {
                     Row(Modifier.padding(start = 2.dp, top = 12.dp, bottom = 8.dp)) { PillButton("New space", primary = true, icon = Icons.Filled.Add, onClick = onNew) }
                 }
-                line?.takeIf { it.queued.isNotEmpty() }?.let { l -> item(key = "bug-line") { BugLineSection(session, l, now) } }
+                line?.takeIf { it.queued.isNotEmpty() || it.paused }?.let { l -> item(key = "bug-line") { BugLineSection(session, l, now) } }
                 if (missions.quiet.isNotEmpty()) {
                     item(key = "quiet") {
                         Row(
