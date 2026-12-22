@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -1034,6 +1035,44 @@ class TowerSessionTest {
         // One the tower refuses stays open and says why.
         val refused = s.answerDecision(d.copy(id = "d7"), 1)
         assertTrue(refused.isFailure)
+    }
+
+    @Test fun anAnswerWithNoWayToTheMacSaysSoPlainly() {
+        val away = "the Mac was out of reach. Tap your answer again when it's back."
+        assertEquals(away, TowerSession.notIn(dev.herdertower.phone.api.UnreachableException("Can't reach the tower.", null)))
+        assertEquals("the dialog moved on", TowerSession.notIn(dev.herdertower.phone.api.TowerApiException(409, "changed", "the dialog moved on")))
+    }
+
+    /** The tower lists open decisions only: what was just answered is gone from its list, and the phone still says it went in. */
+    @Test fun anAnswerThatWentInIsRememberedAndTheCardWaitsForTheTowerMeanwhile() = runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        var closed = false
+        extra = { r ->
+            when {
+                r.url.encodedPath == "/v1/decisions" && r.method == "GET" -> json(if (closed) """{"decisions":[${decision("d2")}]}""" else """{"decisions":[${decision("d1")},${decision("d2")}]}""")
+                r.url.encodedPath == "/v1/decisions/d1/answer" -> { gate.await(5, java.util.concurrent.TimeUnit.SECONDS); closed = true; json("""{"ok":true,"id":"d1","state":"answered"}""") }
+                r.url.encodedPath == "/v1/decisions/d2/answer" -> json("""{"error":{"code":"changed","message":"the dialog moved on"}}""", 409)
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        assertEquals(null, s.answeredHere.value)
+        val d = s.decisions.value.first()
+        val sent = async(Dispatchers.Default) { s.answerDecision(d, 0) }
+        until(what = "sending") { s.decisions.value.first().sending }
+        val mid = s.decisions.value.first()
+        assertTrue("still in the queue, not to be answered again", mid.live && !mid.open)
+        assertEquals("nothing is said before the tower has it", null, s.answeredHere.value)
+        gate.countDown()
+        sent.await().getOrThrow()
+        assertEquals("d1" to d.options.first().label, s.answeredHere.value!!.let { it.decision.id to it.answer })
+        // One that didn't go in isn't the last answer: its card says why.
+        val two = s.decisions.value.first { it.id == "d2" }
+        assertTrue(s.answerDecision(two, 0).isFailure)
+        assertEquals("d1", s.answeredHere.value!!.decision.id)
+        assertTrue(s.decisions.value.first { it.id == "d2" }.open)
     }
 
     @Test fun aRefusedAnswerStaysOpenAndSaysWhy() = runBlocking {

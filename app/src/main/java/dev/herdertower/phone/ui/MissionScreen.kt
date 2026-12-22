@@ -155,7 +155,19 @@ fun MissionScreen(
         own = open
         ownHeld = held
     }
-    val decisions = (own ?: queue.filter { it.space == name }).filter { it.live && !it.held }
+    val listed = (own ?: queue.filter { it.space == name }).filter { it.live && !it.held }
+    var order by remember(name) { mutableStateOf(emptyList<String>()) }
+    val decisions = DecisionModel.steady(listed, order)
+    val ids = decisions.map { it.id }
+    LaunchedEffect(ids) {
+        // One went: the next one is where it was.
+        if (order.any { it !in ids }) host.tookPlace(null)
+        order = ids
+    }
+    // The last answer given in this view.
+    val cameAt = rememberSaveable(name) { System.currentTimeMillis() }
+    val answered by session.answeredHere.collectAsStateWithLifecycle()
+    val done = answered?.takeIf { it.atMs >= cameAt && it.decision.space == name }
     val held = ownHeld ?: mainHeld.filter { it.space == name }
 
     // What its sessions wrote each other: read once here, then kept current by the thread event.
@@ -255,8 +267,9 @@ fun MissionScreen(
             val acts by session.acts.collectAsStateWithLifecycle()
             acts.values.filter { it.space == name && it.kind == "launch" && !it.undone && it.undo.possible }.maxByOrNull { it.atMs }?.let { ActCard(it, session) }
 
+            if (done != null) AnsweredRow(done, DecisionModel.went(done, decisions))
             decisions.forEachIndexed { i, d ->
-                if (d.open) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false, tag = if (i == 0 && decisions.count { it.open } > 1) "Next" else null)
+                if (d.yours) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false, tag = if (i == 0 && decisions.count { it.open } > 1) "Next" else null)
                 else DecisionDone(d)
             }
             if (held.isNotEmpty()) {

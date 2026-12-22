@@ -96,7 +96,7 @@ fun SessionScreen(session: TowerSession, address: String, onBack: () -> Unit, on
         TopBar(listOfNotNull(mission?.name, s.label).joinToString(" › "), SessionModel.line(s).ifBlank { address }, onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             mine.forEach { d ->
-                if (d.open) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false) else DecisionDone(d)
+                if (d.yours) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false) else DecisionDone(d)
             }
             // A tower from before question sets: a blocked session is answered here, with a yes or a no.
             if (!questionsOn && s.status == "blocked" && mine.isEmpty()) LegacyApproval(session, address)

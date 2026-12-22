@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Workspaces
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -156,26 +157,30 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 
 /**
  * A large answer: one tap. The [primary] one is the tower's pick, in amber;
- * [why] says in a line why one would choose it.
+ * [why] says in a line why one would choose it. While it's on its way
+ * ([busy]) it turns, where it was tapped.
  */
 @Composable
-fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, onClick: () -> Unit) {
+fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
     val shape = if (why.isBlank()) CircleShape else RoundedCornerShape(20.dp)
     val fg = when {
         !enabled -> tc.faint
         primary -> tc.onDecision
         else -> tc.text
     }
-    Column(
+    Row(
         modifier.fillMaxWidth().heightIn(min = 54.dp).clip(shape)
             .then(if (primary && enabled) Modifier.background(tc.decision) else Modifier.border(1.dp, tc.edge, shape))
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { if (!enabled) disabled() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.titleMedium, color = fg, fontWeight = FontWeight.SemiBold)
-        if (why.isNotBlank()) Text(why, style = MaterialTheme.typography.bodySmall, color = if (primary && enabled) tc.onDecision.copy(alpha = 0.85f) else tc.muted)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.titleMedium, color = fg, fontWeight = FontWeight.SemiBold)
+            if (why.isNotBlank()) Text(why, style = MaterialTheme.typography.bodySmall, color = if (primary && enabled) tc.onDecision.copy(alpha = 0.85f) else tc.muted)
+        }
+        if (busy) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp, color = fg)
     }
 }
 

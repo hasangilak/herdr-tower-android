@@ -149,6 +149,41 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertNull(DecisionModel.focus(emptyList(), "a").first)
     }
 
+    @Test fun theOpenCardStaysWhileTheTowerSortsItsQueueAgain() {
+        fun open(vararg ids: String) = ids.map { Decision(id = it) }
+        fun focus(list: List<Decision>, picked: String?, showing: String?) = DecisionModel.focus(list, picked, showing).let { it.first?.id to it.second }
+        // "a" is being read; "b" moves ahead of it, and a new one comes in first.
+        assertEquals("a" to "Next", focus(open("b", "a"), null, "a"))
+        assertEquals("a" to "Next", focus(open("new", "b", "a"), null, "a"))
+        // One tapped in the list wins over it, and says so when it isn't the first.
+        assertEquals("b" to "Picked", focus(open("new", "b", "a"), "b", "a"))
+        // Answered: the head of the queue.
+        assertEquals("new" to "Next", focus(open("new", "b"), null, "a"))
+        assertEquals("new" to "Next", focus(open("new", "b"), "a", "a"))
+        // Its answer being sent, it is still the open one.
+        assertEquals("a" to "Next", focus(open("b") + Decision(id = "a", state = dev.herdertower.phone.api.DecisionsApi.SENDING), null, "a"))
+    }
+
+    @Test fun aSpacesCardsKeepTheirPlaces() {
+        fun ids(list: List<Decision>) = list.map { it.id }
+        val sorted = listOf("new", "b", "a").map { Decision(id = it) }
+        assertEquals("as the tower sorts them at first", listOf("new", "b", "a"), ids(DecisionModel.steady(sorted, emptyList())))
+        assertEquals(listOf("a", "b", "new"), ids(DecisionModel.steady(sorted, listOf("a", "b"))))
+        assertEquals("one answered leaves the others where they are", listOf("b", "new"), ids(DecisionModel.steady(sorted.filter { it.id != "a" }, listOf("a", "b"))))
+    }
+
+    @Test fun whatBecameOfTheLastAnswer() {
+        val d = Decision(id = "a", title = "Allow one read?")
+        val a = dev.herdertower.phone.data.TowerSession.AnsweredHere(d, "Allow\n once ", 1)
+        fun line(list: List<Decision>) = DecisionModel.went(a, list).let { DecisionModel.wentLine(a, it) }
+        assertEquals("Answered: Allow once", line(listOf(Decision(id = "b"))))
+        assertEquals("Answered: Allow once", line(listOf(d.copy(state = "answered"))))
+        assertEquals("On its way: Allow once", line(listOf(d.copy(state = "answering"))))
+        // The tower couldn't type it into the session: open again.
+        assertEquals("Didn't go in: Allow once", line(listOf(d.copy(error = "the dialog moved on"))))
+        assertEquals("Answered", DecisionModel.wentLine(a.copy(answer = ""), DecisionModel.Went.In))
+    }
+
     @Test fun aCardsLines() {
         val now = 100 * 60_000L
         val d = Decision(space = "sandbox", waiting = 3, firstMs = now - 2 * 60_000)

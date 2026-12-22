@@ -951,6 +951,10 @@ class TowerSession(
     /** Why the last answer from here didn't go in, by decision. */
     private val decisionErrors = mutableMapOf<String, String>()
 
+    private val _answeredHere = MutableStateFlow<AnsweredHere?>(null)
+    /** The last decision answered from this phone, and with what: the tower takes it off its queue at once, so the queue's list can't show that it went in. */
+    val answeredHere: StateFlow<AnsweredHere?> = _answeredHere.asStateFlow()
+
     /** Every open decision as the tower last gave it (muted ones marked), or as it was made here, before this phone's own marks on it. */
     private var queue: List<Decision> = emptyList()
 
@@ -985,7 +989,7 @@ class TowerSession(
         _onHold.value = heldQueue.filterNot { it.muted }
     }
 
-    /** [list] as this phone shows it: an answer on its way stays "answering", a failed one says why. */
+    /** [list] as this phone shows it: an answer on its way says so, one that went in isn't offered again, a failed one says why. */
     private fun held(list: List<Decision>): List<Decision> {
         val now = System.currentTimeMillis()
         decisionHold.entries.removeAll { it.value.second < now }
@@ -1159,10 +1163,11 @@ class TowerSession(
     }
 
     private suspend fun sendDecision(id: String, d: Decision? = null, words: String? = null, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> {
-        decisionHold[id] = "answering" to Long.MAX_VALUE
+        decisionHold[id] = DecisionsApi.SENDING to Long.MAX_VALUE
         decisionErrors.remove(id)
         showDecisions()
         return act { call(it) }.map { r ->
+            if (d != null) _answeredHere.value = AnsweredHere(d, words.orEmpty(), System.currentTimeMillis())
             // A question's answer may still be going in ("answering"): the decisions event says when it's over.
             decisionHold[id] = r.state.ifBlank { "answered" } to System.currentTimeMillis() + ANSWERED_HOLD_MS
             showDecisions()
@@ -1184,7 +1189,7 @@ class TowerSession(
         }.onFailure { e ->
             if (e is DecisionOver) return@onFailure
             decisionHold.remove(id)
-            decisionErrors[id] = describe(e)
+            decisionErrors[id] = notIn(e)
             showDecisions()
         }
     }
@@ -1311,6 +1316,9 @@ class TowerSession(
     }
 
     // Make it a rule: an answer given here, as a standing rule
+
+    /** A decision answered from this phone: what was chosen or typed, and when the tower took it. */
+    data class AnsweredHere(val decision: Decision, val answer: String, val atMs: Long)
 
     /** An answer that can become a rule: [text] is what the tower would be asked; [answer] the words given. */
     data class RuleOffer(val id: String, val space: String, val title: String, val text: String, val answer: String?)
@@ -2346,6 +2354,13 @@ class TowerSession(
         /** Newest first, each once (the state's recent ones and a fetched page overlap). */
         fun mergeShots(a: List<Screenshot>, b: List<Screenshot>): List<Screenshot> =
             (b + a).distinctBy { it.id }.sortedByDescending { it.at }.take(300)
+
+        /**
+         * Why an answer didn't go in, on its card. With no way to the Mac
+         * that's all there is to say (the notice above says what to do); it
+         * reads right once the Mac is back too, when it is still to be sent.
+         */
+        fun notIn(e: Throwable): String = if (e is java.io.IOException && e !is TowerApiException && e !is SSLMismatch) "the Mac was out of reach. Tap your answer again when it's back." else describe(e)
 
         fun describe(e: Throwable): String = when (e) {
             is TowerApiException -> when (e.code) {

@@ -128,8 +128,14 @@ data class Decision(
     /** It can be answered now. */
     val open: Boolean get() = state == "open"
 
+    /** This phone is sending its answer right now (the phone's own mark, never the tower's): the card stays where it is until the tower has it. */
+    val sending: Boolean get() = state == DecisionsApi.SENDING
+
+    /** The user's still: what "3 need you" counts, one whose answer the tower doesn't have yet included. */
+    val yours: Boolean get() = open || sending
+
     /** It is still in the queue: open, or its answer going in. */
-    val live: Boolean get() = state == "open" || state == "answering"
+    val live: Boolean get() = state == "open" || state == "answering" || sending
 
     /** Made here from a question or from waiting PRs, for a tower without the Quiet Tower. */
     val legacy: Boolean get() = id.startsWith(DecisionsApi.LEGACY)
@@ -212,6 +218,9 @@ data class DecisionAnswered(
 )
 
 object DecisionsApi {
+    /** [Decision.state] while this phone's answer is on its way to the tower. */
+    const val SENDING = "sending"
+
     /** The start of an id made here (never one of the tower's). */
     const val LEGACY = "legacy-"
     const val LEGACY_QUESTION = "legacy-q:"
