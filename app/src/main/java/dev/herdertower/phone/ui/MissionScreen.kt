@@ -349,9 +349,9 @@ fun MissionScreen(
                 SectionLabel("Requests")
                 m.requests.forEach { r ->
                     SignRow(
-                        sign = { if (r.finished) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok) else Dot(tc.live, size = 9.dp, modifier = Modifier.padding(start = 5.dp, top = 6.dp)) },
+                        sign = { if (r.finished) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok) else Dot(if (r.dropped) tc.idle else tc.live, size = 9.dp, modifier = Modifier.padding(start = 5.dp, top = 6.dp)) },
                         name = r.title.ifBlank { "A request" },
-                        right = if (!r.finished && r.total > 1) "${r.done} of ${r.total}" else if (r.finished) "done" else r.state,
+                        right = if (r.dropped) "dropped" else if (!r.finished && r.total > 1) "${r.done} of ${r.total}" else if (r.finished) "done" else r.state,
                         sub = "",
                     )
                 }
@@ -380,7 +380,9 @@ fun MissionScreen(
                 }
                 Row {
                     if (thread.size > 3) TextButton(onClick = { allThread = !allThread }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        val lost = if (allThread) 0 else thread.dropLast(3).count { !it.delivered }
                         Text(if (allThread) "Only the latest" else "All ${thread.size}", color = tc.muted)
+                        if (lost > 0) Text("  $lost not delivered", color = tc.failed)
                     }
                     if (allThread && spaceThread?.more == true) TextButton(onClick = { scope.launch { session.olderSpaceThread(name).onFailure { snack(TowerSession.describe(it)) } } }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Earlier", color = tc.muted)
@@ -528,7 +530,8 @@ private fun SessionBriefFold(address: String, b: dev.herdertower.phone.api.Sessi
                 .clickable(role = Role.Button, onClickLabel = if (open) "Fold its brief" else "Open its brief") { open = !open },
             contentAlignment = Alignment.CenterStart,
         ) { Text("Brief " + if (open) "▴" else "▾", color = tc.muted, style = MaterialTheme.typography.labelLarge) }
-        if (open) parts.forEach { BriefPart(it) }
+        // What it is stuck on is never folded away.
+        parts.filter { open || it.tone != dev.herdertower.phone.api.Briefs.Tone.Plain }.forEach { BriefPart(it) }
     }
 }
 

@@ -59,7 +59,9 @@ data class MissionRequest(
     val done: Int = 0,
     val total: Int = 0,
 ) {
-    val finished: Boolean get() = state in setOf("done", "verified", "closed", "finished") || (total > 0 && done >= total)
+    /** Given up, whatever part of it was done: neither finished nor at work. */
+    val dropped: Boolean get() = state == "abandoned"
+    val finished: Boolean get() = !dropped && (state in setOf("done", "verified", "closed", "finished") || (total > 0 && done >= total))
 }
 
 /**

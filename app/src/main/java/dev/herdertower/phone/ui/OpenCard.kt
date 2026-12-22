@@ -333,6 +333,7 @@ private fun Minds(p: DecisionPr) {
         Icon(Icons.Filled.Warning, null, Modifier.size(16.dp), tint = tc.failed)
         Text(FaceModel.breaks(breaks.size), style = MaterialTheme.typography.bodySmall, color = tc.failed, fontWeight = FontWeight.Medium)
     }
+    if (LocalValidation.current) FaceModel.failedCheck(p.validation)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.failed, fontWeight = FontWeight.Medium) }
     // Also under a break, unless the break is all that the review is needed for.
     if (scoreShown(p.score, p.impact)) PrModel.scoreShort(p.score)?.takeIf { it.second }?.let { (line, _) -> Text(line, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 }
