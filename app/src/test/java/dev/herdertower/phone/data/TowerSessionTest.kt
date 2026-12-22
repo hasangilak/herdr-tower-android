@@ -956,10 +956,17 @@ class TowerSessionTest {
     }
 
     @Test fun aSwipedNotificationDismissesTheDecisionOnTheTower() = runBlocking {
+        // A list that is on its way while the card goes: it is from before that, and is asked for again.
+        val slow = java.util.concurrent.atomic.AtomicBoolean(false)
+        val gone = java.util.concurrent.atomic.AtomicBoolean(false)
         extra = { r ->
             when {
-                r.url.encodedPath == "/v1/decisions" && r.method == "GET" -> json("""{"count":2,"decisions":[${decision("d1")},${decision("d2")}]}""")
-                r.url.encodedPath == "/v1/decisions/d1" && r.method == "DELETE" -> json("""{"dismissed":"d1","state":"dismissed"}""")
+                r.url.encodedPath == "/v1/decisions" && r.method == "GET" -> {
+                    val list = if (gone.get()) decision("d2") else "${decision("d1")},${decision("d2")}"
+                    if (slow.get()) Thread.sleep(250)
+                    json("""{"count":2,"decisions":[$list]}""")
+                }
+                r.url.encodedPath == "/v1/decisions/d1" && r.method == "DELETE" -> { gone.set(true); json("""{"dismissed":"d1","state":"dismissed"}""") }
                 // Answered on the Mac meanwhile: over already, which is what was wanted.
                 r.url.encodedPath == "/v1/decisions/d2" && r.method == "DELETE" -> json("""{"error":{"code":"no_decision","message":"no decision with that id"}}""", 404)
                 else -> null
@@ -968,7 +975,11 @@ class TowerSessionTest {
         val s = session(voice = false)
         s.setForeground(true)
         until(what = "the queue") { s.decisions.value.size == 2 }
+        slow.set(true)
+        val reading = launch(Dispatchers.Default) { s.refreshLists() }
+        delay(60)
         s.discardFromNotice("d1").getOrThrow()
+        reading.join()
         assertTrue(calls.any { it.startsWith("DELETE /v1/decisions/d1") })
         assertEquals(listOf("d2"), s.decisions.value.map { it.id })
         assertTrue(s.discardFromNotice("d2").isSuccess)
