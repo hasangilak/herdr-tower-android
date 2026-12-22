@@ -168,9 +168,9 @@ fun OpenQueue(
                         val last = held.lastOrNull()
                         // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
                         val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
-                        // On its side with large letters there is room for that line or for the question, not for both:
+                        // On its side a small phone (or any with large letters) has room for that line or for a question of two lines, not for both:
                         // the next card's answers wait until Undo is gone, and what went in is not said again.
-                        val tiny = view < 200.dp && LocalDensity.current.fontScale > 1.3f
+                        val tiny = view < if (LocalDensity.current.fontScale > 1.3f) 200.dp else 170.dp
                         if (tiny && done?.over != null) {
                             val snack = LocalSnack.current
                             LaunchedEffect(done) { snack(AnswerLineModel.done(done, DecisionModel.went(done, decisions))) }
