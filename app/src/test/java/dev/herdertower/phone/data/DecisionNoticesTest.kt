@@ -3,6 +3,7 @@ package dev.herdertower.phone.data
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionOption
 import dev.herdertower.phone.api.DecisionPr
+import dev.herdertower.phone.api.Scores
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -97,7 +98,7 @@ class DecisionNoticesTest {
         // Asked again, in its line; and its answers as the card shows them, the pick first.
         assertEquals("Asked again: you answered “Allow once”", DecisionNotices.line(again))
         assertEquals("Nothing is blocked · asked 3×", DecisionNotices.line(d("d4", count = 3)))
-        val late = Decision(id = "d5", kind = "choice", options = listOf(DecisionOption("A"), DecisionOption("B", pick = true), DecisionOption("C")))
+        val late = Decision(id = "d5", kind = "choice", scores = Scores(risk = "low"), options = listOf(DecisionOption("A"), DecisionOption("B", pick = true), DecisionOption("C")))
         assertEquals(listOf(1 to "B", 0 to "A"), DecisionNotices.actions(late))
     }
 
@@ -183,7 +184,7 @@ class DecisionNoticesTest {
     }
 
     @Test fun theFirstTwoAnswersAreTheActions() {
-        val three = Decision(id = "d", options = listOf(DecisionOption("B, magnified view", pick = true), DecisionOption("A"), DecisionOption("C")))
+        val three = Decision(id = "d", scores = Scores(risk = "low"), options = listOf(DecisionOption("B, magnified view", pick = true), DecisionOption("A"), DecisionOption("C")))
         assertEquals(listOf(0 to "B, magnified view", 1 to "A"), DecisionNotices.actions(three))
         assertEquals(emptyList<Pair<Int, String>>(), DecisionNotices.actions(Decision(id = "d")))
         // A merge shows what merging would do first: only in the app.
@@ -196,7 +197,7 @@ class DecisionNoticesTest {
 
     /** What merges, deploys or deletes is answered from its card, wherever the card says it does. */
     @Test fun whatNeedsALookHasNoAnswersOnItsNotification() {
-        fun q(title: String, vararg options: String, kind: String = "question") = Decision(id = "d", kind = kind, title = title, options = options.map { DecisionOption(it) })
+        fun q(title: String, vararg options: String, kind: String = "question") = Decision(id = "d", kind = kind, title = title, scores = Scores(risk = "low"), options = options.map { DecisionOption(it) })
         val look = listOf(
             q("Put the new shelf map on production now?", "Yes", "Not yet"),
             q("The checks pass. Go ahead?", "Merge #12 into dev", "Wait", kind = "choice"),
@@ -206,15 +207,28 @@ class DecisionNoticesTest {
             q("Tidy up the old labels?", "Yes", "No").copy(why = "it deletes or overwrites"),
             q("Go on?", "Yes", "No").copy(titleFull = "Go on, and then publish the price list?"),
             q("Take the bigger printer?", "Yes", "No").copy(options = listOf(DecisionOption("Yes", why = "It is charged by the month"), DecisionOption("No"))),
-            q("Which printer?", "Small", "Big").copy(scores = dev.herdertower.phone.api.Scores(risk = "high")),
+            q("Which printer?", "Small", "Big").copy(scores = Scores(risk = "high")),
             q("Alte Etiketten löschen?", "Ja", "Nein"),
+            // No score: nothing says what it can do ("Roll it out to everyone?").
+            q("Which printer?", "Small", "Big").copy(scores = null),
+            q("Which printer?", "Small", "Big").copy(scores = Scores()),
+            q("Which printer?", "Small", "Big").copy(scores = Scores(risk = "medium", riskWhy = "it can be changed later")),
+            // The tower says what it does, also in a word this app doesn't know.
+            q("Which printer?", "Small", "Big").copy(does = listOf("spend")),
+            q("Which printer?", "Small", "Big").copy(does = listOf("emails")),
+            // One answer for several questions, and the words of only one of them.
+            q("Which colour for the shelf labels? (and 1 more)", "Green · Yes", "Blue · No"),
+            q("Which colour? (and 1 more; 1 answered in the terminal)", "Green · Yes", "Blue · No"),
+            q("Which colour? (2 answered in the terminal)", "Green · Yes", "Blue · No"),
+            // The same button twice.
+            q("Where?", "Keep the map as a page of its own behind a switch", "Keep the map as a page of its own behind a menu"),
         )
         for (d in look) assertEquals(d.toString(), emptyList<Pair<Int, String>>(), DecisionNotices.actions(d))
         val fine = listOf(
             q("Which colour for the shelf labels?", "Green", "Blue"),
             q("Should the map open on the first shelf or the last one seen?", "The first", "The last one seen", kind = "choice"),
             q("Allow this?", "Allow once", "No", kind = "permission").copy(detail = "npm test"),
-            q("Which printer?", "Small", "Big").copy(scores = dev.herdertower.phone.api.Scores(risk = "medium", riskWhy = "it can be changed later")),
+            q("Which printer?", "Small", "Big").copy(does = emptyList()),
         )
         for (d in fine) assertEquals(d.toString(), 2, DecisionNotices.actions(d).size)
     }
@@ -239,7 +253,7 @@ class DecisionNoticesTest {
 
     /** An answer is found by its words: another one in its place is never sent for it. */
     @Test fun anAnswerIsFoundByItsWords() {
-        fun d(vararg labels: String) = Decision(id = "d", options = labels.map { DecisionOption(it) })
+        fun d(vararg labels: String) = Decision(id = "d", scores = Scores(risk = "low"), options = labels.map { DecisionOption(it) })
         val find = { d: Decision, l: String -> dev.herdertower.phone.api.DecisionsApi.optionNamed(d, l) }
         assertEquals(1, find(d("Blue", "Green"), "Green"))
         assertEquals(null, find(d("Blue", "Red"), "Green"))

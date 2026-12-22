@@ -103,6 +103,12 @@ data class Decision(
     val full: String = "",
     /** A question's risk and confidence, and what they decided (a tower with `scoring`). */
     val scores: Scores? = null,
+    /**
+     * What an answer does that can't be taken back: `merge`, `deploy`,
+     * `delete`, `spend`, `secrets`, or a word this app doesn't know. Only what
+     * is certain, so an empty list promises nothing; null: a tower from before it.
+     */
+    val does: List<String>? = null,
     /** On hold: the user took it off their plate until it changes (it is listed apart, never counted or notified). */
     val hold: DecisionHold? = null,
     /** Back from hold: why it came back (it stays on the card until it is answered or held again). */
@@ -230,7 +236,11 @@ object DecisionsApi {
     }
 
     /** `{"choice": 1}`. */
-    fun choiceBody(index: Int): String = buildJsonObject { put("choice", index) }.toString()
+    /** `{"choice": 1, "label": "Not yet"}`: with the words that were read, so the tower refuses it when another answer has its place by now. */
+    fun choiceBody(index: Int, label: String = ""): String = buildJsonObject {
+        put("choice", index)
+        if (label.isNotBlank()) put("label", label)
+    }.toString()
 
     /** `{"other": "…"}`. */
     fun otherBody(text: String): String = buildJsonObject { put("other", text) }.toString()
@@ -265,18 +275,23 @@ object DecisionsApi {
     fun answerable(d: Decision): Boolean = d.kind in ANSWERED_HERE
 
     /**
-     * Whether answering [d] can merge, deploy, delete, or do something else
-     * that isn't taken back: that is answered from its card, never from a
-     * notification that says a line of it. Read from every word the card
-     * has, as the tower does for what it never decides itself (its
-     * `always_yours`, whose words these are, and merges): `/v1` doesn't say
-     * it. A word too many costs a tap; one too few could cost more.
+     * Whether [d] is answered from its card only, never from a notification
+     * that says a line of it. A notification answers just what the tower
+     * scored as low risk, doesn't say merges, deploys, deletes and the like
+     * ([Decision.does]), and has no word that sounds like it. A card without a
+     * score is common, and says nothing about its risk. A word too many costs
+     * a tap; one too few could cost more.
      */
     fun needsLook(d: Decision): Boolean =
-        d.kind == "merge" || d.scores?.high == true ||
+        d.kind == "merge" || d.scores?.risk != "low" || !d.does.isNullOrEmpty() || severalQuestions(d) ||
             sequenceOf(d.title, d.titleFull, d.why, d.summary, d.detail, d.full, d.scores?.riskWhy, d.scores?.floorWhy)
                 .plus(d.options.asSequence().flatMap { sequenceOf(it.label, it.why) })
                 .filterNotNull().any(::saysSo)
+
+    /** Several questions with one answer to all of them ("Green · Yes"): its title has the words of one only ("Which colour? (and 1 more)"). */
+    fun severalQuestions(d: Decision): Boolean = listOfNotNull(d.title, d.titleFull).any { it.contains(MORE_ASKED) || it.contains(ANSWERED_THERE) }
+    private val MORE_ASKED = Regex("""\(and \d+ more\b""")
+    private val ANSWERED_THERE = Regex("""\banswered in the terminal\b""")
 
     private fun saysSo(text: String): Boolean = text.lowercase().split(NOT_A_WORD).any { w ->
         w in LOOK_WORDS || LOOK_STEMS.any { w.startsWith(it) && w.length - it.length <= 5 }

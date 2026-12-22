@@ -193,7 +193,7 @@ class DecisionNotices internal constructor(
             actions(d).forEach { (index, label) ->
                 val answer = PendingIntent.getBroadcast(
                     context, (d.id + "#" + index).hashCode(),
-                    Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_CHOICE, index).putExtra(EXTRA_LABEL, d.options[index].label),
+                    Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_LABEL, d.options[index].label),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
                 // An answer is the user's own: on a locked phone it asks for the unlock first.
@@ -228,15 +228,13 @@ class DecisionNotices internal constructor(
             if (intent.action == ACTION_DISCARD) return discard(context, intent)
             if (intent.action != ACTION_ANSWER) return
             val id = intent.getStringExtra(EXTRA_ID) ?: return
-            val index = intent.getIntExtra(EXTRA_CHOICE, -1)
-            val label = intent.getStringExtra(EXTRA_LABEL).orEmpty()
-            if (index < 0) return
+            val label = intent.getStringExtra(EXTRA_LABEL)?.takeIf { it.isNotBlank() } ?: return
             val pending = goAsync()
             val session = context.tower.session
             session.scope.launch {
                 try {
                     // A receiver has about ten seconds.
-                    withTimeoutOrNull(9_000) { session.answerFromNotice(id, index, label) }
+                    withTimeoutOrNull(9_000) { session.answerFromNotice(id, label) }
                         ?: session.noticeFailed(id, "the Mac didn't answer in time")
                 } finally {
                     pending.finish()
@@ -273,7 +271,6 @@ class DecisionNotices internal constructor(
         const val ACTION_ANSWER = "dev.herdertower.phone.DECISION_ANSWER"
         const val ACTION_DISCARD = "dev.herdertower.phone.DECISION_DISCARD"
         const val EXTRA_ID = "decision"
-        const val EXTRA_CHOICE = "choice"
         const val EXTRA_LABEL = "label"
 
         /** "Production data · 3 sessions wait". That nothing waits on it is only worth saying when there is no reason to give. */
@@ -308,12 +305,14 @@ class DecisionNotices internal constructor(
 
         /**
          * The answers a notification offers: the first two as the card shows
-         * them (the tower's pick first), each with its index. None for one that can merge, deploy or delete (its card says
+         * them (the tower's pick first), each with its index. None for one that needs a look first (its card says
          * what it would do first, in the app) or for a decision with nothing to pick.
          */
         fun actions(d: Decision): List<Pair<Int, String>> =
             if (!DecisionsApi.answerable(d) || DecisionsApi.needsLook(d)) emptyList()
             else DecisionsApi.answerOrder(d).filter { d.options[it].label.isNotBlank() }.take(2).map { it to short(d.options[it].label) }
+                // Two that begin alike would be the same button twice.
+                .let { two -> if (two.distinctBy { it.second }.size == two.size) two else emptyList() }
 
         /** An answer's words on a button: cut at a word, and seen to be cut. */
         private fun short(label: String): String =

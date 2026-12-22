@@ -1115,7 +1115,7 @@ class TowerSession(
             val choice = DecisionsApi.legacyChoice(q, option.label) ?: return Result.failure(IllegalStateException("The question changed: open it to answer."))
             return answerQuestion(qid, listOf(TabAnswer(0, choice)))
         }
-        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index)) }
+        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index, option.label)) }
     }
 
     /** Answers [d] in the user's own words. */
@@ -1209,16 +1209,23 @@ class TowerSession(
         return answerDecision(d, i)
     }
 
+    /** Decisions whose notification's answer is on its way: a second tap on it sends nothing. */
+    private val fromNotice = mutableSetOf<String>()
+
     /** An answer tapped on a decision's notification (the app may not be on screen, or even running). */
-    suspend fun answerFromNotice(id: String, index: Int, label: String) {
-        val here = _decisions.value.firstOrNull { it.id == id }
-        val result = if (here == null && DecisionsApi.legacyQuestionId(id) != null) {
-            // The process was started for this tap, and the decision was made here from a question: answered by its label.
-            answerDecision(Decision(id = id, options = List(index + 1) { dev.herdertower.phone.api.DecisionOption(label) }), index)
-        } else {
-            // No queue yet: the decision as it is now, not as the notification had it.
-            (if (here != null) Result.success(here) else act { it.decision(id) }).fold({ answerSeen(it, label) }, { Result.failure(it) })
+    suspend fun answerFromNotice(id: String, label: String) {
+        if (!fromNotice.add(id)) return
+        try {
+            answerNotice(id, label)
+        } finally {
+            fromNotice -= id
         }
+    }
+
+    private suspend fun answerNotice(id: String, label: String) {
+        // As it is on the tower now: the phone's own copy can be minutes old with the app away, and the question another one by then.
+        val now = DecisionsApi.legacyQuestionId(id)?.let { qid -> act { it.question(qid) }.map { DecisionsApi.ofQuestion(it, "") } } ?: act { it.decision(id) }
+        val result = now.fold({ answerSeen(it, label) }, { Result.failure(it) })
         // Over already (answered elsewhere): nothing left to say on it.
         result.onSuccess { decisionNotices.answered(id) }.onFailure { if (it is DecisionOver) decisionNotices.answered(id) else noticeFailed(id, describe(it)) }
     }
