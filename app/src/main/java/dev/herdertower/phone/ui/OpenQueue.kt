@@ -115,8 +115,10 @@ fun OpenQueue(
     LaunchedEffect(focus?.id, picked) {
         val before = showing
         showing = focus?.id
-        if (focus == null || before == null || before == focus.id) return@LaunchedEffect
+        if (focus == null || before == focus.id) return@LaunchedEffect
+        // Also one that comes into an empty queue: its answers stand exactly where the last ones stood.
         host.tookPlace(focus.id)
+        if (before == null) return@LaunchedEffect
         if (picked == focus.id) list.animateScrollToItem(0) else if (list.canScrollBackward) list.scrollToItem(0)
     }
 
@@ -126,7 +128,8 @@ fun OpenQueue(
             val view = maxHeight
             val typing = WindowInsets.isImeVisible
             // The next ones show their label under the card where there is room for it: the count at the top says it anyway.
-            val peek = if (rest.isEmpty() || view < 460.dp) 0.dp else 26.dp
+            // Kept free also while none waits: the answers must not move when one comes or goes.
+            val peek = if (view < 460.dp) 0.dp else 26.dp
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "now") {
                     Column(Modifier.fillParentMaxHeight(((view - peek - if (peek > 0.dp) 16.dp else 8.dp) / view).coerceIn(0.1f, 1f)), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {

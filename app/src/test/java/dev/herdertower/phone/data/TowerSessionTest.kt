@@ -1529,7 +1529,8 @@ class TowerSessionTest {
         withContext(Dispatchers.Main) { host.tookPlace("b1"); host.answerSet(blocked, s.questions.value.single(), "Yes") }
         Thread.sleep(300)
         assertEquals(emptyList<String>(), calls.filter { it.startsWith("POST /v1/questions/q1/answer") })
-        withContext(Dispatchers.Main) { host.tookPlace("another"); host.answerSet(blocked, s.questions.value.single(), "Yes") }
+        // Long enough on the screen to have been read.
+        withContext(Dispatchers.Main) { host.tookPlace("b1", now = -1_000); host.answerSet(blocked, s.questions.value.single(), "Yes") }
         until(what = "a tap of its own goes in") { calls.any { it.startsWith("POST /v1/questions/q1/answer") } }
     }
 }

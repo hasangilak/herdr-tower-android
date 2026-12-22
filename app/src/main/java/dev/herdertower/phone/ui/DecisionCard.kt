@@ -467,16 +467,17 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     var sent by mutableStateOf<Pair<String, Int>?>(null)
         private set
 
-    private var newId: String? = null
-    private var newAt = 0L
+    private val came = mutableMapOf<String?, Long>()
 
     /** The card [id] (null: any card) is now where another one was: a second tap on that one's answer doesn't answer this one. */
     fun tookPlace(id: String?, now: Long = android.os.SystemClock.uptimeMillis()) {
-        newId = id
-        newAt = now
+        came[id] = now
     }
 
-    private fun strayTap(d: Decision) = (newId == null || d.id == newId) && android.os.SystemClock.uptimeMillis() - newAt < DecisionModel.TOOK_PLACE_MS
+    private fun strayTap(d: Decision): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        return listOf(null, d.id).any { id -> came[id]?.let { now - it < DecisionModel.TOOK_PLACE_MS } == true }
+    }
 
     /** The merge card whose "Ask for a change" is being typed. */
     var asking by mutableStateOf<Decision?>(null)
@@ -583,8 +584,11 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
                 onDismissRequest = { confirmingAll = null },
                 title = { Text("Merge ${DecisionModel.mergeWhat(list.map { it.number }, list.size)} in order?") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        list.forEachIndexed { i, p -> Text("${i + 1}. #${p.number} into ${p.base.ifBlank { "its base" }}" + (p.title.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    // Every PR of a long list can be read before it is confirmed.
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        list.forEachIndexed { i, p -> Text("${i + 1}. #${p.number} into ${p.base.ifBlank { "its base" }}" + (p.title.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            p.impact?.let(ImpactModel::breaking)?.takeIf { it.isNotEmpty() }?.let { Text(FaceModel.breaks(it.size), style = MaterialTheme.typography.bodySmall, color = tc.failed) }
+                        }
                         DecisionModel.leftOutLines(d).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.muted) }
                         Text("The tower merges them one after the other, each once the one before landed. One that falls behind or conflicts is fixed by its session first; only what can't be fixed comes back to you.", style = MaterialTheme.typography.bodySmall, color = tc.faint)
                     }
@@ -601,19 +605,25 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         asking?.let { d ->
             var text by remember(d.id) { mutableStateOf("") }
             var going by remember(d.id) { mutableStateOf(false) }
+            // Which PR, when the card has several; null: all of them.
+            var which by remember(d.id) { mutableStateOf<String?>(null) }
             AlertDialog(
                 onDismissRequest = { asking = null },
                 title = { Text("Ask for a change") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("It goes to the session that wrote it. The card stays here for the merge.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                        Text(if (d.prs.size > 1 && which == null) "It goes to the sessions that wrote them. The card stays here for the merge." else "It goes to the session that wrote it. The card stays here for the merge.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                        if (d.prs.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Toggle("All ${d.prs.size}", on = which == null) { which = null }
+                            d.prs.forEach { p -> Toggle("#${p.number}", on = which == p.key) { which = p.key } }
+                        }
                         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
                     }
                 },
                 confirmButton = {
                     TextButton(enabled = text.isNotBlank() && !going, onClick = {
                         going = true
-                        askMore(d, text.trim(), null) { ok -> going = false; if (ok) asking = null }
+                        askMore(d, text.trim(), which) { ok -> going = false; if (ok) asking = null }
                     }) { Text(if (going) "Sending…" else "Send") }
                 },
                 dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } },
