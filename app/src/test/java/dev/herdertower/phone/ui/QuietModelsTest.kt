@@ -137,6 +137,8 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals(null to "Nothing needs you · 2 working", DecisionModel.status(0, 2, reach = true))
         assertEquals(null to "Nothing needs you", DecisionModel.status(0, 0, reach = true))
         assertEquals("2 need you" to "Mac out of reach", DecisionModel.status(2, 0, reach = false))
+        assertEquals("an old empty queue says nothing about now", null to "Can't tell right now · Mac out of reach", DecisionModel.status(0, 0, reach = false))
+        assertEquals("connected, and not read yet", null to "Can't tell right now", DecisionModel.status(0, 0, reach = true, current = false))
     }
 
     @Test fun oneCardIsOpenTheFirstUnlessAnotherWasPicked() {
@@ -391,6 +393,9 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertTrue("a newer one shows again", ReplyModel.shows(x.copy(at = 2600), closedAt = 2500, now = 3000))
         assertFalse("old: it's in the conversation", ReplyModel.shows(x, closedAt = 0, now = 2000 + ReplyModel.FRESH_MS + 1))
         assertFalse(ReplyModel.shows(null, 0, 0))
+        assertTrue("nothing went wrong", ReplyModel.first(x, wrongAt = 0))
+        assertTrue("it came after an answer that didn't go in", ReplyModel.first(x, wrongAt = 1999))
+        assertFalse("the answer that didn't go in is newer", ReplyModel.first(x, wrongAt = 2001))
     }
 
     // The talk button
@@ -555,6 +560,14 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertTrue(DecisionModel.leftOut(d, 0, known))
         assertEquals("#841 isn't in this merge: being fixed by eyzflow: resolving its conflicts with dev", DecisionModel.leftOutLabel(d, 0, known))
         assertEquals("#843 isn't in this merge: its review still runs", DecisionModel.leftOutLabel(d, 1, known))
+        // Merged a moment ago, the other one still waiting: said so, not "Merge #841" greyed out.
+        val done = known.mapValues { (_, pr) -> if (pr.number == 841L) pr.copy(state = "merged") else pr }
+        assertEquals("Merged #841 into dev", DecisionModel.leftOutLabel(d, 0, done))
+        assertTrue(DecisionModel.leftOut(d, 0, done))
+        // Held back by the tower's gate before its words are on the card: why, never a grey "Merge" that says its checks pass.
+        fun held(why: String) = d.copy(prs = d.prs.map { it.copy(merge = PrGate(can = false, blocked = why)) })
+        assertEquals("#841 isn't in this merge: it has conflicts with dev", DecisionModel.leftOutLabel(held("It has conflicts with dev: they need resolving first."), 0))
+        assertEquals("#841 isn't in this merge: its checks fail", DecisionModel.leftOutLabel(held("Its checks fail."), 0))
         assertNull(DecisionModel.mergeAllLabel(d, known))
         // A tower without the queue makes no merge of them either.
         assertEquals(emptyList<Decision>(), dev.herdertower.phone.api.DecisionsApi.fromLegacy(emptyList(), listOf(fixing, reviewing, fixing.copy(key = "o/app#844", number = 844, draft = true, fix = null)), { "s" }, 0))
@@ -728,5 +741,35 @@ val long = "One whole sentence here. ".repeat(12).trim()
     @Test fun theRecordSaysWhatWasAnsweredForYouWithoutNumbers() {
         val e = dev.herdertower.phone.api.HistoryEntry(at = 1, kind = "answered", text = "answered for you: Which package manager? -> pnpm, because the repo has a pnpm-lock.yaml (risk low · confidence 0.91; risk: stays in its project)")
         assertEquals("Which package manager?\n→ pnpm, because the repo has a pnpm-lock.yaml", RecordModel.rows(listOf(e)) { null }.single().text)
+    }
+
+    /** Why a PR isn't in its merge, from what the phone knows, when the tower's own label doesn't say it. */
+    @Test fun aGreyMergeAlwaysSaysWhy() {
+        fun card(gate: dev.herdertower.phone.api.PrGate?, label: String = "Merge PR #841 into dev", why: String = "checks passing") = Decision(
+            id = "d1", kind = "merge", options = listOf(DecisionOption(label, why = why)),
+            prs = listOf(DecisionPr("o/app", 841, "dev", prKey = "o/app#841", merge = gate)),
+        )
+        val ok = dev.herdertower.phone.api.PrGate(can = true)
+        fun pr(state: String, draft: Boolean = false) = mapOf("o/app#841" to dev.herdertower.phone.api.Pr(key = "o/app#841", repo = "o/app", number = 841, base = "dev", state = state, draft = draft))
+        // Closed comes first, as in the tower's own gate.
+        assertEquals("#841 isn't in this merge: it's closed", DecisionModel.leftOutLabel(card(ok), 0, pr("closed", draft = true)))
+        assertEquals("#841 isn't in this merge: its checks fail", DecisionModel.leftOutLabel(card(dev.herdertower.phone.api.PrGate(can = true, needsOverride = "Its checks fail.")), 0))
+        assertEquals("#841 isn't in this merge: GitHub hasn't said where it stands yet", DecisionModel.leftOutLabel(card(dev.herdertower.phone.api.PrGate(blocked = "GitHub hasn't said where it stands yet.")), 0))
+        // The tower's own reason keeps its line; one that says the opposite by now goes.
+        val told = card(ok, "#841 isn't in this merge: its checks fail", "2 checks failing: end-to-end (chrome), end-to-end (firefox)")
+        assertEquals("2 checks failing: end-to-end (chrome), end-to-end (firefox)", DecisionModel.shown(told, 0, emptyMap()).why)
+        assertEquals("", DecisionModel.shown(told, 0, pr("merged")).why)
+        assertEquals("", DecisionModel.shown(card(ok), 0, pr("closed")).why)
+        assertEquals("checks passing", DecisionModel.shown(card(ok), 0, pr("open")).why)
+    }
+
+    /** A closed PR can be opened again; a merged one never is, and an older copy never wins. */
+    @Test fun aPrOpenedAgainIsOpen() {
+        val newer = dev.herdertower.phone.api.PrsApi::newer
+        val closed = dev.herdertower.phone.api.Pr(key = "k", state = "closed", checkedMs = 10)
+        assertTrue(newer(closed, dev.herdertower.phone.api.Pr(key = "k", state = "open", checkedMs = 11)))
+        assertFalse(newer(closed, dev.herdertower.phone.api.Pr(key = "k", state = "open", checkedMs = 10)))
+        assertFalse(newer(closed.copy(state = "merged"), dev.herdertower.phone.api.Pr(key = "k", state = "open", checkedMs = 99)))
+        assertTrue(newer(dev.herdertower.phone.api.Pr(key = "k", state = "open", checkedMs = 10), closed.copy(checkedMs = 5)))
     }
 }

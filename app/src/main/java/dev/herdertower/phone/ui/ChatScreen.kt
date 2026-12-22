@@ -244,7 +244,7 @@ fun ChatScreen(
         },
     )
     viewing?.let { (pics, i) -> PicViewer(pics, i) { viewing = null } }
-    merging?.let { p -> MergeSheet(session, prs[p.id] ?: p, onDismiss = { merging = null }) }
+    merging?.let { p -> SaysAbove(PrModel.mergePrint(prs[p.id] ?: p)) { MergeSheet(session, prs[p.id] ?: p, onDismiss = { merging = null }) } }
     }
 }
 

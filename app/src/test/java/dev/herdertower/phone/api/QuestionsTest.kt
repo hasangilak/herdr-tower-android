@@ -58,6 +58,8 @@ class QuestionsTest {
             """{"answers":[{"tab":0,"choice":1},{"tab":1,"choice":{"options":[0,2],"other":"Exports, as CSV"}},{"tab":2,"choice":{"other":"Railway, with a staging app\nand preview deploys"}}],"submit":true}""",
             body,
         )
+        // The set that was on the screen, and how long the answer had stood still there.
+        assertEquals("""{"answers":[{"tab":0,"choice":1}],"submit":true,"shown":"q1","shown_ms":812}""", QuestionsApi.body(listOf(TabAnswer(0, Choice.Pick(1))), shown = "q1", shownMs = 812))
         assertEquals("""{"spoken":"the second one"}""", Choice.Spoken("the second one").toJson().toString())
     }
 

@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import android.content.Intent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -41,6 +42,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -215,7 +217,7 @@ fun PrChip(pr: Pr, onMerge: () -> Unit, modifier: Modifier = Modifier, highlight
         if (button != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(button.why.orEmpty(), Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.labelSmall, color = tc.faint, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                MergeButton("Merge", enabled = button.enabled, prominent = waiting, label = "Merge PR #${pr.number}", why = button.why, onClick = onMerge)
+                MergeButton("Merge", enabled = button.enabled, prominent = waiting, label = "Merge PR #${pr.number}", why = button.why, sends = false) { onMerge() }
             }
         }
     }
@@ -240,7 +242,8 @@ private fun Pill(text: String, color: Color) {
 
 /** A 48dp pill button; [danger] for the merge that goes past failing checks. */
 @Composable
-private fun MergeButton(text: String, enabled: Boolean, prominent: Boolean, modifier: Modifier = Modifier, label: String = text, why: String? = null, danger: Boolean = false, icon: ImageVector = Icons.Filled.Merge, onClick: () -> Unit) {
+private fun MergeButton(text: String, enabled: Boolean, prominent: Boolean, modifier: Modifier = Modifier, label: String = text, why: String? = null, danger: Boolean = false, icon: ImageVector = Icons.Filled.Merge, /** False: it only opens the sheet, which looks first. */ sends: Boolean = true, onClick: (Long) -> Unit) {
+    val still = rememberStill(text, enabled)
     val bg = when {
         !enabled -> tc.faint.copy(alpha = 0.18f)
         danger -> tc.failed
@@ -254,8 +257,8 @@ private fun MergeButton(text: String, enabled: Boolean, prominent: Boolean, modi
         else -> if (tc.calm) tc.onAccent else Color.White
     }
     Box(
-        modifier.heightIn(min = 48.dp).widthIn(min = 96.dp).clip(CircleShape).background(bg)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+        (if (sends) modifier.still(still) else modifier).heightIn(min = 48.dp).widthIn(min = 96.dp).clip(CircleShape).background(bg)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = if (sends) still.tap(onClick) else ({ onClick(0) }))
             .semantics {
                 contentDescription = label
                 if (!enabled) {
@@ -309,6 +312,7 @@ fun MergeSheet(
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
+    CoversCards()
     val snack = LocalSnack.current
     var step by remember(pr.id) { mutableStateOf<MergeStep>(MergeStep.Looking()) }
     // "Resolve conflicts": its session asked (or being asked); the tower's line, or why it couldn't be.
@@ -338,7 +342,7 @@ fun MergeSheet(
             is MergeStep.Looking -> session.confirmMerge(ref)
                 .onSuccess { land(MergeStep.looked(it, System.currentTimeMillis(), s.note)) }
                 .onFailure { land(MergeStep.lookFailed(it, s.last)) }
-            is MergeStep.Merging -> session.merge(ref, s.confirm.token, s.override)
+            is MergeStep.Merging -> session.merge(ref, s.confirm.token, s.override, s.shownMs)
                 .onSuccess {
                     step = MergeStep.merged(it)
                     snack("Merged PR #${ref.number} into ${s.confirm.pr.base.ifBlank { pr.base }}")
@@ -372,6 +376,8 @@ fun MergeSheet(
         onDismissRequest = { if (step !is MergeStep.Merging) onDismiss() },
         sheetState = sheet,
         containerColor = tc.sheet,
+        // The sheet has a window of its own: without this its status bar turned dark on the dark app.
+        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !tc.dark, isAppearanceLightNavigationBars = !tc.dark),
     ) {
         val shown: MergeConfirm? = MergeStep.shown(step)
         val p = shown?.pr?.takeIf { it.id.isNotBlank() } ?: pr
@@ -430,14 +436,14 @@ fun MergeSheet(
                         else MergeButton(
                             "Merge into ${p.base}", enabled = s.blocked == null, prominent = true, why = s.blocked,
                             label = if (s.blocked == null) "Merge PR #${p.number} into ${p.base}" else "Merge: not possible", modifier = it,
-                        ) { step = MergeStep.mergeTapped(s, System.currentTimeMillis()) }
+                        ) { step = MergeStep.mergeTapped(s, System.currentTimeMillis(), it) }
                     }
                 }
                 is MergeStep.Override -> {
                     Text("Are the failing checks unrelated to this change?", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = tc.text, fontWeight = FontWeight.SemiBold)
                     Actions(onCancel = onDismiss, cancel = "Don't merge") {
                         MergeButton("Merge anyway: the failure is unrelated", enabled = true, prominent = true, danger = true, label = "Merge anyway: the failing checks are unrelated", modifier = it) {
-                            step = MergeStep.overrideTapped(s, System.currentTimeMillis())
+                            step = MergeStep.overrideTapped(s, System.currentTimeMillis(), it)
                         }
                     }
                 }
@@ -455,7 +461,7 @@ fun MergeSheet(
         if (new) Column(Modifier.fillMaxWidth().onSizeChanged { tall = it.height }.navigationBarsPadding()) {
             // What it does and what to mind first, the rest on request; what can be done stays at the bottom, under the thumb.
             Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                Modifier.weight(1f, fill = false).nestedScroll(OwnScroll).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // The warnings before the summary: with large letters only this much shows above the button.
@@ -470,7 +476,7 @@ fun MergeSheet(
             HorizontalDivider(color = tc.edge)
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { does() }
         } else Column(
-            Modifier.fillMaxWidth().onSizeChanged { tall = it.height }.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 16.dp).navigationBarsPadding(),
+            Modifier.fillMaxWidth().onSizeChanged { tall = it.height }.nestedScroll(OwnScroll).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 16.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             chain?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = tc.decisionInk, fontWeight = FontWeight.SemiBold) }
@@ -597,8 +603,11 @@ private fun RetryCard(message: String, onRetry: () -> Unit) {
 
 @Composable
 private fun Actions(onCancel: () -> Unit, cancel: String = "Cancel", primary: @Composable (Modifier) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        QuietButton(cancel, onClick = onCancel)
-        primary(Modifier.weight(1f))
+    Box {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            QuietButton(cancel, onClick = onCancel)
+            primary(Modifier.weight(1f))
+        }
+        NotSentAbove()
     }
 }

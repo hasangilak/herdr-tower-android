@@ -99,19 +99,19 @@ fun QueueScreen(
     }
     val now = rememberNow(decisions.isNotEmpty())
     val reach = link is Link.Live
+    val current by session.queueCurrent.collectAsStateWithLifecycle()
+    val readAt by session.queueAt.collectAsStateWithLifecycle()
     val waiting = decisions.filter { it.yours }
     val answered by session.answeredHere.collectAsStateWithLifecycle()
     val done = answered?.takeIf { it.atMs >= cameAt }
     val busy = decisions.filter { (it.state == "answering" || it.state == "answered") && it.id != done?.decision?.id }
     val (focus, tag) = DecisionModel.focus(waiting, picked, showing)
     val rest = waiting.filter { it.id != focus?.id }
-    val (need, line) = DecisionModel.status(waiting.size, MissionsApi.working(missions), reach)
+    val (need, line) = DecisionModel.status(waiting.size, MissionsApi.working(missions), reach, current)
     LaunchedEffect(focus?.id, picked) {
         val before = showing
         showing = focus?.id
         if (focus == null) return@LaunchedEffect
-        // Also one that comes into an empty queue: it stands where the one just answered stood.
-        if (before != focus.id) host.tookPlace(focus.id)
         // A decision opened from further down (or from its notification) is brought into view; the one after an answer is read from its top.
         // (0 is the notices and the reply above them: a long one would leave the card off the screen.)
         if (picked == focus.id && before != focus.id) list.animateScrollToItem(1)
@@ -137,7 +137,7 @@ fun QueueScreen(
             // Answered elsewhere, or by the tower: under the open card, which they'd push down and pull up again.
             items(busy, key = { "b" + it.id }) { DecisionDone(it) }
             if (waiting.isEmpty() && busy.isEmpty()) item(key = "empty") {
-                EmptyBox(if (reach || decisions.isNotEmpty()) "Nothing needs you." else "Nothing needs you, as far as the phone knows: the Mac is out of reach.")
+                EmptyBox(if (current) "Nothing needs you." else if (readAt > 0) "Can't tell right now. Nothing waited at ${dayClock(readAt)}." else "Can't tell right now: your queue wasn't read yet.")
             }
             if (rest.isNotEmpty()) {
                 item(key = "more") { SectionLabel("${rest.size} more waiting") }
@@ -241,6 +241,9 @@ object ReplyModel {
     /** Whether the card shows: not closed since, and fresh (an old reply is in the conversation, not on the queue). */
     fun shows(x: Exchange?, closedAt: Long, now: Long, freshMs: Long = FRESH_MS): Boolean =
         x != null && x.at > closedAt && now - x.at < freshMs
+
+    /** Whether it has the one line there is room for, over an answer that didn't go in at [wrongAt] (0 = none): the newer of the two. */
+    fun first(x: Exchange, wrongAt: Long): Boolean = x.at >= wrongAt
 
     /** "You, to the main tower", "You, to the sandbox tower". */
     fun who(space: String?): String = if (space == null) "You, to the main tower" else "You, to the $space tower"

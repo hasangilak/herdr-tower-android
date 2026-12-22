@@ -113,6 +113,8 @@ class FaceModelTest {
         assertEquals(504f, FaceModel.answersMost(card = 690f, room = 700f, asked = 90f, big = false), 0.1f)
         // 22 Dec: at 200% letters with Undo above it, the card showed two answers and no question.
         assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 140f, big = true), 0.1f)
+        // 22 Dec: Undo came and went above the card, and its answers moved under the finger by its height.
+        assertEquals("with the line and without it", FaceModel.answersMost(card = 240f, room = 320f, asked = 130f, big = true, least = 240f), FaceModel.answersMost(card = 312f, room = 320f, asked = 130f, big = true, least = 240f), 0.1f)
         // A question higher than the card scrolls; the first answer is there all the same.
         assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 400f, big = true), 0.1f)
         assertEquals(56f, FaceModel.answersMost(card = 100f, room = 420f, asked = 400f, big = true), 0.1f)
@@ -173,7 +175,12 @@ class FaceModelTest {
         fun p(n: Long, base: String, breaks: Boolean = false) = DecisionPr("o/app", n, base, impact = if (breaks) dev.herdertower.phone.api.PrImpact(reports = listOf(dev.herdertower.phone.api.ImpactReport("breaks", "x"))) else null)
         assertEquals(" into dev", FaceModel.oneBase(listOf(p(1, "dev"), p(2, "dev"))))
         assertEquals("", FaceModel.oneBase(listOf(p(1, "dev"), p(2, "main"))))
-        assertEquals("In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"))))
+        assertEquals("the button has the branch, this line the PRs", "#1 and #2. In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"))))
+        // One PR that breaks something says it above its button, where it doesn't scroll away.
+        val one = Decision(kind = "merge", prs = listOf(p(3, "main", breaks = true)))
+        assertEquals("Breaks something other code uses", FaceModel.warning(one))
+        assertNull("a tower that doesn't look", FaceModel.warning(one, impact = false))
+        assertNull("several say it on their button", FaceModel.warning(one.copy(prs = one.prs + p(4, "main"))))
         assertEquals("#3 breaks something other code uses. #1 and #2 into dev, then #3 into main. In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"), p(3, "main", breaks = true))))
     }
 

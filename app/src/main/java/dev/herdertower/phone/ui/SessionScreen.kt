@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -77,7 +78,6 @@ fun SessionScreen(session: TowerSession, address: String, onBack: () -> Unit, on
     val mine = DecisionModel.steady(decisions.filter { d -> d.live && d.sessions.any { it.address == address } && held.none { it.decision.id == d.id } }, order)
     val ids = mine.map { it.id }
     LaunchedEffect(ids) {
-        if (order.any { it !in ids }) host.tookPlace(null)
         order = ids
     }
     val said = SessionModel.said(s, history, jobs).ifBlank { agent?.doing.orEmpty() }
@@ -157,6 +157,7 @@ private fun LegacyApproval(session: TowerSession, address: String) {
     var busy by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf<String?>(null) }
     fun answer(approve: Boolean) {
+        if (!session.current()) return snack(DecisionModel.OLD)
         busy = true
         scope.launch {
             session.act { it.answer(address, approve, note) }
@@ -174,8 +175,11 @@ private fun LegacyApproval(session: TowerSession, address: String) {
             Text("It waits for you", style = MaterialTheme.typography.titleLarge, color = tc.text, fontWeight = FontWeight.SemiBold)
             Text("Read what it asks on its screen below. The tower answers it in the session, as if you'd said so.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Note (optional)") }, maxLines = 3)
-            BigAnswer("Approve", primary = true, enabled = !busy) { answer(true) }
-            BigAnswer("Refuse", primary = false, enabled = !busy) { answer(false) }
+            // (What the dialog in the session asks is on its screen only: that it became another one, the phone isn't told.)
+            CompositionLocalProvider(LocalAsks provides address) {
+                BigAnswer("Approve", primary = true, enabled = !busy) { answer(true) }
+                BigAnswer("Refuse", primary = false, enabled = !busy) { answer(false) }
+            }
             done?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.muted) }
         }
     }

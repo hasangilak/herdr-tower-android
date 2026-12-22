@@ -971,6 +971,72 @@ class TowerSessionTest {
         assertTrue(calls.none { it.contains("legacy-m") })
     }
 
+    /** The answers changed while the notification was showing: the one tapped is sent, wherever it is now, or nothing is. */
+    @Test fun anAnswerFromANotificationIsTheOneThatWasRead() = runBlocking {
+        fun card(vararg labels: String, title: String = "Which colour?") =
+            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","scores":{"risk":"low"},"does":[],"options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
+        var now = card("Blue", "Green")
+        extra = { r ->
+            when {
+                r.url.encodedPath == "/v1/decisions" -> json("""{"decisions":[]}""")
+                r.url.encodedPath == "/v1/decisions/d1" -> json("""{"decision":$now}""")
+                r.url.encodedPath == "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answered"}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "live") { s.decisionsSupported.value == true }
+        fun sent() = calls.filter { it.startsWith("POST /v1/decisions/d1/answer") }
+        // It was the first answer when the notification came; it is the second now.
+        s.answerFromNotice("d1", "Green")
+        assertEquals(listOf("""POST /v1/decisions/d1/answer {"choice":1,"label":"Green"}"""), sent())
+        // Not among the answers any more: nothing is sent for it.
+        now = card("Blue", "Red")
+        s.answerFromNotice("d1", "Green")
+        // The question became one to look at first.
+        now = card("Green", "Blue", title = "Deploy with which colour?")
+        s.answerFromNotice("d1", "Green")
+        // Over meanwhile.
+        now = card("Green", "Blue").replace("\"open\"", "\"dismissed\"")
+        s.answerFromNotice("d1", "Green")
+        assertEquals(1, sent().size)
+    }
+
+    /** With the app away the phone's copy is minutes old: what counts is the card as the tower has it when the button is tapped. */
+    @Test fun aNotificationsAnswerGoesByTheCardAsItIsNow() = runBlocking {
+        fun card(title: String, vararg labels: String) =
+            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","scores":{"risk":"low"},"does":[],"options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
+        val old = card("Waits for you: the shelf map is done", "Go ahead", "Not yet")
+        var now = card("Waits for you: the shelf map is done", "Wait for the labels", "Print it now")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/hello" -> json("""{"api":1,"features":["quiet"]}""")
+                "/v1/decisions" -> json("""{"decisions":[$old]}""")
+                "/v1/decisions/d1" -> json("""{"decision":$now}""")
+                "/v1/decisions/d1/answer" -> { gate.await(3, TimeUnit.SECONDS); json("""{"ok":true,"id":"d1","state":"answered"}""") }
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        Thread.sleep(300)
+        assertEquals("1 open", withContext(Dispatchers.Main) { s.checkInBackground() })
+        fun sent() = calls.filter { it.startsWith("POST /v1/decisions/d1/answer") }
+        // Other answers stand there by now; then the same ones, for a question that deploys.
+        withContext(Dispatchers.Main) { s.answerFromNotice("d1", "Not yet") }
+        now = card("Print the labels and deploy the map now?", "Go ahead", "Not yet")
+        withContext(Dispatchers.Main) { s.answerFromNotice("d1", "Go ahead") }
+        assertEquals(emptyList<String>(), sent())
+        // As it was read: it goes in, with its words, and a second tap meanwhile sends nothing.
+        now = old
+        val one = launch(Dispatchers.Main) { s.answerFromNotice("d1", "Not yet") }
+        until(what = "on its way") { sent().size == 1 }
+        withContext(Dispatchers.Main) { s.answerFromNotice("d1", "Go ahead") }
+        gate.countDown(); one.join()
+        assertEquals(listOf("""POST /v1/decisions/d1/answer {"choice":1,"label":"Not yet"}"""), sent())
+    }
+
     @Test fun anAnswerThatCanBeARuleIsOfferedOnce() = runBlocking {
         extra = { r ->
             when (r.url.encodedPath) {
@@ -1027,7 +1093,7 @@ class TowerSessionTest {
         until(what = "the queue") { s.decisions.value.size == 1 }
         val d = s.decisions.value.single()
         s.answerDecision(d, 0).getOrThrow()
-        assertTrue(calls.any { it == """POST /v1/decisions/d1/answer {"choice":0}""" })
+        assertTrue(calls.any { it.startsWith("""POST /v1/decisions/d1/answer {"choice":0,"label":""") })
         // The tower still lists it open for a moment (a state sent before the answer landed): the card doesn't offer its answers again.
         assertEquals("answered", s.decisions.value.single().state)
         assertFalse(s.decisions.value.single().open)
@@ -1138,6 +1204,7 @@ class TowerSessionTest {
             when (r.url.encodedPath) {
                 "/v1/questions" -> json("""{"questions":[$now]}""")
                 "/v1/questions/q1", "/v1/questions/q1/answer" -> json(now)
+                "/v1/decisions/b1" -> json("""{"decision":{"id":"b1","kind":"blocked","state":"open"}}""")
                 "/v1/decisions" -> json("""{"decisions":[]}""")
                 else -> null
             }
@@ -1149,18 +1216,18 @@ class TowerSessionTest {
         val card = dev.herdertower.phone.api.Decision(id = "b1", kind = "blocked")
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}.apply { undoMs = 60_000 }
         val asked = s.questions.value.single()
-        withContext(Dispatchers.Main) { host.answerSet(card, asked, "Yes") }
+        withContext(Dispatchers.Main) { host.answerSet(card, asked, "Yes", 900) }
         assertEquals(emptyList<String>(), typed())
         assertEquals("Yes", withContext(Dispatchers.Main) { s.takeBack() }!!.answer)
         // It asks something else by the time it would go.
-        withContext(Dispatchers.Main) { host.answerSet(card, asked, "Yes") }
+        withContext(Dispatchers.Main) { host.answerSet(card, asked, "Yes", 900) }
         now = set("Blue")
         val blue = dev.herdertower.phone.api.TowerJson.decodeFromString(dev.herdertower.phone.api.Question.serializer(), now)
         withContext(Dispatchers.Main) { TowerSession::class.java.getDeclaredMethod("setQuestions", List::class.java).also { it.isAccessible = true }.invoke(s, listOf(blue)) }
         withContext(Dispatchers.Main) { s.sendHeld() }
         until(what = "over") { s.heldAnswers.value.isEmpty() }
         assertEquals(emptyList<String>(), typed())
-        withContext(Dispatchers.Main) { host.answerSet(card, s.questions.value.single(), "No"); s.sendHeld() }
+        withContext(Dispatchers.Main) { host.answerSet(card, s.questions.value.single(), "No", 900); s.sendHeld() }
         until(what = "typed in") { typed().size == 1 }
     }
 
@@ -1219,7 +1286,7 @@ class TowerSessionTest {
         // Tapped while the answers stood the other way round.
         withContext(Dispatchers.Main) { s.answerSoon(d.copy(options = d.options.reversed()), 0, d.options.last().label, 60_000); s.sendHeld() }
         until(what = "sent") { sentAnswers().size == 1 }
-        assertTrue(sentAnswers().single(), sentAnswers().single().contains(DecisionsApi.choiceBody(d.options.lastIndex)))
+        assertTrue(sentAnswers().single(), sentAnswers().single().contains(DecisionsApi.choiceBody(d.options.lastIndex, d.options.last().label)))
         until(what = "done") { s.heldAnswers.value.isEmpty() }
     }
 
@@ -1367,6 +1434,8 @@ class TowerSessionTest {
         val c = s.mergeAll(dev.herdertower.phone.api.Decision(id = "d1", kind = "merge"), listOf("o/app#839", "o/app#842")).getOrThrow()
         assertEquals("m1", c.id)
         assertTrue(calls.any { it == "POST /v1/decisions/d1/merge-all {\"prs\":[\"o/app#839\",\"o/app#842\"]}" })
+        s.mergeAll(dev.herdertower.phone.api.Decision(id = "d1", kind = "merge"), listOf("o/app#839"), shownMs = 900).getOrThrow()
+        assertTrue(calls.any { it == "POST /v1/decisions/d1/merge-all {\"prs\":[\"o/app#839\"],\"shown_ms\":900}" })
         assertTrue(s.stopMerges("m1").getOrThrow().stopped)
     }
 
@@ -1425,7 +1494,7 @@ class TowerSessionTest {
         assertEquals("The shop", s.missions.value.spaces.single().goal)
         // The tower's pick, "No", is the dialog's second option: that goes to the question's own call.
         s.answerDecision(q, 0).getOrThrow()
-        assertTrue(calls.any { it == """POST /v1/questions/q2/answer {"answers":[{"tab":0,"choice":1}],"submit":true}""" })
+        assertTrue(calls.any { it == """POST /v1/questions/q2/answer {"answers":[{"tab":0,"choice":1}],"submit":true,"shown":"q2"}""" })
         assertTrue(calls.none { it.startsWith("POST /v1/decisions") })
         until(what = "the card holds") { s.decisions.value.first { it.id == q.id }.state != "open" }
     }
@@ -1662,18 +1731,28 @@ class TowerSessionTest {
         until(what = "the queue") { s.decisions.value.size == 1 }
         val copy = s.spaceDecisions("notes").single()
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
-        withContext(Dispatchers.Main) { host.tookPlace("another card"); host.answer(copy, 0) }
+        withContext(Dispatchers.Main) { host.answer(copy, 0, 900) }
         until(what = "the first on its way") { answersToD1().size == 1 }
-        withContext(Dispatchers.Main) { host.answer(copy, 1) }
+        withContext(Dispatchers.Main) { host.answer(copy, 1, 900) }
         gate.countDown()
         until(what = "in") { s.decisions.value.none { it.yours } }
-        withContext(Dispatchers.Main) { host.answer(copy, 1) }
+        withContext(Dispatchers.Main) { host.answer(copy, 1, 900) }
         Thread.sleep(300)
         assertEquals(answersToD1().toString(), 1, answersToD1().size)
     }
 
-    /** A blocked card that took another one's place: the second tap on that one's answer types nothing into its dialog. */
-    @Test fun aSecondTapAnswersNoBlockedCardEither() = runBlocking {
+    /** Undo holds an answer back: the time it had been in view is the one of the press, not of the sending. */
+    @Test fun anAnswerSentLaterStillSaysHowLongItWasInViewWhenPressed() = runBlocking {
+        val s = queueOf("d1")
+        val d = s.decisions.value.first()
+        withContext(Dispatchers.Main) { s.answerSoon(d, 0, d.options[0].label, undoMs = 400, shownMs = 812) }
+        until(what = "sent") { calls.any { it.startsWith("POST /v1/decisions/d1/answer") } }
+        val sent = calls.first { it.startsWith("POST /v1/decisions/d1/answer") }
+        assertTrue(sent, "\"shown_ms\":812" in sent && "\"label\":\"${d.options[0].label}\"" in sent)
+    }
+
+    /** A blocked card's answer names the set that was shown and how long the answer had stood there. */
+    @Test fun aBlockedCardsAnswerSaysHowLongItWasInView() = runBlocking {
         val set = """{"id":"q1","session":"s1","kind":"claude-permission","title":"Allow this?","status":"open","decision":"escalate","tabs":[{"title":"","question":"Allow this?","options":[{"label":"Yes"},{"label":"No"}]}]}"""
         extra = { r ->
             when (r.url.encodedPath) {
@@ -1688,11 +1767,213 @@ class TowerSessionTest {
         until(what = "its question") { s.questions.value.any { it.id == "q1" } }
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
         val blocked = dev.herdertower.phone.api.Decision(id = "b1", kind = "blocked")
-        withContext(Dispatchers.Main) { host.tookPlace("b1"); host.answerSet(blocked, s.questions.value.single(), "Yes") }
-        Thread.sleep(300)
-        assertEquals(emptyList<String>(), calls.filter { it.startsWith("POST /v1/questions/q1/answer") })
-        // Long enough on the screen to have been read.
-        withContext(Dispatchers.Main) { host.tookPlace("b1", now = -1_000); host.answerSet(blocked, s.questions.value.single(), "Yes") }
-        until(what = "a tap of its own goes in") { calls.any { it.startsWith("POST /v1/questions/q1/answer") } }
+        withContext(Dispatchers.Main) { host.answerSet(blocked, s.questions.value.single(), "Yes", 1_234) }
+        until(what = "it goes in") { calls.any { it.startsWith("POST /v1/questions/q1/answer") } }
+        val sent = calls.first { it.startsWith("POST /v1/questions/q1/answer") }
+        assertTrue(sent, "\"shown\":\"q1\"" in sent && "\"shown_ms\":1234" in sent)
+    }
+
+    /** The queue with d1, whose card can be read by itself too; [now]: how it is there by then. */
+    private suspend fun oneCard(now: () -> MockResponse?): TowerSession {
+        val s = queueOf("d1")
+        val before = extra
+        extra = { r -> if (r.url.encodedPath == "/v1/decisions/d1" && r.method == "GET") now() else before(r) }
+        return s
+    }
+
+    /** The connection is gone, as the session sees it. */
+    @Suppress("UNCHECKED_CAST")
+    private fun TowerSession.lose() {
+        (TowerSession::class.java.getDeclaredField("_link").also { it.isAccessible = true }.get(this) as kotlinx.coroutines.flow.MutableStateFlow<Link>).value = Link.Retrying(5, "No answer.", 2)
+        assertFalse(current())
+    }
+
+    @Test fun withoutAConnectionAHeldAnswerGoesOnlyToTheSameQuestion() = runBlocking {
+        for ((card, goes) in listOf(decision("d1") to true, decision("d1").replace("Allow d1", "Allow something else") to false, again(decision("d1")) to false, decision("d1", state = "answered") to false)) {
+            calls.clear()
+            val s = oneCard { onlyCard(card) }
+            withContext(Dispatchers.Main) { s.soon("d1"); s.lose(); s.setForeground(false) }
+            until(what = "sent or given up") { s.heldAnswers.value.isEmpty() }
+            assertEquals(card, if (goes) 1 else 0, sentAnswers().size)
+        }
+    }
+
+    @Test fun anAnswerThatCantBeComparedIsNotSent() = runBlocking {
+        val s = oneCard { json("""{"error":{"code":"starting","message":"the tower is still starting"}}""", 503) }
+        withContext(Dispatchers.Main) { s.soon("d1"); s.lose(); s.sendHeld() }
+        until(what = "given up") { s.heldAnswers.value.isEmpty() }
+        assertEquals(emptyList<String>(), sentAnswers())
+        assertTrue(s.decisions.value.single().error != null)
+    }
+
+    @Test fun theQueueIsCurrentOnlyOnceItWasRead() = runBlocking {
+        tower(stays = true)
+        ready = false
+        val s = session(voice = false)
+        assertFalse(s.current())
+        s.setForeground(true)
+        until(what = "the hello") { s.link.value is Link.Live }
+        delay(500)
+        assertFalse("connected, and the queue not read yet", s.current())
+        assertEquals(0L, s.queueAt.value)
+        ready = true
+        until(15_000, "read at a further try") { s.current() }
+        assertEquals("d1", s.decisions.value.single().id)
+        assertTrue(s.queueAt.value > 0)
+    }
+
+    @Test fun aHelloAloneDoesNotMakeTheQueueNew() = runBlocking {
+        tower(stays = false)
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 1 }
+        ready = false
+        delay(300) // a read that was on its way already
+        val read = System.currentTimeMillis()
+        val before = streams.size
+        until(15_000, "two more hellos, one of them well after") { streams.size >= before + 2 && System.currentTimeMillis() - read > 1_500 }
+        delay(300)
+        assertFalse(s.current())
+        assertTrue("says it is from ${s.queueAt.value - read} ms after it was read", s.queueAt.value in 1..read + 200)
+    }
+
+    @Test fun aQueueReadInTheBackgroundHasItsTimeButIsNotCurrent() = runBlocking {
+        extra = { r -> when (r.url.encodedPath) { "/v1/decisions" -> withD1; "/v1/hello" -> json("""{"api":1,"features":["quiet"]}"""); else -> null } }
+        val s = session(voice = false)
+        withContext(Dispatchers.Main) { s.checkInBackground(force = true) }
+        assertEquals(1, s.decisions.value.size)
+        assertTrue(s.queueAt.value > 0)
+        assertFalse(s.current())
+    }
+
+    @Test fun nothingIsAnsweredFromAnOldQueue() = runBlocking {
+        val s = queueOf("d1")
+        val said = CopyOnWriteArrayList<String>()
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) { said += it }
+        val d = s.decisions.value.single()
+        val pr = dev.herdertower.phone.api.Pr(key = "o/shop#842", repo = "o/shop", number = 842)
+        withContext(Dispatchers.Main) {
+            s.lose()
+            host.answer(d, 0, 900)
+            assertFalse("the words stay in their field", host.sendWords(d, "Do it tomorrow", 900))
+            host.dismiss(d)
+            host.resolve(d, pr)
+        }
+        delay(300)
+        assertEquals(emptyList<String>(), calls.filter { it.startsWith("POST ") && ("/decisions/" in it || "/resolve" in it) })
+        assertEquals(4, said.count { it.startsWith("Not connected") })
+        assertTrue(s.heldAnswers.value.isEmpty())
+    }
+
+    /** Merged one after the other, a PR can fall into conflicts more than once: its card offers the way out each time. */
+    @Test fun conflictsThatComeBackCanBeResolvedAgain() = runBlocking {
+        val s = queueOf("d1")
+        val before = extra
+        extra = { r ->
+            if (r.url.encodedPath != "/v1/prs/o/shop/842/resolve") before(r)
+            else json("""{"asked":true,"line":"Being fixed by shop.","fix":{"what":"conflicts","to":"s5","to_name":"shop"},"pr":{"key":"o/shop#842","repo":"o/shop","number":842,"base":"dev","state":"open","mergeable":"conflicting","fix":{"what":"conflicts","to":"s5","to_name":"shop"}}}""")
+        }
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
+        val card = dev.herdertower.phone.api.Decision(id = "m1", kind = "merge")
+        val pr = dev.herdertower.phone.api.Pr(key = "o/shop#842", repo = "o/shop", number = 842, base = "dev", state = "open", mergeable = "conflicting")
+        fun offer(p: dev.herdertower.phone.api.Pr) = dev.herdertower.phone.ui.PrModel.resolveOffer(p, true, host.resolves[p.id])
+        fun asked() = calls.count { it.startsWith("POST ") && "/resolve" in it }
+        assertEquals("Resolve conflicts", offer(pr))
+        withContext(Dispatchers.Main) { host.resolve(card, pr) }
+        until(what = "its session on it") { s.prs.value["o/shop#842"]?.fix != null && host.resolves["o/shop#842"] !is dev.herdertower.phone.ui.ResolveStep.Asking }
+        assertNull("a session is on it", offer(s.prs.value.getValue("o/shop#842")))
+        withContext(Dispatchers.Main) { host.resolve(card, pr) }
+        delay(200)
+        assertEquals("a tap that comes late asks nobody twice", 1, asked())
+        assertEquals("Resolve conflicts", offer(pr))
+    }
+
+    private fun onlyCard(d: String) = json("""{"decision":$d}""")
+    private fun again(d: String) = d.dropLast(1) + ""","again":{"at_ms":77}}"""
+
+    /** Whether the tower answers a read of the queue (with d1), or says that it is still starting. */
+    @Volatile private var ready = true
+    /** Each stream ends at once unless it [stays]. */
+    private fun tower(stays: Boolean) {
+        extra = { r -> if (r.url.encodedPath != "/v1/decisions") null else if (ready) withD1 else starting }
+        if (!stays) answers = listOf({ MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(hello() + state(false)).build() })
+    }
+    private val starting get() = json("""{"error":{"code":"starting","message":"the tower is still starting"}}""", 503)
+    private val withD1 get() = json("""{"decisions":[${decision("d1")}]}""")
+
+    /** Every answer waits for this, so it has to come back by itself on every connection, not only on the first. */
+    @Test fun theQueueIsCurrentAgainAfterAReconnect() = runBlocking {
+        tower(stays = true)
+        val ends = { MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(hello() + state(false)).build() }
+        answers = listOf(ends, ends, { stream(hello(), state(muted = false)) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(15_000, "the third stream") { streams.size >= 3 }
+        until(what = "its queue is read") { s.current() }
+        delay(300)
+        assertTrue("and stays so", s.current())
+        assertEquals(3, streams.size)
+    }
+
+    /** A tower from before the queue never sends one: it is made here from what the state brings. */
+    @Test fun anOldTowersQueueIsCurrentTooAlsoAfterAReconnect() = runBlocking {
+        val ends = { MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(hello(quiet = false) + state(false)).build() }
+        answers = listOf({ stream(hello(quiet = false), state(muted = false)) })
+        val one = session(voice = false)
+        one.setForeground(true)
+        until(what = "the first stream") { one.current() }
+        assertEquals(false, one.decisionsSupported.value)
+        withContext(Dispatchers.Main) { one.setForeground(false) }
+        streams.clear()
+        answers = listOf(ends, ends, { stream(hello(quiet = false), state(muted = false)) })
+        val two = session(voice = false)
+        two.setForeground(true)
+        until(15_000, "the third stream") { streams.size >= 3 }
+        until(what = "current again") { two.current() }
+    }
+
+    /** The tower brings a blocked card's title up to date with every new status line of its session: its dialog still asks the same. */
+    @Test fun aBlockedCardsNewStatusLineDoesNotStopItsAnswer() = runBlocking {
+        val q = """{"id":"q1","session":"s1","kind":"claude-ask","title":"Green?","status":"open","decision":"escalate","tabs":[{"title":"","question":"Green?","options":[{"label":"Yes"},{"label":"No"}]}]}"""
+        fun card(title: String) = """{"id":"b1","kind":"blocked","space":"notes","title":"$title","state":"open","sessions":[{"address":"s1","name":"api","waiting":true}]}"""
+        for (later in listOf("Asks to use Frobnicate", "Asks to use Frobnicate: step 2")) {
+            calls.clear()
+            var now = card("Asks to use Frobnicate")
+            extra = { r ->
+                when (r.url.encodedPath) {
+                    "/v1/questions" -> json("""{"questions":[$q]}""")
+                    "/v1/questions/q1", "/v1/questions/q1/answer" -> json(q)
+                    "/v1/decisions/b1" -> json("""{"decision":$now}""")
+                    "/v1/decisions" -> json("""{"decisions":[$now]}""")
+                    else -> null
+                }
+            }
+            val s = session(voice = false)
+            s.setForeground(true)
+            until(what = "card and question") { s.current() && s.decisions.value.size == 1 && s.questions.value.any { it.id == "q1" } }
+            val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}.apply { undoMs = 60_000 }
+            withContext(Dispatchers.Main) { host.answerSet(s.decisions.value.single(), s.questions.value.single(), "Yes", 900) }
+            now = card(later)
+            withContext(Dispatchers.Main) { s.refreshLists() }
+            withContext(Dispatchers.Main) { s.sendHeld() }
+            until(what = "over") { s.heldAnswers.value.isEmpty() }
+            assertEquals("$later: ${s.decisions.value.firstOrNull()?.error}", 1, calls.count { it.startsWith("POST /v1/questions/q1/answer") })
+        }
+    }
+
+    /** Only its age, its count, who waits, the reasons and a low risk are new: the same question. */
+    @Test fun aCardThatOnlyGotOlderTakesItsAnswer() = runBlocking {
+        val s = queueOf("d1")
+        val before = extra
+        val older = decision("d1").replace("\"first_ms\":1000,\"last_ms\":1000,\"count\":1", "\"first_ms\":500,\"last_ms\":99000,\"count\":4,\"scores\":{\"risk\":\"low\"},\"does\":[],\"summary\":\"Reads one row.\",\"title_full\":\"Allow d1\"")
+            .replace("\"waiting\":1", "\"waiting\":3").replace("Production data", "it waits for you")
+        assertTrue(older != decision("d1"))
+        extra = { r -> if (r.url.encodedPath == "/v1/decisions" && r.method == "GET") json("""{"decisions":[$older]}""") else before(r) }
+        withContext(Dispatchers.Main) { s.soon("d1") }
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "older") { s.decisions.value.firstOrNull()?.count == 4 }
+        withContext(Dispatchers.Main) { s.sendHeld() }
+        until(what = "over") { s.heldAnswers.value.isEmpty() }
+        assertEquals(1, sentAnswers().size)
     }
 }
