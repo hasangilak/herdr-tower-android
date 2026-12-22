@@ -191,6 +191,7 @@ fun ActivePills(session: TowerSession, onOpen: (String) -> Unit, modifier: Modif
                     }
                 }
                 DropdownMenu(menu, { menu = false }) {
+                    CoversCards()
                     DropdownMenuItem(text = { Text("Open ${a.name}") }, onClick = { menu = false; onOpen(a.address) })
                     DropdownMenuItem(text = { Text("Show it in Herdr") }, onClick = {
                         menu = false

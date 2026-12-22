@@ -412,6 +412,7 @@ private fun CardMenu(d: Decision, host: DecisionHost, onQuestion: (String) -> Un
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filled.MoreVert, null, Modifier.size(20.dp), tint = tc.muted) }
         DropdownMenu(menu, { menu = false }) {
+            CoversCards()
             d.sessions.forEach { s -> DropdownMenuItem(text = { Text("Open ${s.label}") }, onClick = { menu = false; onSession(s.address) }) }
             d.questionId?.let { q -> DropdownMenuItem(text = { Text("Every option") }, onClick = { menu = false; onQuestion(q) }) }
             if (DecisionModel.holdable(d)) DropdownMenuItem(text = { Text("Put on hold…") }, onClick = { menu = false; host.holding = d })
