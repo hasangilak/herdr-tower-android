@@ -2296,7 +2296,7 @@ class H(BaseHTTPRequestHandler):
                 DECISIONS.clear()
             for i in range(int(d.get("fill", 0))):
                 k = f"d-fill{i}"
-                DECISIONS[k] = {"id": k, "key": k, "kind": "question", "space": ["sandbox", "isa", "industrial-landing-page"][i % 3], "sessions": ["s1"], "why": "waiting",
+                DECISIONS[k] = {"id": k, "key": k, "kind": "question", "space": ["sandbox", "tool-library", "shelf-map"][i % 3], "sessions": ["s1"], "why": "waiting",
                                 "title": FILL_TITLES[i % len(FILL_TITLES)], "detail": "", "options": [{"label": "Go ahead", "why": "", "pick": True}, {"label": "Not yet", "why": "", "pick": False}],
                                 "prs": [], "question_id": None, "first_ms": now() - (i + 1) * MIN, "last_ms": now(), "count": 1, "state": "open"}
             # {"chat": 400}: a conversation of months, to scroll through.
