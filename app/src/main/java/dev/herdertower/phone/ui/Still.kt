@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -283,15 +284,34 @@ fun Modifier.still(still: Still): Modifier = this
         }
     }
 
+/** Why a press didn't count on a button that sends no answer. */
+const val JUST_HERE = "That button had only just come up. Please look and tap again."
+
+/**
+ * A dialog's button that ends or undoes what can't be got back. The dialog
+ * opens by itself, when the tower has answered: a second tap meant for the
+ * button that asked for it must not press this one. Inside [SaysAbove], with
+ * [NotSentAbove] at the end of the dialog's text.
+ */
+@Composable
+fun FinalButton(text: String, onClick: () -> Unit) {
+    val still = rememberStill(text)
+    TextButton(onClick = still.tap(JUST_HERE) { onClick() }, modifier = Modifier.still(still)) { Text(text, color = tc.failed) }
+}
+
 /** The answer's click: [act] with how long it had stood still, or the words why the press didn't count. */
 @Composable
-fun Still.tap(act: (Long) -> Unit): () -> Unit {
+fun Still.tap(act: (Long) -> Unit): () -> Unit = tap(null, act)
+
+/** The same with [words] of its own for a press that didn't count. */
+@Composable
+fun Still.tap(words: String?, act: (Long) -> Unit): () -> Unit {
     val snack = LocalSnack.current
     val say = LocalNotSent.current ?: snack
     return {
         when (val p = press()) {
             is Press.Counts -> act(p.ms)
-            is Press.Not -> say(p.why.words)
+            is Press.Not -> say(words ?: p.why.words)
         }
     }
 }

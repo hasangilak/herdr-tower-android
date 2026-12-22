@@ -1067,6 +1067,9 @@ class TowerSession(
         deriveMissions()
     }
 
+    /** The questions of the user's this phone has seen on a card (its id, the question's number). */
+    private val askedKnown = mutableSetOf<Pair<String, Int>>()
+
     private fun listed(id: String) = queue.any { it.id == id } || heldQueue.any { it.id == id }
 
     /**
@@ -1076,10 +1079,12 @@ class TowerSession(
      * the words were typed. What is noted here of that answer is over then.
      */
     private fun backAgain(d: Decision) {
+        // (Only by a question that is new on it: the same words typed once more are theirs until they are sent.)
+        val newlyAsked = d.askedBack.filter { askedKnown.add(d.id to it.n) }
         if (!d.open) return
         // Another card may have been answered since: words of theirs that stand here as a question are used up all the same.
         if (_heldAnswers.value.none { it.decision.id == d.id } && _answeredHere.value?.decision?.id != d.id)
-            typedAnswers[d.id]?.let { typed -> if (d.askedBack.any { it.words.trim() == typed.trim() }) typedAnswers.remove(d.id) }
+            typedAnswers[d.id]?.let { typed -> if (newlyAsked.any { it.words.trim() == typed.trim() }) typedAnswers.remove(d.id) }
         decisionHold[d.id]?.takeIf { it.state != DecisionsApi.SENDING && it.again != d.again }?.let { decisionHold.remove(d.id) }
         val a = _answeredHere.value?.takeIf { it.decision.id == d.id && it.over == null && it.again != d.again } ?: return
         // Words that were a question are used up, and the line of the answer says that they were one; those that didn't go in are there again to change.

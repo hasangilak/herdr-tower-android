@@ -1075,6 +1075,11 @@ class TowerSessionTest {
         withContext(Dispatchers.Main) { s.refreshLists() }
         until(what = "the card with its question") { s.decisions.value.any { it.askedBack.isNotEmpty() } }
         assertNull("the words are used up", s.typedAnswers["d1"])
+        // It reached nobody, say: the same words once more, which couldn't be sent.
+        s.typedAnswers["d1"] = "is it tested?"
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        delay(200)
+        assertEquals("theirs until they are sent", "is it tested?", s.typedAnswers["d1"])
         // The same words typed anew and not sent yet are kept: they can be taken back.
         s.answerSoon(s.decisions.value.first { it.id == "d1" }, null, "is it tested?", undoMs = 60_000)
         withContext(Dispatchers.Main) { s.refreshLists() }

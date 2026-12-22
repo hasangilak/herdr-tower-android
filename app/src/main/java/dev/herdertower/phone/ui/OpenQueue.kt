@@ -295,6 +295,8 @@ fun SpaceCards(
     onQuestion: (String) -> Unit,
     onSession: (String) -> Unit,
     onTop: () -> Unit,
+    /** What the space's tower says, under the open card and its line. */
+    reply: @Composable () -> Unit = {},
 ) {
     val feel = rememberFeel()
     UndoFor(host, feel)
@@ -348,6 +350,7 @@ fun SpaceCards(
         picked = it
         onTop()
     }
+    reply()
     if (rest.isNotEmpty()) SectionLabel("${rest.size} more waiting")
     rest.forEach { d ->
         key(d.id) {

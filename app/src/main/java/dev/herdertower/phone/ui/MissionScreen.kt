@@ -289,8 +289,10 @@ fun MissionScreen(
         Column(Modifier.fillMaxSize().verticalScroll(at).padding(start = 14.dp, end = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // What needs the user here comes first; what the space is and does, under it.
             if (new) {
-                ReplyCard(session, space = name, onChat = onChat, followed = m.follow)
-                SpaceCards(session, name, decisions, held, done, now, host, room = (view - UNDER_CARD).coerceAtLeast(200.dp), onQuestion, onSession, onTop = { scope.launch { at.animateScrollTo(0) } })
+                SpaceCards(session, name, decisions, held, done, now, host, room = (view - UNDER_CARD).coerceAtLeast(200.dp), onQuestion, onSession, onTop = { scope.launch { at.animateScrollTo(0) } }) {
+                    // Under the open card: it comes by itself, and the answers must not move by it. With no card open it is the first thing here.
+                    ReplyCard(session, space = name, onChat = onChat, followed = m.follow)
+                }
             }
             if (new) ending()
             // Where the space is, in plain parts (a tower that keeps briefs); the goal is in its own card below.
@@ -426,23 +428,24 @@ fun MissionScreen(
     )
     busy?.let { b ->
         CoversCards()
-        AlertDialog(
+        SaysAbove(b) { AlertDialog(
             onDismissRequest = { busy = null },
             title = { Text("Sessions are still at work") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     b.sessions.forEach { s -> Text("${s.label}: ${SessionModel.statusWord(s.status)}", style = MaterialTheme.typography.bodyMedium) }
                     Text("Closing now cuts their work in progress off.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                    NotSentAbove()
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                FinalButton("Close anyway") {
                     busy = null
                     close(force = true)
-                }) { Text("Close anyway", color = tc.failed) }
+                }
             },
             dismissButton = { TextButton(onClick = { busy = null }) { Text("Wait for them") } },
-        )
+        ) }
     }
 }
 

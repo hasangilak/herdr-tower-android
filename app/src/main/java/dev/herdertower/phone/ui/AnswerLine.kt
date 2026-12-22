@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -125,7 +126,12 @@ fun HeldLine(h: TowerSession.HeldAnswer, onUndo: () -> Unit) = Line(
         else CircularProgressIndicator({ left.value }, Modifier.size(18.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = tc.text, trackColor = tc.edge)
     },
     text = AnswerLineModel.held(h), about = FaceModel.face(h.decision).head,
-) { if (!h.going) TextButton(onClick = onUndo, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo", color = tc.text, fontWeight = FontWeight.SemiBold) } }
+) {
+    // On its way there is no Undo any more, but its room stays: with large letters the button makes the line's height, and the card under it would take the rest.
+    TextButton(onClick = onUndo, enabled = !h.going, modifier = Modifier.heightIn(min = 48.dp).then(if (h.going) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier)) {
+        Text("Undo", color = tc.text, fontWeight = FontWeight.SemiBold)
+    }
+}
 
 /** An answer that came back while another card is open: that one stays, this says so and opens it. */
 @Composable
@@ -175,7 +181,7 @@ fun SentLine(
             lead = { if (waits == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live) else WaitsIcon() },
             text = if (waits == null) AnswerLineModel.done(a, went) else (if (large) "Goes in later: " else "") + a.answer.trim().replace(Regex("\\s+"), " "),
             about = if (waits == null) FaceModel.face(a.decision).head else if (tight) AnswerLineModel.waitsShort(waits) else AnswerLineModel.waits(waits), aboutLines = if (tight) 1 else 2,
-        ) { UndoWaiting(back, host, onBack, since = AnswerLineModel.sameUndo(undo.of, a)) }
+        ) { UndoWaiting(back, host, onBack, since = AnswerLineModel.sameUndo(undo.of, a), of = back.target) }
     }
     var asking by remember(a.decision.id) { mutableStateOf(false) }
     Line(
@@ -238,8 +244,8 @@ private fun LineButton(label: String, of: String, name: String = label, enabled:
  * a tap in that moment means this one. 0: something else did.
  */
 @Composable
-private fun UndoWaiting(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit, since: Long = 0) {
-    val still = rememberStill(if (since > 0) w.target else w.target to w.atMs)
+private fun UndoWaiting(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit, since: Long = 0, /** Which Undo it is: above the card the last answer's, whatever time the tower gives it later. */ of: Any = w.target to w.atMs) {
+    val still = rememberStill(of)
     val snack = LocalSnack.current
     val busy = w.target in host.takingBack
     TextButton(
