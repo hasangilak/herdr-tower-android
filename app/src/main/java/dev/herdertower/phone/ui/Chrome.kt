@@ -267,13 +267,14 @@ fun Card(modifier: Modifier = Modifier, strong: Boolean = false, onClick: (() ->
  */
 @Composable
 fun MoodGlyph(mood: Mood, needs: Int = 0, muted: Boolean = false, modifier: Modifier = Modifier) {
-    Box(modifier.size(24.dp), contentAlignment = Alignment.Center) {
+    // Round for a digit; wider for more, and with large letters.
+    Box(modifier.heightIn(min = 24.dp).widthIn(min = 24.dp), contentAlignment = Alignment.Center) {
         when (mood) {
             Mood.Needs -> Box(
-                Modifier.size(24.dp).clip(CircleShape).then(if (muted) Modifier.border(1.5.dp, tc.decisionInk, CircleShape) else Modifier.background(tc.decision)),
+                Modifier.heightIn(min = 24.dp).widthIn(min = 24.dp).clip(CircleShape).then(if (muted) Modifier.border(1.5.dp, tc.decisionInk, CircleShape) else Modifier.background(tc.decision)).padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(countWords(needs), style = MaterialTheme.typography.labelMedium, color = if (muted) tc.decisionInk else tc.onDecision, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(countWords(needs), style = MaterialTheme.typography.labelMedium, color = if (muted) tc.decisionInk else tc.onDecision, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
             Mood.Working -> Dot(tc.live, size = 10.dp)
             Mood.Ready, Mood.Done -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)

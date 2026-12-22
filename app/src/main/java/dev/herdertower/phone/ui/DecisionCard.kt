@@ -91,16 +91,31 @@ object DecisionModel {
         if (label.contains("isn't in this merge")) return label
         val pr = known[p.key]
         val why = when {
+            // First, as in the tower's own gate: a closed draft is closed.
+            pr?.state == "closed" -> "it's closed"
             pr != null && PrModel.fixing(pr) -> PrModel.fixLine(pr)?.removeSuffix(".")?.replaceFirstChar { it.lowercase() } ?: "its session is fixing it"
             pr?.draft == true -> "it's a draft"
             pr?.review?.running == true -> "its review still runs"
-            pr?.state == "closed" -> "it's closed"
             pr?.mergeable == "conflicting" || p.merge?.blocked?.contains("conflict") == true -> "it has conflicts with ${p.base.ifBlank { "its base" }}"
-            p.merge?.blocked != null -> p.merge.blocked.trim().trimEnd('.').replaceFirstChar { it.lowercase() }
+            p.merge?.blocked != null -> midSentence(p.merge.blocked)
             pr?.checks?.state == "failing" -> "its checks fail"
-            else -> return label
+            p.merge?.needsOverride != null -> midSentence(p.merge.needsOverride)
+            // Never a grey "Merge PR #841" with nothing that says why.
+            else -> "it isn't ready yet"
         }
         return "#${p.number} isn't in this merge: $why"
+    }
+
+    private fun midSentence(s: String): String = s.trim().trimEnd('.').let { if (it.startsWith("GitHub")) it else it.replaceFirstChar { c -> c.lowercase() } }
+
+    /**
+     * Option [i] as its button says it. The line under a PR that isn't in the
+     * merge stays while it explains the tower's own reason ("2 checks
+     * failing: end-to-end"); it goes when the phone knows better by now
+     * (merged, or held back since), where it would say the opposite.
+     */
+    fun shown(d: Decision, i: Int, known: Map<String, Pr>): dev.herdertower.phone.api.DecisionOption = d.options[i].let {
+        if (leftOut(d, i, known) && (merged(d, i, known) || "isn't in this merge" !in it.label)) it.copy(why = "") else it
     }
 
     /** The PRs a merge card merges, in order: those not left out. */
@@ -672,7 +687,7 @@ fun DecisionCard(
                     // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
                     val order = DecisionModel.answerOrder(d)
                     val small = if (d.kind == "merge" || !DecisionModel.answerable(d)) emptyList() else order.drop(DecisionModel.BIG_ANSWERS)
-                    if (DecisionModel.answerable(d)) order.filter { it !in small }.forEach { i -> val o = d.options[i].let { if (DecisionModel.leftOut(d, i, known)) it.copy(why = "") else it }
+                    if (DecisionModel.answerable(d)) order.filter { it !in small }.forEach { i -> val o = DecisionModel.shown(d, i, known)
                         // Left out of the merge: its words say so ("#840 isn't in this merge: it's a draft"), not a button.
                         val out = DecisionModel.leftOut(d, i, known)
                         // A merge's PR, as the Mac's row: its title and what it does, a breaking change (rose), its review score
