@@ -117,6 +117,10 @@ data class Decision(
     val again: DecisionBack? = null,
     /** A merge card's: what the user asked to have added to its PRs, as sent to their sessions, oldest first (the card stays open). */
     val notes: List<PrNote> = emptyList(),
+    /** Who answered or closed it: `mac`, `phone:<device>`, a tower's name, "" when nobody's answer did. */
+    val by: String = "",
+    /** What it was answered. */
+    val answer: String = "",
     /** Why the last answer from this phone didn't go in (never from the tower). */
     @Transient val error: String? = null,
 ) {
@@ -194,6 +198,8 @@ data class DecisionsResponse(
     val decisions: List<Decision> = emptyList(),
     @SerialName("on_hold") val onHold: List<Decision> = emptyList(),
     val closed: List<Decision> = emptyList(),
+    /** What closed in the last minute, newest first: only its id, state, by and answer. Null: a tower that doesn't say. */
+    val over: List<Decision>? = null,
 )
 
 /** One session's answer as it went to it: [sent] false when it was busy and gets it when it stops. */

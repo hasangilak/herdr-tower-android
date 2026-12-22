@@ -1013,7 +1013,26 @@ class TowerSession(
     val onHold: StateFlow<List<Decision>> = _onHold.asStateFlow()
 
     /** What the tower sent: its queue, and what is on hold apart from it. */
+    private val _over = MutableStateFlow<List<Decision>>(emptyList())
+    /** What closed in the last minute, as the tower says it. Set before the list without them is. */
+    val over: StateFlow<List<Decision>> = _over.asStateFlow()
+
+    /** What this phone did to a card itself, and when: the tower says it a moment later, or (an older one) never. */
+    private val doneHere = mutableMapOf<String, Pair<String, Long>>()
+    private val mergedHere = mutableSetOf<String>()
+
+    fun didHere(id: String): String? = doneHere[id]?.takeIf { System.currentTimeMillis() - it.second < DID_MS }?.first
+    fun mergedHere(d: Decision): Boolean = d.prs.isNotEmpty() && d.prs.all { it.key in mergedHere }
+
+    /** The answer given to [id] on this phone just now, on its way included. */
+    fun saidHere(id: String): String? = _heldAnswers.value.lastOrNull { it.decision.id == id }?.answer
+        ?: _answeredHere.value?.takeIf { it.decision.id == id && it.over == null && System.currentTimeMillis() - it.atMs < DID_MS }?.answer
+
+    /** [id] as the tower has it now, also where no list on the screen shows it: its space is muted, it is on hold. */
+    fun stands(id: String): Decision? = queue.firstOrNull { it.id == id } ?: heldQueue.firstOrNull { it.id == id }
+
     private fun setDecisions(r: dev.herdertower.phone.api.DecisionsResponse) {
+        r.over?.let { _over.value = it }
         val (open, held) = DecisionsApi.split(r)
         heldQueue = held
         setDecisions(open)
@@ -1138,6 +1157,7 @@ class TowerSession(
             // The tower's copy, with its hold; one that came back without it is held here all the same.
             val now = (if (got.id.isBlank()) d else got).let { if (it.hold == null) it.copy(hold = dev.herdertower.phone.api.DecisionHold(reason?.trim().orEmpty(), "phone", System.currentTimeMillis())) else it }
             decisionNotices.answered(d.id)
+            doneHere[d.id] = "On hold" to System.currentTimeMillis()
             heldQueue = listOf(now) + heldQueue.filterNot { it.id == d.id }
             queue = queue.filterNot { it.id == d.id }
             showDecisions()
@@ -1269,6 +1289,7 @@ class TowerSession(
         if (d.legacy) return Result.failure(IllegalStateException("Merge or close the pull requests: they wait until then."))
         return act { it.dismissDecision(d.id) }.onSuccess {
             decisionNotices.answered(d.id)
+            doneHere[d.id] = "Put away" to System.currentTimeMillis()
             // Dismissed while on hold: it leaves On hold too.
             heldQueue = heldQueue.filterNot { it.id == d.id }
             setDecisions(queue.filterNot { it.id == d.id })
@@ -2064,7 +2085,12 @@ class TowerSession(
 
     /** Step two: merges with the token from [confirmMerge]; [override] after the user's second yes to failing checks. */
     suspend fun merge(ref: PrRef, token: String, override: Boolean = false, shownMs: Long? = null): Result<MergeResult> =
-        act { it.merge(ref, token, override, shownMs) }.onSuccess { r -> r.pr?.let { setPrs(listOf(it)) } }
+        act { it.merge(ref, token, override, shownMs) }.onSuccess { r ->
+            r.pr?.let {
+                if (it.state == "merged") mergedHere += it.key
+                setPrs(listOf(it))
+            }
+        }
 
     // Reading
 
@@ -2431,6 +2457,9 @@ class TowerSession(
         _prsSupported.value = false
         decisionHold.clear()
         decisionErrors.clear()
+        doneHere.clear()
+        mergedHere.clear()
+        _over.value = emptyList()
         heldJob?.cancel()
         _heldAnswers.value = emptyList()
         queue = emptyList()
@@ -2510,6 +2539,8 @@ class TowerSession(
         private const val REREAD_MS = 10_000L
         /** How long an answer sent from here shows as answered while the tower still says open. */
         private const val ANSWERED_HOLD_MS = 5_000L
+        /** So long what this phone did to a card is what became of it: the same card can be asked again later. */
+        private const val DID_MS = 10_000L
         /** How long an answer can be taken back before it is sent. */
         const val UNDO_MS = 4_000L
         /** How often an action is asked about while it runs, and for how long at most. */

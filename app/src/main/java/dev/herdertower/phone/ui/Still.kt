@@ -10,6 +10,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.Text
@@ -85,11 +86,18 @@ class Still(private val stage: Stage = Stage, /** So much of a tall answer in vi
 
     private class Down(val changes: Int, val stood: Press, var lifted: Long? = null)
 
+    /** Told whenever its time starts again. */
+    var onAgain: (() -> Unit)? = null
+
+    /** So long until a press counts, as far as the answer itself goes. */
+    fun left(): Long = (STILL_MS - (clock() - since)).coerceAtLeast(0)
+
     private fun again(cause: NotSent) {
         // One that is still finding its place and its words only just came up: that is the truer reason.
         if (why != NotSent.Came || clock() - since >= STILL_MS) why = cause
         since = clock()
         changes++
+        onAgain?.invoke()
     }
 
     /** It is an answer to [card] (what it asks now), says [says], and can be tapped ([on]) or not. */
@@ -238,6 +246,26 @@ fun rememberStill(says: Any?, on: Boolean = true): Still {
     SideEffect { still.shows(asks, says, on) }
     return still
 }
+
+/** Whether a press on it counts by now: until then it is drawn paler ([WAITS]). */
+@Composable
+fun Still.ready(): Boolean {
+    var turn by remember(this) { mutableIntStateOf(0) }
+    var ready by remember(this) { mutableStateOf(false) }
+    DisposableEffect(this) {
+        onAgain = { turn++ }
+        onDispose { onAgain = null }
+    }
+    LaunchedEffect(this, turn) {
+        ready = false
+        delay(left())
+        ready = true
+    }
+    return ready
+}
+
+/** How strong an answer is drawn that doesn't take a press yet. Its words must still be read easily. */
+const val WAITS = 0.8f
 
 /** Watches where the answer stands and when a finger comes down on it. Before `clickable`, with [tap] as its click. */
 fun Modifier.still(still: Still): Modifier = this

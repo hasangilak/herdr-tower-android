@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -145,6 +146,8 @@ fun OpenQueue(
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
     val rest = waiting.filter { it.id != focus?.id }
+    val place = remember { Place() }
+    val gone = place.now(session, waiting, focus, picked)
     LaunchedEffect(focus?.id, picked) {
         val before = showing
         showing = focus?.id
@@ -198,8 +201,9 @@ fun OpenQueue(
                             }
                         } else if (!tight) below()
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
-                        if (focus != null) key(focus.id) {
-                            OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.weight(1f, fill = false), answers = (!typing || view > 300.dp) && !(tiny && last != null))
+                        if (gone != null) Receipt(gone, session, host, Modifier.weight(1f, fill = false))
+                        else if (focus != null) key(focus.id) {
+                            OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.weight(1f, fill = false).onSizeChanged { place.high = it.height }, answers = (!typing || view > 300.dp) && !(tiny && last != null))
                         } else {
                             Text(
                                 if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
@@ -279,7 +283,10 @@ fun SpaceCards(
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val rest = waiting.filter { it.id != focus?.id }
     LaunchedEffect(focus?.id) { showing = focus?.id }
-    if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room), showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
+    val place = remember(space) { Place() }
+    val gone = place.now(session, waiting, focus, picked)
+    if (gone != null) Receipt(gone, session, host)
+    else if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room).onSizeChanged { place.high = it.height }, showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
     // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
     val last = held.lastOrNull { it.decision.space == space }
     val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }

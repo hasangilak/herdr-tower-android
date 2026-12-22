@@ -161,6 +161,8 @@ private fun FaceOf(
     var headCut by remember(d.id) { mutableStateOf(false) }
     var aboutCut by remember(d.id) { mutableStateOf(false) }
     val words = rememberScrollState()
+    // Not before it is measured: a card that has just come up would say "More to read" for a moment whatever it holds.
+    val goesOn = words.maxValue != Int.MAX_VALUE && words.canScrollForward
     // Details open under what is read already: they come into view, the headline stays reachable above.
     var detailsAt by remember(d.id) { mutableIntStateOf(0) }
     // Opened for what came late: that can be the summary, so it reads on right under the question.
@@ -290,7 +292,7 @@ private fun FaceOf(
                 says(Modifier)
                 // Over the words where there is no room for it below: it takes none, so nothing moves by it.
                 if (notSent != null && !under) NotSentWords(notSent, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 4.dp))
-                else if (words.canScrollForward || onMore != null && !under) Text(
+                else if (goesOn || onMore != null && !under) Text(
                     // Short where there is little room: it must not lie on the question itself.
                     // Words that came late are said here too when the row that says it is out of view.
                     if (onMore != null && !under) "New ▾" else if (short || big) "More ↓" else "More to read ↓",
@@ -312,7 +314,7 @@ private fun FaceOf(
             if (answers) {
                 warns()
                 // More of the words below: a line says so, where they go under the answers.
-                HorizontalDivider(color = if (words.canScrollForward || words.canScrollBackward) tc.edge else Color.Transparent)
+                HorizontalDivider(color = if (goesOn || words.canScrollBackward) tc.edge else Color.Transparent)
                 taps(Modifier.heightIn(max = most))
             }
         }
@@ -375,7 +377,7 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
     val still = rememberStill(a.label to a.why, on)
     val fg = if (!on) tc.muted else if (a.pick) tc.onDecision else tc.text
     Row(
-        modifier.still(still).fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+        modifier.still(still).alpha(if (!on || still.ready()) 1f else WAITS).fillMaxWidth().heightIn(min = 48.dp).clip(shape)
             .then(if (a.pick && on) Modifier.background(tc.decision) else Modifier.background(tc.text.copy(alpha = 0.06f)).border(1.dp, tc.text.copy(alpha = 0.22f), shape))
             .clickable(enabled = on, role = Role.Button, onClickLabel = a.label, onClick = still.tap(a.act))
             .semantics { if (!on) disabled(); a.said?.let { stateDescription = it } }.padding(horizontal = 14.dp, vertical = if (short) 7.dp else 10.dp),
