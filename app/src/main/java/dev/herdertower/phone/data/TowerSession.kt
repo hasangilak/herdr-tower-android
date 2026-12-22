@@ -216,6 +216,15 @@ class TowerSession(
      * open off screen for as long as it runs, and retries there like the voice.
      */
     private val _held = MutableStateFlow(false)
+    private val _newLayout = MutableStateFlow(settings.newLayout)
+    /** The new open card and queue; off: the screens as they were. */
+    val newLayout: StateFlow<Boolean> = _newLayout.asStateFlow()
+
+    fun setNewLayout(on: Boolean) {
+        settings.newLayout = on
+        _newLayout.value = on
+    }
+
     private val _stayConnected = MutableStateFlow(settings.stayConnected)
     /** Whether the connection is kept open in the background, by [LinkService] and its notification. */
     val stayConnected: StateFlow<Boolean> = _stayConnected.asStateFlow()
@@ -223,6 +232,9 @@ class TowerSession(
     private var awaySince: Long? = null
     /** When the stream last brought anything (a ping at least, every 10 s): a kept stream silent for longer is dead. */
     @Volatile private var lastHeardMs = 0L
+
+    /** When the tower last said anything: what is on screen is from then. 0: not since the app started. */
+    fun heardAtMs(): Long = lastHeardMs
     /** The next stream opens quietly: the app was live when it went (or its kept stream dropped in the background). */
     private var quietNext = false
     /** The last clip heard (or seen) here, to ask for what was missed after a gap. */
@@ -363,6 +375,7 @@ class TowerSession(
             if (_offline.value) tryAgain() else if (away != null) checkKeptStream(away)
         } else {
             if (!_foreground.value) return
+            sendHeld()
             awaySince = now
             keepJob?.cancel()
             _kept.value = true
@@ -528,6 +541,7 @@ class TowerSession(
         onWifi = net.onWifi(),
         localNetworkBlocked = net.localNetworkBlocked(),
         lan = _routeTries.value.firstOrNull { !it.host.tailscale && it.outcome != RouteOutcome.Answered },
+        online = net.online(),
     )
 
     /** Tries one address: hello over a short connect, the pinned certificate checked as everywhere. */
@@ -951,6 +965,10 @@ class TowerSession(
     /** Why the last answer from here didn't go in, by decision. */
     private val decisionErrors = mutableMapOf<String, String>()
 
+    private val _answeredHere = MutableStateFlow<AnsweredHere?>(null)
+    /** The last decision answered from this phone, and with what: the tower takes it off its queue at once, so the queue's list can't show that it went in. */
+    val answeredHere: StateFlow<AnsweredHere?> = _answeredHere.asStateFlow()
+
     /** Every open decision as the tower last gave it (muted ones marked), or as it was made here, before this phone's own marks on it. */
     private var queue: List<Decision> = emptyList()
 
@@ -985,7 +1003,7 @@ class TowerSession(
         _onHold.value = heldQueue.filterNot { it.muted }
     }
 
-    /** [list] as this phone shows it: an answer on its way stays "answering", a failed one says why. */
+    /** [list] as this phone shows it: an answer on its way says so, one that went in isn't offered again, a failed one says why. */
     private fun held(list: List<Decision>): List<Decision> {
         val now = System.currentTimeMillis()
         decisionHold.entries.removeAll { it.value.second < now }
@@ -1158,11 +1176,22 @@ class TowerSession(
         }
     }
 
-    private suspend fun sendDecision(id: String, d: Decision? = null, words: String? = null, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> {
-        decisionHold[id] = "answering" to Long.MAX_VALUE
+    /**
+     * An answer to [id] is on its way, or went in a moment ago. A screen that
+     * still shows an older copy of the card asks here before it sends another.
+     */
+    fun taken(id: String): Boolean = decisionHold[id]?.let { it.second > System.currentTimeMillis() } == true
+
+    /** Sent for the session, not for the screen it was tapped on: that one may go (a turned phone, another tab) before the tower has it. */
+    private suspend fun sendDecision(id: String, d: Decision? = null, words: String? = null, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> =
+        scope.async { sendDecisionNow(id, d, words, call) }.await()
+
+    private suspend fun sendDecisionNow(id: String, d: Decision?, words: String?, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> {
+        decisionHold[id] = DecisionsApi.SENDING to Long.MAX_VALUE
         decisionErrors.remove(id)
         showDecisions()
         return act { call(it) }.map { r ->
+            if (d != null) _answeredHere.value = AnsweredHere(d, words.orEmpty(), System.currentTimeMillis())
             // A question's answer may still be going in ("answering"): the decisions event says when it's over.
             decisionHold[id] = r.state.ifBlank { "answered" } to System.currentTimeMillis() + ANSWERED_HOLD_MS
             showDecisions()
@@ -1184,7 +1213,7 @@ class TowerSession(
         }.onFailure { e ->
             if (e is DecisionOver) return@onFailure
             decisionHold.remove(id)
-            decisionErrors[id] = describe(e)
+            decisionErrors[id] = notIn(e)
             showDecisions()
         }
     }
@@ -1327,6 +1356,106 @@ class TowerSession(
     }
 
     // Make it a rule: an answer given here, as a standing rule
+
+    /** A decision answered from this phone: what was chosen or typed, and when the tower took it. */
+    data class AnsweredHere(
+        val decision: Decision, val answer: String, val atMs: Long,
+        /** It never went in: the decision was closed first, on another screen or in its session. In words. */
+        val over: String? = null,
+    )
+
+    /**
+     * An answer given here that the tower doesn't have yet. For a few seconds
+     * it can be taken back; then it is on its way ([going]). [index]: the
+     * option's place when it was tapped (its words decide); null: the user's
+     * own words, or the answers to a question set ([set]).
+     */
+    data class HeldAnswer(
+        val decision: Decision, val answer: String, val index: Int?, val fromMs: Long, val forMs: Long, val going: Boolean = false,
+        val set: SetAnswer? = null,
+    ) {
+        /** The user typed it: it is kept for them when it doesn't go in, or is taken back. */
+        val typed: Boolean get() = index == null && set == null
+    }
+
+    /** What answers the question set [question], as it was when it was tapped. */
+    data class SetAnswer(val question: Question, val answers: List<TabAnswer>)
+
+    /** Words typed as an answer that aren't in yet, by decision: taken back or refused, they are there again to change. */
+    val typedAnswers = mutableMapOf<String, String>()
+
+    private val _heldAnswers = MutableStateFlow<List<HeldAnswer>>(emptyList())
+    /** Answers waiting to be sent or on their way, the last one given last: their cards are off the queue already. */
+    val heldAnswers: StateFlow<List<HeldAnswer>> = _heldAnswers.asStateFlow()
+    private var heldJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Answers [d] in [undoMs], unless it is taken back before. It goes at
+     * once when another answer is given or the app leaves the screen: an
+     * answer is never lost to a changed screen, and never sent twice. If the
+     * app is killed first nothing was sent, and the card is still there.
+     */
+    fun answerSoon(d: Decision, index: Int?, answer: String, undoMs: Long = UNDO_MS, set: SetAnswer? = null) {
+        if (_heldAnswers.value.any { it.decision.id == d.id }) return
+        sendHeld()
+        val h = HeldAnswer(d, answer, index, System.currentTimeMillis(), undoMs, set = set)
+        if (h.typed) typedAnswers[d.id] = answer
+        _heldAnswers.value += h
+        heldJob = scope.launch {
+            delay(undoMs)
+            sendHeld()
+        }
+    }
+
+    /** The answer that waits, taken back: nothing was sent. Null when it is too late. */
+    fun takeBack(): HeldAnswer? {
+        val h = _heldAnswers.value.lastOrNull { !it.going } ?: return null
+        heldJob?.cancel()
+        _heldAnswers.value -= h
+        return h
+    }
+
+    /** What waits is sent now. */
+    fun sendHeld() {
+        val h = _heldAnswers.value.lastOrNull { !it.going } ?: return
+        heldJob?.cancel()
+        _heldAnswers.value = _heldAnswers.value.map { if (it === h) it.copy(going = true) else it }
+        scope.launch {
+            fun notSent(why: String): Result<Unit> {
+                decisionErrors[h.decision.id] = why
+                showDecisions()
+                return Result.failure(IllegalStateException(why))
+            }
+            val d = queue.firstOrNull { it.id == h.decision.id } ?: h.decision
+            // By its words: the tower may have sorted its answers anew since.
+            val at = h.index?.let { i -> if (d.options.getOrNull(i)?.label == h.answer) i else d.options.indexOfFirst { it.label == h.answer } }
+            val r = when {
+                // Answered elsewhere and asked anew within the seconds: the same card to the tower, another question to the user, who may have said no on the Mac.
+                d.again?.atMs != h.decision.again?.atMs -> notSent("it was answered meanwhile and is asked again. Look again.")
+                h.set != null -> sendSet(h, h.set, ::notSent)
+                at == null -> answerDecisionOther(h.decision, h.answer)
+                at >= 0 -> answerDecision(d, at)
+                else -> notSent("its answers changed meanwhile. Look again.")
+            }
+            if (r.isSuccess) typedAnswers.remove(h.decision.id)
+            (r.exceptionOrNull() as? DecisionOver)?.let { _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis(), over = it.message) }
+            _heldAnswers.value = _heldAnswers.value.filterNot { it.decision.id == h.decision.id }
+        }
+    }
+
+    /** The answers to a question set, for the card they were given on: only while it still asks the same. */
+    private suspend fun sendSet(h: HeldAnswer, set: SetAnswer, notSent: (String) -> Result<Unit>): Result<Unit> {
+        fun asks(q: Question) = q.tabs.map { t -> t.question to t.options.map { it.label } }
+        val q = _questions.value.firstOrNull { it.id == set.question.id } ?: return Result.failure(DecisionOver(DecisionsApi.closedWords("answered")))
+        if (asks(q) != asks(set.question)) return notSent("its questions changed meanwhile. Look again.")
+        return answerQuestion(q.id, set.answers).onSuccess {
+            _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis())
+            // Its card closes on the tower once the session's dialog is gone.
+            decisionHold[h.decision.id] = "answered" to System.currentTimeMillis() + ANSWERED_HOLD_MS
+            showDecisions()
+            decisionNotices.answered(h.decision.id)
+        }.onFailure { notSent(notIn(it)) }
+    }
 
     /** An answer that can become a rule: [text] is what the tower would be asked; [answer] the words given. */
     data class RuleOffer(val id: String, val space: String, val title: String, val text: String, val answer: String?)
@@ -1787,7 +1916,9 @@ class TowerSession(
         act { it.setQuestionPolicy(policy) }.onSuccess { _questionPolicy.value = it }
 
     /** Answers a question set; the tower types it into the session's dialog. */
-    suspend fun answerQuestion(id: String, answers: List<TabAnswer>): Result<Unit> {
+    suspend fun answerQuestion(id: String, answers: List<TabAnswer>): Result<Unit> = scope.async { answerQuestionNow(id, answers) }.await()
+
+    private suspend fun answerQuestionNow(id: String, answers: List<TabAnswer>): Result<Unit> {
         localStatus[id] = "answering" to Long.MAX_VALUE
         _questions.value = _questions.value.map { if (it.id == id) it.copy(status = "answering", error = null) else it }
         // A tower without the queue: the question's card there follows.
@@ -2238,6 +2369,8 @@ class TowerSession(
         _prsSupported.value = false
         decisionHold.clear()
         decisionErrors.clear()
+        heldJob?.cancel()
+        _heldAnswers.value = emptyList()
         queue = emptyList()
         _decisions.value = emptyList()
         _decisionsSupported.value = null
@@ -2313,6 +2446,8 @@ class TowerSession(
         private val RELOAD_WAITS_MS = longArrayOf(2_000, 5_000, -1)
         /** How long an answer sent from here shows as answered while the tower still says open. */
         private const val ANSWERED_HOLD_MS = 5_000L
+        /** How long an answer can be taken back before it is sent. */
+        const val UNDO_MS = 4_000L
         /** How often an action is asked about while it runs, and for how long at most. */
         private const val ACTION_POLL_MS = 2_000L
         /** A Bonjour search: how long it listens, and how often at most. */
@@ -2362,6 +2497,13 @@ class TowerSession(
         /** Newest first, each once (the state's recent ones and a fetched page overlap). */
         fun mergeShots(a: List<Screenshot>, b: List<Screenshot>): List<Screenshot> =
             (b + a).distinctBy { it.id }.sortedByDescending { it.at }.take(300)
+
+        /**
+         * Why an answer didn't go in, on its card. With no way to the Mac
+         * that's all there is to say (the notice above says what to do); it
+         * reads right once the Mac is back too, when it is still to be sent.
+         */
+        fun notIn(e: Throwable): String = if (e is java.io.IOException && e !is TowerApiException && e !is SSLMismatch) "the Mac was out of reach. Tap your answer again when it's back." else describe(e)
 
         fun describe(e: Throwable): String = when (e) {
             is TowerApiException -> when (e.code) {

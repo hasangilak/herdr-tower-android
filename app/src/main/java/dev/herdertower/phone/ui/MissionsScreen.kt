@@ -77,12 +77,12 @@ fun MissionsScreen(session: TowerSession, onSpace: (String) -> Unit, onNew: () -
     val now = rememberNow(list.any { it.active != null } || line?.queued?.isNotEmpty() == true)
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("Spaces", MissionsModel.counts(missions))
+        TopBar("Spaces", MissionsModel.counts(missions).takeIf { LocalReach.current || missions.spaces.isNotEmpty() || missions.quiet.isNotEmpty() })
         PullToRefreshBox(refreshing, { refreshing = true; scope.launch { session.refreshLists(); refreshing = false } }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 plan?.let { p -> item(key = "plan") { PlanRow(p, scores, onClick = onPlan) } }
                 if (list.isEmpty() && missions.quiet.isEmpty() && plan == null) item(key = "none") {
-                    EmptyBox("No spaces yet. Start one from a goal: the tower opens its sessions and hands the work out.", Modifier.padding(horizontal = 2.dp, vertical = 6.dp))
+                    NothingHere("No spaces yet. Start one from a goal: the tower opens its sessions and hands the work out.", "Your spaces show here", Modifier.padding(horizontal = 2.dp, vertical = 6.dp))
                 }
                 items(list, key = { "s:" + it.name }) { m ->
                     SignRow(

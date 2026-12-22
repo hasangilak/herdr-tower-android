@@ -108,6 +108,7 @@ fun BehaviorsScreen(session: TowerSession, onBack: () -> Unit, onOpen: (String) 
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         SubHeader("Behaviors", data?.let { "${it.behaviors.count { b -> b.enabled }} of ${it.behaviors.size} on" } ?: "Loading…", onBack)
+        LinkLine(LocalLinkSays.current)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 "The rules the tower follows: how it talks, hands out and watches work, and what it decides for you. Tap one to read or change it, or tell the tower below.",
@@ -424,6 +425,7 @@ fun BehaviorScreen(session: TowerSession, id: String?, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         SubHeader(if (b == null) "Add a behavior" else b.title, b?.let { "${it.category} · ${BehaviorsApi.sourceWord(it.source)}" }, onBack)
+        LinkLine(LocalLinkSays.current)
         if (id != null && b == null) {
             Text(if (data == null) "Loading…" else "This behavior is gone (removed, or undone).", Modifier.padding(20.dp), color = tc.muted)
             return@Column

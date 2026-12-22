@@ -12,6 +12,7 @@ class RouteWordsTest {
         // Paired at home, now at the office: none of the stored addresses answers.
         val m = RouteWords.unreachable(tailnet = true, vpnOn = true, tailscaleInstalled = true, onWifi = true, lan = RouteTry(lanHost, RouteOutcome.TimedOut, 0))
         assertEquals("Can't reach the tower on this network. Pair again here (scan the QR in Settings → Phone on the Mac), or turn on Tailscale on both.", m)
+        assertEquals(RouteWords.NO_NETWORK, RouteWords.unreachable(tailnet = true, vpnOn = false, tailscaleInstalled = true, online = false))
         assertEquals(RouteWords.OTHER_NETWORK, RouteWords.unreachable(tailnet = false, vpnOn = false, tailscaleInstalled = false))
         assertEquals(RouteWords.OTHER_NETWORK, RouteWords.unreachable(tailnet = true, vpnOn = null, tailscaleInstalled = null))
     }

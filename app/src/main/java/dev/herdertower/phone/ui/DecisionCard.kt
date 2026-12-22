@@ -1,6 +1,7 @@
 package dev.herdertower.phone.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,10 +41,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -345,11 +350,51 @@ object DecisionModel {
         return need to rest
     }
 
-    /** Which open decision is the one shown open: the picked one, else the first; and its tag. */
-    fun focus(open: List<Decision>, picked: String?): Pair<Decision?, String> {
-        val f = open.firstOrNull { it.id == picked } ?: open.firstOrNull()
-        return f to if (f != null && f.id != open.first().id) "Picked" else "Next"
+    /**
+     * Which open decision is the one shown open, and its tag: the picked one,
+     * else the one [showing] already, else the first. The tower sorts its
+     * queue again all the time: a card doesn't change for another one while
+     * it is read, or under the thumb that is about to answer it.
+     */
+    fun focus(open: List<Decision>, picked: String?, showing: String? = null): Pair<Decision?, String> {
+        val first = open.firstOrNull()
+        val f = open.firstOrNull { it.id == picked } ?: open.firstOrNull { it.id == showing } ?: first
+        return f to if (f != null && f.id == picked && f.id != first?.id) "Picked" else "Next"
     }
+
+    /**
+     * [list] in the order it is on screen already ([before], by id), what is
+     * new at the end: where every card is open one below another, none
+     * changes its place under the thumb when the tower sorts them again.
+     */
+    fun steady(list: List<Decision>, before: List<String>): List<Decision> {
+        val at = before.withIndex().associate { (i, id) -> id to i }
+        return list.sortedBy { at[it.id] ?: Int.MAX_VALUE }
+    }
+
+    /** What became of the last answer given here. */
+    enum class Went { OnItsWay, In, Failed }
+
+    /**
+     * Where the answer [a] is now, by the queue's [list]: the tower takes an
+     * answered decision off it, keeps one whose answer it is still typing
+     * into the session, and opens it again when that failed.
+     */
+    fun went(a: TowerSession.AnsweredHere, list: List<Decision>): Went = when (list.firstOrNull { it.id == a.decision.id }?.state) {
+        "answering" -> Went.OnItsWay
+        "open", DecisionsApi.SENDING -> Went.Failed
+        else -> Went.In
+    }
+
+    /** "Answered: Allow once", "On its way: Allow once", "Didn't go in: Allow once". */
+    fun wentLine(a: TowerSession.AnsweredHere, went: Went): String {
+        val words = a.answer.trim().replace(Regex("""\s+"""), " ")
+        val head = when (went) { Went.OnItsWay -> "On its way"; Went.In -> "Answered"; Went.Failed -> "Didn't go in" }
+        return if (words.isEmpty()) head else "$head: $words"
+    }
+
+    /** How long after a card took another's place a tap on its answers is still the one meant for the card before. */
+    const val TOOK_PLACE_MS = 600L
 }
 
 /**
@@ -368,6 +413,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     /** The PRs as the phone knows them now (what a merge card's rows say beyond the decision). */
     val prs get() = session.prs
+    val resolveOn get() = session.resolveSupported
 
     /** The tower's state: its running "Merge all" chains. */
     val state get() = session.state
@@ -411,9 +457,15 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     /** The question sets blocked sessions have open now (a blocked card answers with its session's). */
     val questions get() = session.questions
 
-    /** A blocked card's answer, from its session's question set: typed into the dialog by the tower. */
-    fun answerSet(q: dev.herdertower.phone.api.Question, label: String) {
+    /** The answer of the blocked card [d], from its session's question set: typed into the dialog by the tower. */
+    fun answerSet(d: Decision, q: dev.herdertower.phone.api.Question, label: String) {
+        if (strayTap(d) || q.status == "answering") return
         val choice = DecisionsApi.legacyChoice(q, label) ?: return snack("The question changed: open it to answer.")
+        if (undoMs > 0) {
+            feel(Feel.Taken)
+            session.answerSoon(d, null, label, undoMs, TowerSession.SetAnswer(q, listOf(dev.herdertower.phone.api.TabAnswer(0, choice))))
+            return
+        }
         scope.launch {
             session.answerQuestion(q.id, listOf(dev.herdertower.phone.api.TabAnswer(0, choice)))
                 .onSuccess { snack("Answered: $label") }
@@ -440,6 +492,25 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             merge(next)
         }
     }
+    /** The answer tapped last, by its card: the button that shows it's on its way. */
+    var sent by mutableStateOf<Pair<String, Int>?>(null)
+        private set
+
+    private val came = mutableMapOf<String?, Long>()
+
+    /** The card [id] (null: any card) is now where another one was: a second tap on that one's answer doesn't answer this one. */
+    fun tookPlace(id: String?, now: Long = android.os.SystemClock.uptimeMillis()) {
+        came[id] = now
+    }
+
+    private fun strayTap(d: Decision): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        return listOf(null, d.id).any { id -> came[id]?.let { now - it < DecisionModel.TOOK_PLACE_MS } == true }
+    }
+
+    /** The merge card whose "Ask for a change" is being typed. */
+    var asking by mutableStateOf<Decision?>(null)
+
     /** The decision whose Hold asks for the user's reason now. */
     var holding by mutableStateOf<Decision?>(null)
 
@@ -461,13 +532,49 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         }
     }
 
+    /** "Resolve conflicts" asked from a card, by PR: being asked, asked, or why it couldn't be. */
+    val resolves = androidx.compose.runtime.mutableStateMapOf<String, ResolveStep>()
+
+    /** Asks the PR's session to resolve its conflicts, or to bring it up to date: never to merge. */
+    fun resolve(pr: Pr) {
+        val ref = pr.ref ?: return
+        if (resolves[pr.id] is ResolveStep.Asking) return
+        resolves[pr.id] = ResolveStep.Asking
+        feel(Feel.Taken)
+        scope.launch {
+            session.resolveConflicts(ref)
+                .onSuccess { r ->
+                    // The card's own line says who is on it now.
+                    resolves[pr.id] = ResolveStep.Asked(PrModel.resolvedLine(r, pr))
+                }
+                .onFailure {
+                    resolves[pr.id] = ResolveStep.Failed(PrModel.resolveFailed(it))
+                    feel(Feel.Wrong)
+                    snack(PrModel.resolveFailed(it))
+                }
+        }
+    }
+
+    /** How long an answer can be taken back before it goes to the tower; 0: it goes at once (the screens as they were). */
+    var undoMs = 0L
+
+    /** An answer went in, or was taken: what the hand feels. */
+    var feel: (Feel) -> Unit = {}
+
     fun answer(d: Decision, index: Int) {
+        if (d.sending || session.taken(d.id) || strayTap(d)) return
+        if (undoMs > 0 && d.kind != "merge") {
+            feel(Feel.Taken)
+            session.answerSoon(d, index, d.options.getOrNull(index)?.label ?: return, undoMs)
+            return
+        }
+        sent = d.id to index
         if (d.kind == "merge") {
             // One option per PR, in the order to merge them.
             d.prs.getOrNull(index)?.let(::merge) ?: snack("That pull request isn't there any more.")
             return
         }
-        scope.launch { session.answerDecision(d, index).onFailure(::failed) }
+        scope.launch { session.answerDecision(d, index).onFailure { failed(it, d) } }
     }
 
     /** More for a merge card's PRs (all, or [pr] alone): the card stays open; [done] says whether it went (the field clears then). */
@@ -480,13 +587,23 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     }
 
     fun sendWords(d: Decision, text: String) {
-        scope.launch { session.answerDecisionOther(d, text).onFailure(::failed) }
+        sent = null
+        if (undoMs > 0) {
+            feel(Feel.Taken)
+            session.answerSoon(d, null, text, undoMs)
+            return
+        }
+        scope.launch { session.answerDecisionOther(d, text).onFailure { failed(it, d) } }
     }
 
     /** Brings a session to the front in Herdr on the Mac: where a `blocked` decision is answered. */
     fun show(s: dev.herdertower.phone.api.DecisionSession) = showInHerdr(session, s.address, s.label, snack)
 
-    private fun failed(e: Throwable) = snack(if (e is DecisionOver) e.message.orEmpty() else "Couldn't answer: ${TowerSession.describe(e)}")
+    private fun failed(e: Throwable, d: Decision) {
+        // Its card says why, where the answer was tapped: not twice.
+        if (e !is DecisionOver && session.decisions.value.any { it.id == d.id && it.error != null }) return
+        snack(if (e is DecisionOver) e.message.orEmpty() else "Couldn't answer: ${TowerSession.describe(e)}")
+    }
 
     fun dismiss(d: Decision) {
         scope.launch { session.dismissDecision(d).onSuccess { snack("Dismissed.") }.onFailure { snack(TowerSession.describe(it)) } }
@@ -501,7 +618,8 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     @Composable
     fun Dialogs() {
         words?.let { d ->
-            var text by remember(d.id) { mutableStateOf("") }
+            // Taken back, or refused: the words are there again.
+            var text by remember(d.id) { mutableStateOf(session.typedAnswers[d.id].orEmpty()) }
             AlertDialog(
                 onDismissRequest = { words = null },
                 title = { Text("Your answer") },
@@ -535,8 +653,11 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
                 onDismissRequest = { confirmingAll = null },
                 title = { Text("Merge ${DecisionModel.mergeWhat(list.map { it.number }, list.size)} in order?") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        list.forEachIndexed { i, p -> Text("${i + 1}. #${p.number} into ${p.base.ifBlank { "its base" }}" + (p.title.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    // Every PR of a long list can be read before it is confirmed.
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        list.forEachIndexed { i, p -> Text("${i + 1}. #${p.number} into ${p.base.ifBlank { "its base" }}" + (p.title.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            p.impact?.let(ImpactModel::breaking)?.takeIf { it.isNotEmpty() }?.let { Text(FaceModel.breaks(it.size), style = MaterialTheme.typography.bodySmall, color = tc.failed) }
+                        }
                         DecisionModel.leftOutLines(d).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.muted) }
                         Text("The tower merges them one after the other, each once the one before landed. One that falls behind or conflicts is fixed by its session first; only what can't be fixed comes back to you.", style = MaterialTheme.typography.bodySmall, color = tc.faint)
                     }
@@ -548,6 +669,33 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
                     }) { Text("Merge in order") }
                 },
                 dismissButton = { TextButton(onClick = { confirmingAll = null }) { Text("Cancel") } },
+            )
+        }
+        asking?.let { d ->
+            var text by remember(d.id) { mutableStateOf("") }
+            var going by remember(d.id) { mutableStateOf(false) }
+            // Which PR, when the card has several; null: all of them.
+            var which by remember(d.id) { mutableStateOf<String?>(null) }
+            AlertDialog(
+                onDismissRequest = { asking = null },
+                title = { Text("Ask for a change") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(if (d.prs.size > 1 && which == null) "It goes to the sessions that wrote them. The card stays here for the merge." else "It goes to the session that wrote it. The card stays here for the merge.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                        if (d.prs.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Toggle("All ${d.prs.size}", on = which == null) { which = null }
+                            d.prs.forEach { p -> Toggle("#${p.number}", on = which == p.key) { which = p.key } }
+                        }
+                        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = text.isNotBlank() && !going, onClick = {
+                        going = true
+                        askMore(d, text.trim(), which) { ok -> going = false; if (ok) asking = null }
+                    }) { Text(if (going) "Sending…" else "Send") }
+                },
+                dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } },
             )
         }
         holding?.let { d ->
@@ -669,16 +817,26 @@ fun DecisionCard(
                 "Waiting: " + d.sessions.joinToString(", ") { if (showSpace) it.label else dev.herdertower.phone.api.ActsApi.inSpace(it.label, d.space) },
                 style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            d.error?.let { Text("It didn't go in: $it", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium, color = tc.failed) }
+            // In the card's own ink: the red alone can't be read on the copper.
+            d.error?.let {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.screen).border(1.dp, tc.failed, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                    Icon(Icons.Filled.ErrorOutline, null, Modifier.size(20.dp), tint = tc.screenText)
+                    Spacer(Modifier.width(10.dp))
+                    Text("It didn't go in: $it", style = MaterialTheme.typography.bodyMedium, color = tc.screenText, fontWeight = FontWeight.Medium)
+                }
+            }
             when {
                 d.state == "answering" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.decisionInk)
                     Spacer(Modifier.width(12.dp))
                     Text("Carrying out your answer…", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
                 }
-                !d.open -> DoneLine(d)
+                !d.open && !d.sending -> DoneLine(d)
                 chain?.running == true -> ChainBox(chain, onStop = { host.stopChain(chain.id) })
-                else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                else -> Sending(d.sending, inButton = host.sent?.first == d.id) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Sending: the answer tapped turns, the others step back.
+                    fun going(i: Int) = d.sending && host.sent == d.id to i
+                    fun back(i: Int? = null) = if (d.sending && (i == null || !going(i))) Modifier.alpha(0.35f) else Modifier
                     // A chain that ended (merged, stopped, or one handed back): what it did, above the answers left.
                     chain?.let { ChainBox(it, onStop = null) }
                     // Several go in: one button names exactly those, merged in order (each still shows what it does first).
@@ -702,16 +860,16 @@ fun DecisionCard(
                             QuietImpactLine(p.impact)
                         }
                         val label = if (out) DecisionModel.leftOutLabel(d, i, known) else if (all != null) d.prs.getOrNull(i)?.let { "Merge only #${it.number} into ${it.base.ifBlank { "its base" }}" } ?: o.label else o.label
-                        BigAnswer(label, primary = o.pick && !out && all == null, why = o.why, enabled = !out) { host.answer(d, i) }
+                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, enabled = !out, busy = going(i)) { host.answer(d, i) }
                     }
-                    if (small.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (small.isNotEmpty()) FlowRow(if (small.any(::going)) Modifier else back(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         small.forEach { i -> PillButton(d.options[i].label) { host.answer(d, i) } }
                     }
                     // Under the Merge button: more for its PRs, in the user's words, and what was asked already.
                     if (DecisionModel.takesPrWords(d)) PrWords(d, host)
                     if (blocked != null) {
                         val opts = DecisionModel.blockedOptions(blocked)
-                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why) { host.answerSet(blocked, o.label) } }
+                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why) { host.answerSet(d, blocked, o.label) } }
                         else BigAnswer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", primary = true) { onQuestion(blocked.id) }
                         d.sessions.firstOrNull { it.address == blocked.session }?.let { s ->
                             TextButton(onClick = { host.show(s) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(DecisionModel.showLabel(d, s), color = tc.muted) }
@@ -724,10 +882,10 @@ fun DecisionCard(
                         }
                         DecisionModel.Fallback.None -> {}
                     }
-                    if (DecisionModel.takesWords(d)) TextButton(onClick = { if (d.questionId != null) onQuestion(d.questionId) else host.words = d }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    if (DecisionModel.takesWords(d)) TextButton(onClick = { if (d.questionId != null) onQuestion(d.questionId) else host.words = d }, modifier = back().heightIn(min = 48.dp)) {
                         Text("Other answer", color = tc.muted)
                     }
-                }
+                } }
             }
         }
     }
@@ -785,7 +943,7 @@ fun SpaceHead(space: String, count: Int, modifier: Modifier = Modifier) {
  * diff whole from the start. [prose]: an older tower's message, as it reads.
  */
 @Composable
-private fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolean = false) {
+internal fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolean = false) {
     if (prose) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.text.copy(alpha = 0.05f)).padding(14.dp)) {
             MarkdownText(detail, tc.text, style = MaterialTheme.typography.bodyMedium, document = true)
@@ -812,7 +970,7 @@ private fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolean
 
 /** A "Merge all" the tower runs: where each PR stands, and Stop merging while it runs. */
 @Composable
-private fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Unit)?) {
+internal fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Unit)?) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.card).padding(12.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -842,7 +1000,7 @@ private fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Uni
 }
 
 /** A merge whose answers are its PRs, one each (the tower's queue): no rows besides them. */
-private fun perPr(d: Decision): Boolean = d.kind == "merge" && d.options.size == d.prs.size && d.prs.isNotEmpty()
+internal fun perPr(d: Decision): Boolean = d.kind == "merge" && d.options.size == d.prs.size && d.prs.isNotEmpty()
 
 /** One of a merge's pull requests: its number, where it goes, its checks; Merge when each is merged by itself. */
 @Composable
@@ -884,11 +1042,61 @@ private fun PrRow(pr: DecisionPr, merge: (() -> Unit)?, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun DoneLine(d: Decision) {
+internal fun DoneLine(d: Decision) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 40.dp)) {
         Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
         Spacer(Modifier.width(8.dp))
         Text(if (d.state == "dismissed") "Dismissed" else "Answered", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+    }
+}
+
+/**
+ * A card's answers; while one is [sending] they stay where they are and
+ * can't be tapped. The one tapped shows it ([inButton]); an answer in the
+ * user's own words has no button, so a line over them does.
+ */
+@Composable
+private fun Sending(sending: Boolean, inButton: Boolean, answers: @Composable () -> Unit) {
+    Box(contentAlignment = Alignment.Center) {
+        Box(if (sending) Modifier.clearAndSetSemantics { contentDescription = "Sending your answer"; liveRegion = LiveRegionMode.Polite } else Modifier) { answers() }
+        if (sending) Box(Modifier.matchParentSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }, contentAlignment = Alignment.Center) {
+            if (!inButton) Row(
+                Modifier.clip(CircleShape).background(tc.talk).padding(horizontal = 18.dp, vertical = 12.dp).clearAndSetSemantics {},
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.onTalk)
+                Spacer(Modifier.width(10.dp))
+                Text("Sending…", style = MaterialTheme.typography.labelLarge, color = tc.onTalk, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/**
+ * The last answer given here, above the card that took its place: what was
+ * answered, and to what. It stays until the next answer, so nothing moves
+ * under the thumb when it would go. One that didn't go in opens its card
+ * ([onOpen]), where that isn't on screen already.
+ */
+@Composable
+fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
+    val failed = went == DecisionModel.Went.Failed
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card)
+            .then(if (failed && onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open this decision", onClick = onOpen) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (went) {
+            DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
+            DecisionModel.Went.In -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+            DecisionModel.Went.Failed -> Icon(Icons.Filled.ErrorOutline, null, Modifier.size(18.dp), tint = tc.failed)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(DecisionModel.wentLine(a, went), style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(a.decision.title, style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -975,12 +1183,15 @@ fun RuleOffers(session: TowerSession, space: String? = null, modifier: Modifier 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEach { o ->
             var sending by remember(o.id) { mutableStateOf(false) }
+            // It comes up about where the answer was tapped: a second tap meant for that makes no rule.
+            val cameUp = remember(o.id) { android.os.SystemClock.uptimeMillis() }
             Card {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Make it a rule?", style = MaterialTheme.typography.labelLarge, color = tc.faint)
                     Text(o.text.removePrefix("Make this a rule: ").replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium, color = tc.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PillButton(if (sending) "Sending…" else "Make it a rule", primary = true, enabled = !sending) {
+                            if (android.os.SystemClock.uptimeMillis() - cameUp < DecisionModel.TOOK_PLACE_MS) return@PillButton
                             sending = true
                             scope.launch {
                                 session.makeRule(o)

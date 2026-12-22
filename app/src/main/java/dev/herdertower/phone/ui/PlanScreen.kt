@@ -67,7 +67,7 @@ fun PlanScreen(session: TowerSession, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (plan == null) {
-                EmptyBox("No plan is open now. A plan starts on the Mac, from a ticket, and shows here while its planner writes it.")
+                NothingHere("No plan is open now. A plan starts on the Mac, from a ticket, and shows here while its planner writes it.", "The plan shows here")
                 return@Column
             }
             val st = PlanModel.status(plan)

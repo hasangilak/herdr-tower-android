@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Workspaces
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -109,6 +111,31 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
         }
         if (settings) HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
     }
+    LinkLine(LocalLinkSays.current)
+}
+
+/**
+ * The queue's top in one line, so the card has the room: what needs the user
+ * ([amber]), then the rest in a quieter voice; Stop, the orb and Settings as
+ * on every screen.
+ */
+@Composable
+fun SlimBar(title: String, amber: Boolean, rest: String) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 6.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.weight(1f).padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = if (amber) tc.decisionInk else tc.text, fontWeight = FontWeight.SemiBold)
+            if (rest.isNotEmpty()) Text(rest, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+        }
+        StopSlot()
+        val reach = LocalReach.current
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            MuteOrb(30.dp, status = if (reach) "Tower, Mac in reach. " else "Tower, Mac out of reach. ")
+            Dot(if (reach) tc.working else tc.idle, size = 10.dp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).border(2.dp, tc.bgTop, CircleShape))
+        }
+        HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
+    }
+    // The pairing gone has its own card on the queue.
+    LinkLine(LocalLinkSays.current?.takeIf { !it.repair })
 }
 
 /** The number itself, as the header says it: "9+" beside "45 need you" is a puzzle. */
@@ -161,26 +188,30 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 
 /**
  * A large answer: one tap. The [primary] one is the tower's pick, in amber;
- * [why] says in a line why one would choose it.
+ * [why] says in a line why one would choose it. While it's on its way
+ * ([busy]) it turns, where it was tapped.
  */
 @Composable
-fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, onClick: () -> Unit) {
+fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
     val shape = if (why.isBlank()) CircleShape else RoundedCornerShape(20.dp)
     val fg = when {
         !enabled -> tc.faint
         primary -> tc.onDecision
         else -> tc.text
     }
-    Column(
+    Row(
         modifier.fillMaxWidth().heightIn(min = 54.dp).clip(shape)
             .then(if (primary && enabled) Modifier.background(tc.decision) else Modifier.border(1.dp, tc.edge, shape))
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { if (!enabled) disabled() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.titleMedium, color = fg, fontWeight = FontWeight.SemiBold)
-        if (why.isNotBlank()) Text(why, style = MaterialTheme.typography.bodySmall, color = if (primary && enabled) tc.onDecision.copy(alpha = 0.85f) else tc.muted)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.titleMedium, color = fg, fontWeight = FontWeight.SemiBold)
+            if (why.isNotBlank()) Text(why, style = MaterialTheme.typography.bodySmall, color = if (primary && enabled) tc.onDecision.copy(alpha = 0.85f) else tc.muted)
+        }
+        if (busy) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp, color = fg)
     }
 }
 
@@ -232,6 +263,15 @@ fun Tag(text: String, color: Color = tc.decisionInk, modifier: Modifier = Modifi
         style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }
+
+/**
+ * [EmptyBox] for a list the Mac fills: [text] when it says there is nothing.
+ * Out of reach the phone can't know that, and says so instead: [what] shows
+ * when the Mac is back.
+ */
+@Composable
+fun NothingHere(text: String, what: String, modifier: Modifier = Modifier) =
+    EmptyBox(if (LocalReach.current) text else "$what when the Mac can be reached again.", modifier)
 
 /** A quiet box with a dashed edge: "Nothing needs you." */
 @Composable

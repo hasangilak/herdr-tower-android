@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdertower.phone.api.ChatMessage
 import dev.herdertower.phone.api.HistoryEntry
@@ -47,6 +50,7 @@ import dev.herdertower.phone.data.Link
 import dev.herdertower.phone.data.TowerSession
 import dev.herdertower.phone.tower
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Your queue: where the app opens. One decision open with large answers,
@@ -77,16 +81,42 @@ fun QueueScreen(
             onOpened()
         }
     }
+    // The card open now stays open until it's answered or the app was left for a while, wherever the tower sorts it meanwhile.
+    var showing by rememberSaveable { mutableStateOf<String?>(null) }
+    var cameAt by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
+    var leftAt by rememberSaveable { mutableLongStateOf(0L) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { leftAt = System.currentTimeMillis() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (leftAt > 0 && System.currentTimeMillis() - leftAt > AWAY_MS) {
+            showing = null
+            picked = null
+            cameAt = System.currentTimeMillis()
+            scope.launch { list.scrollToItem(0) }
+        }
+        leftAt = 0
+    }
     val now = rememberNow(decisions.isNotEmpty())
     val reach = link is Link.Live
-    val waiting = decisions.filter { it.open }
-    val busy = decisions.filter { it.state == "answering" || it.state == "answered" }
-    val (focus, tag) = DecisionModel.focus(waiting, picked)
+    val waiting = decisions.filter { it.yours }
+    val answered by session.answeredHere.collectAsStateWithLifecycle()
+    val done = answered?.takeIf { it.atMs >= cameAt }
+    val busy = decisions.filter { (it.state == "answering" || it.state == "answered") && it.id != done?.decision?.id }
+    val (focus, tag) = DecisionModel.focus(waiting, picked, showing)
     val rest = waiting.filter { it.id != focus?.id }
     val (need, line) = DecisionModel.status(waiting.size, MissionsApi.working(missions), reach)
-    val list = rememberLazyListState()
-    // A decision opened from further down (or from its notification) is brought into view.
-    LaunchedEffect(focus?.id) { if (focus != null && picked == focus.id) list.animateScrollToItem(0) }
+    LaunchedEffect(focus?.id, picked) {
+        val before = showing
+        showing = focus?.id
+        if (focus == null) return@LaunchedEffect
+        // Also one that comes into an empty queue: it stands where the one just answered stood.
+        if (before != focus.id) host.tookPlace(focus.id)
+        // A decision opened from further down (or from its notification) is brought into view; the one after an answer is read from its top.
+        // (0 is the notices and the reply above them: a long one would leave the card off the screen.)
+        if (picked == focus.id && before != focus.id) list.animateScrollToItem(1)
+        else if (before != null && before != focus.id && list.canScrollBackward) list.scrollToItem(1)
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar("Your queue", line, strong = need)
@@ -99,10 +129,13 @@ fun QueueScreen(
                     RuleOffers(session)
                 }
             }
-            items(busy, key = { "b" + it.id }) { DecisionDone(it) }
-            if (focus != null) item(key = "open") {
+            if (done != null) item(key = "done") { AnsweredRow(done, DecisionModel.went(done, decisions), onOpen = { picked = done.decision.id }) }
+            // By its own key: what was unfolded in one card isn't unfolded in the next.
+            if (focus != null) item(key = "o" + focus.id) {
                 DecisionCard(focus, now, host, onQuestion, onSession, tag = tag)
             }
+            // Answered elsewhere, or by the tower: under the open card, which they'd push down and pull up again.
+            items(busy, key = { "b" + it.id }) { DecisionDone(it) }
             if (waiting.isEmpty() && busy.isEmpty()) item(key = "empty") {
                 EmptyBox(if (reach || decisions.isNotEmpty()) "Nothing needs you." else "Nothing needs you, as far as the phone knows: the Mac is out of reach.")
             }
@@ -128,6 +161,9 @@ fun QueueScreen(
     }
     host.Dialogs()
 }
+
+/** Away this long, the queue starts from its head again. */
+private const val AWAY_MS = 5 * 60_000L
 
 /** The clock for "2 min": moving once every half minute while something shows a wait. */
 @Composable
@@ -225,6 +261,8 @@ fun ReplyCard(
     session: TowerSession, space: String?, onChat: () -> Unit, modifier: Modifier = Modifier,
     /** The space is followed: its results reach the user as they land, whatever the tower's level. */
     followed: Boolean = false,
+    /** Closed by the user, for a caller that keeps that itself. */
+    onClosed: () -> Unit = {},
 ) {
     val mainThread by session.thread.collectAsStateWithLifecycle()
     val spaceChats by session.spaceChats.collectAsStateWithLifecycle()
@@ -270,7 +308,7 @@ fun ReplyCard(
                     }
                 }
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Close this reply") { closedAt = System.currentTimeMillis() }
+                    Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Close this reply") { closedAt = System.currentTimeMillis(); onClosed() }
                         .semantics { contentDescription = "Close this reply" },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Filled.Close, null, Modifier.size(18.dp), tint = tc.muted) }

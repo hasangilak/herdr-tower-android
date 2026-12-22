@@ -399,12 +399,14 @@ fun ChatContent(
         Box(Modifier.weight(1f)) { activePills(Modifier.fillMaxWidth()) }
         StopSlot()
     }) {
+    val lost = LocalLinkSays.current
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+        LinkLine(lost, Modifier.padding(top = headerTop()))
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = list,
-            // Under the header at first, scrolling under its glass after.
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTop() + 8.dp, bottom = 12.dp),
+            // Under the header at first, scrolling under its glass after (a lost connection's line stands between).
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (lost == null) headerTop() + 8.dp else 8.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
@@ -415,8 +417,8 @@ fun ChatContent(
             if (rows.isEmpty()) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(top = 120.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Nothing said yet", style = MaterialTheme.typography.headlineSmall, color = tc.text)
-                        Text("What you ask the tower and what it answers is kept here.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                        Text(if (LocalReach.current) "Nothing said yet" else "Not loaded yet", style = MaterialTheme.typography.headlineSmall, color = tc.text)
+                        Text(if (LocalReach.current) "What you ask the tower and what it answers is kept here." else "Your conversation shows here when the Mac can be reached again.", style = MaterialTheme.typography.bodyMedium, color = tc.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
             }

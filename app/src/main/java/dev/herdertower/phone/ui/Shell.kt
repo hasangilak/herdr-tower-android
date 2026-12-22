@@ -251,7 +251,9 @@ fun Shell(
     val phase by voice.phase.collectAsStateWithLifecycle()
     val playing by session.player.nowPlaying.collectAsStateWithLifecycle()
     val connected = link is Link.Live
-    val waiting = decisions.count { it.open }
+    // One answered a moment ago is off the count already, while it can still be taken back.
+    val heldAnswers by session.heldAnswers.collectAsStateWithLifecycle()
+    val waiting = decisions.count { d -> d.yours && heldAnswers.none { it.decision.id == d.id } }
     val orbPhase = LinkModel.orbPhase(connected, state?.phase, phase is VoiceController.Phase.Recording, phase is VoiceController.Phase.Sending, playing)
 
     // The orb: a tap mutes the whole tower (here and on the Mac), another lets it talk again.
@@ -307,7 +309,7 @@ fun Shell(
 
     CompositionLocalProvider(
         LocalSnack provides show, LocalMute provides mute, LocalStop provides stop,
-        LocalOpenSettings provides { go(Route.Settings) }, LocalReach provides connected, LocalValidation provides validation, LocalImpact provides impact,
+        LocalOpenSettings provides { go(Route.Settings) }, LocalReach provides connected, LocalLinkSays provides rememberLinkSays(session, onRepair), LocalValidation provides validation, LocalImpact provides impact,
     ) {
         Backdrop(orbPhase, needsYou = connected && waiting > 0) {
             Column(Modifier.fillMaxSize()) {
@@ -322,10 +324,16 @@ fun Shell(
                         label = "route",
                     ) { route ->
                         when (route) {
-                            Route.Queue -> QueueScreen(
-                                session, onQuestion = { go(Route.Question(it)) }, onSession = { go(Route.Session(it)) }, onChat = { go(Route.Chat()) }, onRepair = onRepair,
-                                open = focusDecision, onOpened = { focusDecision = null },
-                            )
+                            Route.Queue -> {
+                                val new by session.newLayout.collectAsStateWithLifecycle()
+                                if (new) OpenQueue(
+                                    session, onQuestion = { go(Route.Question(it)) }, onSession = { go(Route.Session(it)) }, onChat = { go(Route.Chat()) }, onRepair = onRepair,
+                                    open = focusDecision, onOpened = { focusDecision = null },
+                                ) else QueueScreen(
+                                    session, onQuestion = { go(Route.Question(it)) }, onSession = { go(Route.Session(it)) }, onChat = { go(Route.Chat()) }, onRepair = onRepair,
+                                    open = focusDecision, onOpened = { focusDecision = null },
+                                )
+                            }
                             Route.Spaces -> MissionsScreen(session, onSpace = { go(Route.Space(it)) }, onNew = { go(Route.NewSpace) }, onPlan = { go(Route.Plan) })
                             Route.Plan -> PlanScreen(session, onBack = { back() })
                             is Route.Space -> MissionScreen(
