@@ -1017,16 +1017,16 @@ class TowerSession(
     /** What closed in the last minute, as the tower says it. Set before the list without them is. */
     val over: StateFlow<List<Decision>> = _over.asStateFlow()
 
-    /** What this phone did to a card itself, and when: the tower says it a moment later, or (an older one) never. */
-    private val doneHere = mutableMapOf<String, Pair<String, Long>>()
+    /** The cards put on hold or away on this phone, and when. */
+    private val doneHere = mutableMapOf<String, Long>()
     private val mergedHere = mutableSetOf<String>()
 
-    fun didHere(id: String): String? = doneHere[id]?.takeIf { System.currentTimeMillis() - it.second < DID_MS }?.first
-    fun mergedHere(d: Decision): Boolean = d.prs.isNotEmpty() && d.prs.all { it.key in mergedHere }
-
-    /** The answer given to [id] on this phone just now, on its way included. */
-    fun saidHere(id: String): String? = _heldAnswers.value.lastOrNull { it.decision.id == id }?.answer
-        ?: _answeredHere.value?.takeIf { it.decision.id == id && it.over == null && System.currentTimeMillis() - it.atMs < DID_MS }?.answer
+    /** Whether [d] is over by what the user just did on this phone (answered, held, put away, merged), its answer on its way included. */
+    fun overHere(d: Decision): Boolean {
+        val lately = System.currentTimeMillis() - DID_MS
+        return _heldAnswers.value.any { it.decision.id == d.id } || _answeredHere.value?.let { it.decision.id == d.id && it.over == null && it.atMs > lately } == true ||
+            (doneHere[d.id] ?: 0) > lately || d.prs.isNotEmpty() && d.prs.all { it.key in mergedHere }
+    }
 
     /** [id] as the tower has it now, also where no list on the screen shows it: its space is muted, it is on hold. */
     fun stands(id: String): Decision? = queue.firstOrNull { it.id == id } ?: heldQueue.firstOrNull { it.id == id }
@@ -1157,7 +1157,7 @@ class TowerSession(
             // The tower's copy, with its hold; one that came back without it is held here all the same.
             val now = (if (got.id.isBlank()) d else got).let { if (it.hold == null) it.copy(hold = dev.herdertower.phone.api.DecisionHold(reason?.trim().orEmpty(), "phone", System.currentTimeMillis())) else it }
             decisionNotices.answered(d.id)
-            doneHere[d.id] = "On hold" to System.currentTimeMillis()
+            doneHere[d.id] = System.currentTimeMillis()
             heldQueue = listOf(now) + heldQueue.filterNot { it.id == d.id }
             queue = queue.filterNot { it.id == d.id }
             showDecisions()
@@ -1289,7 +1289,7 @@ class TowerSession(
         if (d.legacy) return Result.failure(IllegalStateException("Merge or close the pull requests: they wait until then."))
         return act { it.dismissDecision(d.id) }.onSuccess {
             decisionNotices.answered(d.id)
-            doneHere[d.id] = "Put away" to System.currentTimeMillis()
+            doneHere[d.id] = System.currentTimeMillis()
             // Dismissed while on hold: it leaves On hold too.
             heldQueue = heldQueue.filterNot { it.id == d.id }
             setDecisions(queue.filterNot { it.id == d.id })

@@ -971,6 +971,29 @@ class TowerSessionTest {
         assertTrue(calls.none { it.contains("legacy-m") })
     }
 
+    /** The card that was open says what became of it only when somebody else settled it. */
+    @Test fun whatWasSettledHereIsKnownFromWhatWasSettledElsewhere() = runBlocking {
+        extra = { r ->
+            when {
+                r.url.encodedPath == "/v1/decisions" && r.method == "GET" ->
+                    json("""{"count":3,"decisions":[${decision("d1")},${decision("d2")},${decision("d3")}],"over":[{"id":"d0","state":"answered","by":"mac","answer":"Tabs","closed_ms":7}]}""")
+                r.url.encodedPath == "/v1/decisions/d1" && r.method == "DELETE" -> json("""{"dismissed":"d1","state":"dismissed"}""")
+                r.url.encodedPath == "/v1/decisions/d2/hold" -> json("""{"decision":${decision("d2")}}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 3 }
+        val (d1, d2, d3) = s.decisions.value
+        assertEquals("mac" to "Tabs", s.over.value.single().let { it.by to it.answer })
+        assertTrue(listOf(d1, d2, d3).none(s::overHere))
+        s.dismissDecision(d1).getOrThrow()
+        s.holdDecision(d2, null).getOrThrow()
+        assertEquals(listOf(true, true, false), listOf(d1, d2, d3).map(s::overHere))
+        assertTrue("it is on hold now", s.stands("d2")?.held == true)
+    }
+
     /** The answers changed while the notification was showing: the one tapped is sent, wherever it is now, or nothing is. */
     @Test fun anAnswerFromANotificationIsTheOneThatWasRead() = runBlocking {
         fun card(vararg labels: String, title: String = "Which colour?") =

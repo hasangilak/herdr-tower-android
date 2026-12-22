@@ -508,7 +508,7 @@ private fun Detail(what: String, text: String) = Column(Modifier.semantics(merge
 @Composable
 private fun CardMenu(d: Decision, host: DecisionHost, onQuestion: (String) -> Unit, onSession: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    // It comes up where Undo stood a moment ago: a press for that one is none for this.
+    // Meant for the card that stood here a moment ago, it would put another one away.
     val still = rememberStill(d.id, true)
     Box(Modifier.size(MENU), contentAlignment = Alignment.Center) {
         Box(

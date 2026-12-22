@@ -42,22 +42,18 @@ import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.data.TowerSession
 import kotlinx.coroutines.delay
 
-/** What became of a card, in the words the Mac says too. */
+/** What became of a card that was settled somewhere else, in the words the Mac says too. */
 object ReceiptModel {
     /**
-     * In a line, and whether it was done on this phone. In this order: what
-     * the phone knows itself ([said]: the answer given here, [here]: what
-     * else was done here), where the card is now ([there]: on hold, in a
-     * muted space, its answer going in), what the tower says closed it
+     * In this order: where the card is now ([there]: on hold, in a muted
+     * space, its answer going in), then what the tower says closed it
      * ([over]; an older tower doesn't).
      */
-    fun became(d: Decision, said: String?, here: String?, there: Decision?, over: Decision?, merged: Boolean): Pair<String, Boolean> {
-        if (said != null) return with("You answered", said) to true
-        if (here != null) return here to true
-        if (there?.held == true) return "On hold" to false
-        if (there?.yours == true) return (if (there.muted) "Its space is muted now" else "Not in this list any more") to false
-        if (d.kind == "merge" && merged) return "Merged" to false
-        val how = there ?: over ?: return "Not open any more" to false
+    fun became(d: Decision, there: Decision?, over: Decision?, merged: Boolean): String {
+        if (there?.held == true) return "On hold"
+        if (there?.yours == true) return if (there.muted) "Its space is muted now" else "Not in this list any more"
+        if (d.kind == "merge" && merged) return "Merged"
+        val how = there ?: over ?: return "Not open any more"
         return when (how.state) {
             "dismissed" -> "Put away"
             "answered", "answering" -> with(
@@ -69,54 +65,59 @@ object ReceiptModel {
                 }, how.answer,
             )
             else -> if (d.kind == "merge") "Not ready to merge any more" else "Not needed any more"
-        } to false
+        }
     }
 
     private fun with(who: String, answer: String): String = answer.trim().replace(Regex("\\s+"), " ").let { if (it.isEmpty()) who else "$who: $it" }
 }
 
 /**
- * The place where a card stands open. When that card is over, its place says
- * for a moment what became of it, exactly as high as it was, and only then the
- * next one comes: otherwise that one would slide under a finger that was
- * already on its way.
+ * The place where a card stands open. When that card is settled somewhere
+ * else, its place says for a moment what became of it, exactly as high as it
+ * was, and only then the next one comes: the user was reading it, and a
+ * finger may be on its way to it. After what the user did here themselves the
+ * next one stands there at once: they know what it was, and its line with
+ * Undo says it.
  */
 class Place(private val clock: () -> Long = SystemClock::uptimeMillis) {
-    /** A card that was open here and is over; [own]: by what the user did on this phone, so they need less time to see it. */
-    class Gone(val d: Decision, val high: Int, val since: Long, val own: Boolean) {
-        val ms: Long get() = if (own) HERE_MS else ELSEWHERE_MS
-    }
+    /** A card that was open here and was settled somewhere else. */
+    class Gone(val d: Decision, val high: Int, val since: Long)
 
     private var open: Decision? = null
     private var openedAt = 0L
     private var gone: Gone? = null
 
-    private val highs = HashMap<String, Int>()
+    private var least = 0
+    private var leastFor: String? = null
 
     /** The open card's height now. */
     var high = 0
 
     /**
      * So high at least while Undo for [answered] is on offer: its line stands
-     * beside this place, and a lower card (or none) would move it away from a
-     * finger that is on its way to it.
+     * beside this place, and when the card there is settled somewhere else, a
+     * lower one (or none) would move it away from a finger on its way to it.
      */
-    fun keeps(answered: String?): Int = highs[answered] ?: 0
+    fun keeps(answered: String?): Int {
+        if (answered != leastFor) least = 0
+        leastFor = answered
+        if (answered != null) gone?.let { least = maxOf(least, it.high) }
+        return least
+    }
 
     /**
      * What stands here: null: [focus], the next card (or none). [current]:
      * the queue was read in this connection. [picked]: the user asked for
      * [focus] themselves. [isOpen]: a card is in the queue still, or again.
+     * [own]: it is over by what the user did here; that can turn out only
+     * after the tower took it off.
      */
     fun turn(focus: Decision?, current: Boolean, picked: Boolean, isOpen: (String) -> Boolean, own: (Decision) -> Boolean): Gone? {
         val now = clock()
-        gone?.let { if (picked || isOpen(it.d.id) || now - it.since >= it.ms) gone = null }
+        gone?.let { if (picked || isOpen(it.d.id) || own(it.d) || now - it.since >= SAID_MS) gone = null }
         val was = open
         // Seen for a moment first: one that went while the app was away, or that nobody had time to read, is no news.
-        if (gone == null && was != null && was.id != focus?.id && !picked && !isOpen(was.id) && now - openedAt >= STILL_MS) {
-            gone = Gone(was, high, now, own(was))
-            highs[was.id] = high
-        }
+        if (gone == null && was != null && was.id != focus?.id && !picked && !isOpen(was.id) && !own(was) && now - openedAt >= STILL_MS) gone = Gone(was, high, now)
         val shown = focus.takeIf { current && gone == null }
         if (shown == null || shown.id != open?.id) openedAt = now
         open = shown
@@ -130,8 +131,7 @@ class Place(private val clock: () -> Long = SystemClock::uptimeMillis) {
     }
 
     companion object {
-        const val HERE_MS = 500L
-        const val ELSEWHERE_MS = 1_500L
+        const val SAID_MS = 1_500L
     }
 }
 
@@ -140,16 +140,14 @@ class Place(private val clock: () -> Long = SystemClock::uptimeMillis) {
 fun Place.now(session: TowerSession, waiting: List<Decision>, focus: Decision?, picked: String?): Place.Gone? {
     var turn by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { leave() }
-    val gone = turn.let { turn(focus, LocalCurrent.current, picked != null && focus?.id == picked, isOpen = { id -> waiting.any { it.id == id } }, own = { session.became(it, false, null).second }) }
+    val gone = turn.let { turn(focus, LocalCurrent.current, picked != null && focus?.id == picked, isOpen = { id -> waiting.any { it.id == id } }, own = session::overHere) }
     LaunchedEffect(gone) {
         if (gone == null) return@LaunchedEffect
-        delay(gone.ms - (SystemClock.uptimeMillis() - gone.since) + 10)
+        delay(Place.SAID_MS - (SystemClock.uptimeMillis() - gone.since) + 10)
         turn++
     }
     return gone
 }
-
-private fun TowerSession.became(d: Decision, merged: Boolean, over: Decision?) = ReceiptModel.became(d, saidHere(d.id), didHere(d.id) ?: "Merged".takeIf { mergedHere(d) }, stands(d.id), over, merged)
 
 /** The least height of [place]: [Place.keeps]. */
 @Composable
@@ -162,12 +160,11 @@ fun Receipt(gone: Place.Gone, session: TowerSession, host: DecisionHost, modifie
     val over by session.over.collectAsStateWithLifecycle()
     val known by host.prs.collectAsStateWithLifecycle()
     val d = gone.d
-    val line = session.became(d, d.prs.isNotEmpty() && d.prs.all { known[it.key]?.state == "merged" }, over.firstOrNull { it.id == d.id }).first
+    val line = ReceiptModel.became(d, session.stands(d.id), over.firstOrNull { it.id == d.id }, merged = d.prs.isNotEmpty() && d.prs.all { known[it.key]?.state == "merged" })
     val shape = RoundedCornerShape(22.dp)
     Column(
         modifier.fillMaxWidth().height(with(LocalDensity.current) { gone.high.toDp() }).clip(shape).background(tc.card).border(1.dp, tc.edge, shape).padding(horizontal = 16.dp)
-            // An answer given here is said by its own line, the one with Undo.
-            .semantics(mergeDescendants = true) { if (!gone.own) liveRegion = LiveRegionMode.Polite },
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
         Row {
