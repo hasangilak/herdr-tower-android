@@ -607,12 +607,21 @@ object DecisionsApi {
             (now.scores?.high != true || seen.scores?.high == true)
     }
 
-    /** [Decision.detail] without the question, which the tower puts before it once the title has other words. A command's is taken to the letter. */
+    /**
+     * [Decision.detail] without what the tower put before it. When its
+     * headline isn't the whole title, the rest of the title leads the detail:
+     * all of it under other words, its cut-off end when it was only cut. What
+     * comes after, a command above all, counts to the letter.
+     */
     private fun told(d: Decision): String {
         val all = d.detail.trim()
-        if (d.kind == "permission" || d.kind == "blocked") return all
-        val asked = listOfNotNull(d.asked, d.titleFull, d.title).map { it.trim() }.firstOrNull { it.isNotEmpty() && all.startsWith(it) } ?: return all
-        return all.removePrefix(asked).trim()
+        val whole = d.titleFull?.trim().orEmpty()
+        val head = d.title.trim()
+        if (whole.isEmpty() || whole == head) return all
+        val start = head.removeSuffix("…")
+        val end = if (whole.startsWith(start)) whole.removePrefix(start).trimStart(' ', ',', ';', ':') else null
+        val lead = listOfNotNull(whole, end?.let { "…$it" }, end).firstOrNull { it.isNotEmpty() && (all == it || all.startsWith("$it\n\n")) } ?: return all
+        return all.removePrefix(lead).trim()
     }
 
     /** "It was answered already, on another screen or in its session." */

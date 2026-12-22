@@ -180,12 +180,15 @@ private fun FaceOf(
     // Opened for what came late: that can be the summary, so it reads on right under the question.
     var headEnds by remember(d.id) { mutableIntStateOf(0) }
     var late by remember(d.id) { mutableIntStateOf(0) }
+    // Another question came: that is read first.
+    var other by remember(d.id) { mutableStateOf(false) }
     LaunchedEffect(open, late) {
-        if (late > 0) words.animateScrollTo(headEnds) else if (open && detailsAt > 0) words.animateScrollTo(detailsAt) else if (!open) words.animateScrollTo(0)
+        if (late > 0) words.animateScrollTo(if (other) 0 else headEnds) else if (open && detailsAt > 0) words.animateScrollTo(detailsAt) else if (!open) words.animateScrollTo(0)
     }
     val showLate = {
         // What the user asked stands on the face, not in the details, and so do other answers.
         val read = steady.words && !answered
+        other = steady.news == SteadyModel.News.Changed
         steady.showAll()
         if (read || answered) late++
         if (read) open = true

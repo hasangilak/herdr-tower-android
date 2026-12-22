@@ -2243,16 +2243,18 @@ class TowerSessionTest {
         tower(stays = false)
         val s = session(voice = false)
         s.setForeground(true)
-        // Each stream here ends at once, and a read that a busy machine didn't finish by then waits for the next one: 1, 2, then 5 s later.
+        // Each stream here ends soon, and a read that a busy machine didn't finish by then waits for the next one: 1, 2, then 5 s later.
         until(15_000, "the queue") { s.decisions.value.size == 1 }
         ready = false
-        delay(300) // a read that was on its way already
-        val read = System.currentTimeMillis()
+        // One read after the other: once one is refused, none from before is on its way any more.
+        until(15_000, "a read that is refused") { refused > 0 }
+        val read = s.queueAt.value
         val before = streams.size
-        until(15_000, "two more hellos, one of them well after") { streams.size >= before + 2 && System.currentTimeMillis() - read > 1_500 }
+        until(15_000, "two more hellos") { streams.size >= before + 2 }
         delay(300)
         assertFalse(s.current())
-        assertTrue("says it is from ${s.queueAt.value - read} ms after it was read", s.queueAt.value in 1..read + 200)
+        assertTrue(read > 0)
+        assertEquals("no newer than when it was read", read, s.queueAt.value)
     }
 
     @Test fun aQueueReadInTheBackgroundHasItsTimeButIsNotCurrent() = runBlocking {
@@ -2283,6 +2285,26 @@ class TowerSessionTest {
         assertTrue(s.heldAnswers.value.isEmpty())
     }
 
+    /** The card on screen still shows the old question: putting it away, or words for it, must not meet the new one by its id. */
+    @Test fun whatGoesByTheCardAloneDoesNotMeetAnotherQuestion() = runBlocking {
+        val s = queueOf("d1")
+        val said = CopyOnWriteArrayList<String>()
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) { said += it }
+        val now = s.decisions.value.single()
+        val shown = now.copy(title = "Another question than now", titleFull = "Another question than now")
+        withContext(Dispatchers.Main) {
+            host.dismiss(shown)
+            host.hold(shown, "later")
+            assertFalse("the words stay in their field", host.sendWords(shown, "Do it tomorrow", 900))
+        }
+        delay(300)
+        assertEquals(emptyList<String>(), calls.filter { !it.startsWith("GET ") && "/decisions/" in it })
+        assertEquals(3, said.count { "changed meanwhile" in it })
+        assertTrue(s.heldAnswers.value.isEmpty())
+        withContext(Dispatchers.Main) { host.dismiss(now) }
+        until(what = "the card as it is now is put away") { calls.any { it.startsWith("DELETE ") && "/decisions/d1" in it } }
+    }
+
     /** Merged one after the other, a PR can fall into conflicts more than once: its card offers the way out each time. */
     @Test fun conflictsThatComeBackCanBeResolvedAgain() = runBlocking {
         val s = queueOf("d1")
@@ -2311,10 +2333,15 @@ class TowerSessionTest {
 
     /** Whether the tower answers a read of the queue (with d1), or says that it is still starting. */
     @Volatile private var ready = true
-    /** Each stream ends at once unless it [stays]. */
+    /** How many reads it has refused so. */
+    @Volatile private var refused = 0
+    /** Each stream ends soon unless it [stays]. */
     private fun tower(stays: Boolean) {
-        extra = { r -> if (r.url.encodedPath != "/v1/decisions") null else if (ready) withD1 else starting }
-        if (!stays) answers = listOf({ MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(hello() + state(false)).build() })
+        extra = { r -> if (r.url.encodedPath != "/v1/decisions") null else if (ready) withD1 else starting.also { refused++ } }
+        // About half a second each: its end cancels the read of the queue it set off, and a busy machine needs a moment for that.
+        if (!stays) answers = listOf({
+            MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(hello() + state(false) + ": ping\n\n".repeat(120)).throttleBody(100, 50, TimeUnit.MILLISECONDS).build()
+        })
     }
     private val starting get() = json("""{"error":{"code":"starting","message":"the tower is still starting"}}""", 503)
     private val withD1 get() = json("""{"decisions":[${decision("d1")}]}""")
