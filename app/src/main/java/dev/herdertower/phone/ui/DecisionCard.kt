@@ -1180,11 +1180,11 @@ private fun Sending(sending: Boolean, inButton: Boolean, answers: @Composable ()
  * ([onOpen]), where that isn't on screen already.
  */
 @Composable
-fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
+fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, /** The answer to what they asked is on its card. */ told: Boolean = false, onOpen: (() -> Unit)? = null) {
     val failed = went == DecisionModel.Went.Failed
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card)
-            .then(if (failed && onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open this decision", onClick = onOpen) else Modifier)
+            .then(if ((failed && !a.onHold || told) && onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open this decision", onClick = onOpen) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1195,7 +1195,7 @@ fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(DecisionModel.wentLine(a, went), style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (told) "Your question is answered" else DecisionModel.wentLine(a, went), style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(a.decision.title, style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
