@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -95,7 +96,8 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
                         if (strong != null && !sub.isNullOrBlank()) append(" · ")
                         append(sub.orEmpty())
                     },
-                    style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    // Large letters get a second line: the end of it is often what matters ("Mac out of reach").
+                    style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = if (LocalDensity.current.fontScale > 1.2f) 2 else 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -108,6 +110,9 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
         if (settings) HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
     }
 }
+
+/** The number itself, as the header says it: "9+" beside "45 need you" is a puzzle. */
+internal fun countWords(n: Int): String = if (n > 99) "99+" else "$n"
 
 /** The four tabs; the queue's carries how many decisions wait, in amber. */
 @Composable
@@ -136,7 +141,7 @@ fun BottomNav(current: Tab, waiting: Int, onTab: (Tab) -> Unit) {
                         Modifier.align(Alignment.TopEnd).heightIn(min = 16.dp).widthIn(min = 16.dp).clip(CircleShape).background(tc.decision).padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(if (count > 9) "9+" else "$count", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp), color = tc.onDecision, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(countWords(count), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp), color = tc.onDecision, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
                 Text(t.label, style = MaterialTheme.typography.labelMedium, color = if (on) tc.text else tc.faint, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
@@ -268,7 +273,7 @@ fun MoodGlyph(mood: Mood, needs: Int = 0, muted: Boolean = false, modifier: Modi
                 Modifier.size(24.dp).clip(CircleShape).then(if (muted) Modifier.border(1.5.dp, tc.decisionInk, CircleShape) else Modifier.background(tc.decision)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(if (needs > 9) "9+" else "$needs", style = MaterialTheme.typography.labelMedium, color = if (muted) tc.decisionInk else tc.onDecision, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(countWords(needs), style = MaterialTheme.typography.labelMedium, color = if (muted) tc.decisionInk else tc.onDecision, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             Mood.Working -> Dot(tc.live, size = 10.dp)
             Mood.Ready, Mood.Done -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)

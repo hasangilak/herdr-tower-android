@@ -515,6 +515,14 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertTrue(DecisionModel.leftOut(d, 0, known))
         assertEquals("#841 isn't in this merge: being fixed by eyzflow: resolving its conflicts with dev", DecisionModel.leftOutLabel(d, 0, known))
         assertEquals("#843 isn't in this merge: its review still runs", DecisionModel.leftOutLabel(d, 1, known))
+        // Merged a moment ago, the other one still waiting: said so, not "Merge #841" greyed out.
+        val done = known.mapValues { (_, pr) -> if (pr.number == 841L) pr.copy(state = "merged") else pr }
+        assertEquals("Merged #841 into dev", DecisionModel.leftOutLabel(d, 0, done))
+        assertTrue(DecisionModel.leftOut(d, 0, done))
+        // Held back by the tower's gate before its words are on the card: why, never a grey "Merge" that says its checks pass.
+        fun held(why: String) = d.copy(prs = d.prs.map { it.copy(merge = PrGate(can = false, blocked = why)) })
+        assertEquals("#841 isn't in this merge: it has conflicts with dev", DecisionModel.leftOutLabel(held("It has conflicts with dev: they need resolving first."), 0))
+        assertEquals("#841 isn't in this merge: its checks fail", DecisionModel.leftOutLabel(held("Its checks fail."), 0))
         assertNull(DecisionModel.mergeAllLabel(d, known))
         // A tower without the queue makes no merge of them either.
         assertEquals(emptyList<Decision>(), dev.herdertower.phone.api.DecisionsApi.fromLegacy(emptyList(), listOf(fixing, reviewing, fixing.copy(key = "o/app#844", number = 844, draft = true, fix = null)), { "s" }, 0))

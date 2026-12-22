@@ -436,6 +436,11 @@ def prs_route(h, method, seg, dev, b):
         p.update(state="merged", merged_by=f"phone:{dev['id']}", closed_ms=now(), waiting=False)
         print(f"PR {key} merged from {dev['name']} (override={bool(d.get('override'))})", flush=True)
         pr_changed(key, "closed")
+        # A merge card goes a moment after the last of its PRs is merged, as with the tower.
+        for card in [c for c in DECISIONS.values() if c["kind"] == "merge" and c.get("prs")]:
+            refs = [PRS.get(f"{r['repo']}#{r['number']}") for r in card["prs"]]
+            if p in refs and all(r and r["state"] == "merged" for r in refs):
+                threading.Timer(1.5, d_close, (card, "answered", "merged")).start()
         add_history({"at": now(), "kind": "watch", "session": p["session"], "name": p["name"],
                      "text": f"{p['session']} ({p['name']}): the user merged PR #{p['number']} into {p['base']} ({p['repo']}) from the phone."})
         return h.send(200, {"merged": True, "pr": pr_view(p)})

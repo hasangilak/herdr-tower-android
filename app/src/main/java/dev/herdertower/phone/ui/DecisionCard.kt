@@ -76,6 +76,9 @@ object DecisionModel {
             known[p.key]?.let { !PrModel.readyForUser(it) } == true
     }
 
+    /** It is merged: the card shows so until the tower takes it away (or while the card's other PRs wait). */
+    fun merged(d: Decision, i: Int, known: Map<String, Pr>): Boolean = d.prs.getOrNull(i)?.let { known[it.key]?.state } == "merged"
+
     /**
      * A left-out PR's answer, in words: the tower's own ("#840 isn't in this
      * merge: it's a draft"), or what the phone knows of it now (its session
@@ -84,12 +87,17 @@ object DecisionModel {
     fun leftOutLabel(d: Decision, i: Int, known: Map<String, Pr> = emptyMap()): String {
         val label = d.options.getOrNull(i)?.label.orEmpty()
         val p = d.prs.getOrNull(i) ?: return label
+        if (merged(d, i, known)) return "Merged #${p.number}" + if (p.base.isBlank()) "" else " into ${p.base}"
         if (label.contains("isn't in this merge")) return label
         val pr = known[p.key]
         val why = when {
             pr != null && PrModel.fixing(pr) -> PrModel.fixLine(pr)?.removeSuffix(".")?.replaceFirstChar { it.lowercase() } ?: "its session is fixing it"
             pr?.draft == true -> "it's a draft"
             pr?.review?.running == true -> "its review still runs"
+            pr?.state == "closed" -> "it's closed"
+            pr?.mergeable == "conflicting" || p.merge?.blocked?.contains("conflict") == true -> "it has conflicts with ${p.base.ifBlank { "its base" }}"
+            p.merge?.blocked != null -> p.merge.blocked.trim().trimEnd('.').replaceFirstChar { it.lowercase() }
+            pr?.checks?.state == "failing" -> "its checks fail"
             else -> return label
         }
         return "#${p.number} isn't in this merge: $why"
@@ -664,7 +672,7 @@ fun DecisionCard(
                     // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
                     val order = DecisionModel.answerOrder(d)
                     val small = if (d.kind == "merge" || !DecisionModel.answerable(d)) emptyList() else order.drop(DecisionModel.BIG_ANSWERS)
-                    if (DecisionModel.answerable(d)) order.filter { it !in small }.forEach { i -> val o = d.options[i]
+                    if (DecisionModel.answerable(d)) order.filter { it !in small }.forEach { i -> val o = d.options[i].let { if (DecisionModel.leftOut(d, i, known)) it.copy(why = "") else it }
                         // Left out of the merge: its words say so ("#840 isn't in this merge: it's a draft"), not a button.
                         val out = DecisionModel.leftOut(d, i, known)
                         // A merge's PR, as the Mac's row: its title and what it does, a breaking change (rose), its review score
