@@ -1866,6 +1866,29 @@ class TowerSessionTest {
         assertFalse("a tap of its own does", host.resolves.isEmpty())
     }
 
+    /** Merged one after the other, a PR can fall into conflicts more than once: its card offers the way out each time. */
+    @Test fun conflictsThatComeBackCanBeResolvedAgain() = runBlocking {
+        val s = queueOf("d1")
+        val before = extra
+        extra = { r ->
+            if (r.url.encodedPath != "/v1/prs/o/shop/842/resolve") before(r)
+            else json("""{"asked":true,"line":"Being fixed by shop.","fix":{"what":"conflicts","to":"s5","to_name":"shop"},"pr":{"key":"o/shop#842","repo":"o/shop","number":842,"base":"dev","state":"open","mergeable":"conflicting","fix":{"what":"conflicts","to":"s5","to_name":"shop"}}}""")
+        }
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
+        val card = dev.herdertower.phone.api.Decision(id = "m1", kind = "merge")
+        val pr = dev.herdertower.phone.api.Pr(key = "o/shop#842", repo = "o/shop", number = 842, base = "dev", state = "open", mergeable = "conflicting")
+        fun offer(p: dev.herdertower.phone.api.Pr) = dev.herdertower.phone.ui.PrModel.resolveOffer(p, true, host.resolves[p.id])
+        fun asked() = calls.count { it.startsWith("POST ") && "/resolve" in it }
+        assertEquals("Resolve conflicts", offer(pr))
+        withContext(Dispatchers.Main) { host.tookPlace("m1", now = -1_000); host.resolve(card, pr) }
+        until(what = "its session on it") { s.prs.value["o/shop#842"]?.fix != null && host.resolves["o/shop#842"] !is dev.herdertower.phone.ui.ResolveStep.Asking }
+        assertNull("a session is on it", offer(s.prs.value.getValue("o/shop#842")))
+        withContext(Dispatchers.Main) { host.resolve(card, pr) }
+        delay(200)
+        assertEquals("a tap that comes late asks nobody twice", 1, asked())
+        assertEquals("Resolve conflicts", offer(pr))
+    }
+
     private fun onlyCard(d: String) = json("""{"decision":$d}""")
     private fun again(d: String) = d.dropLast(1) + ""","again":{"at_ms":77}}"""
 

@@ -132,8 +132,11 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     var stepSaved by rememberSaveable(id) { mutableStateOf(0) }
     // Kept within the set: it can change (fewer questions) while it's open.
     val step = QuestionModel.clampStep(q, stepSaved)
+    // "Submit" comes in where "Next" was: a quick tap meant for that one doesn't send answers nobody has read.
+    var turnedAt by remember(id) { mutableStateOf(0L) }
     fun go(to: Int) {
         stepSaved = QuestionModel.clampStep(q, to)
+        turnedAt = android.os.SystemClock.uptimeMillis()
     }
     val reviewing = steps > 1 && step >= q.tabs.size
     val answers = QuestionModel.answers(q, effective)
@@ -141,6 +144,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     var heard by remember(id) { mutableStateOf<Pair<Int, String>?>(null) }
 
     fun submit() {
+        if (android.os.SystemClock.uptimeMillis() - turnedAt < DecisionModel.TOOK_PLACE_MS) return
         val a = answers ?: return
         scope.launch {
             if (!session.current()) return@launch snack(DecisionModel.OLD)

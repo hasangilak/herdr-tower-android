@@ -62,6 +62,7 @@ import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionPr
 import dev.herdertower.phone.api.DecisionsApi
 import dev.herdertower.phone.api.Pr
+import dev.herdertower.phone.api.PrsApi
 import dev.herdertower.phone.data.DecisionOver
 import dev.herdertower.phone.data.TowerSession
 import kotlinx.coroutines.CoroutineScope
@@ -550,14 +551,14 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     fun resolve(d: Decision, pr: Pr) {
         val ref = pr.ref ?: return
         if (strayTap(d) || !canAnswer()) return
-        if (resolves[pr.id] is ResolveStep.Asking) return
+        if (resolves[pr.id] is ResolveStep.Asking || session.prs.value[pr.id]?.let(PrsApi::fixing) == true) return
         resolves[pr.id] = ResolveStep.Asking
         feel(Feel.Taken)
         scope.launch {
             session.resolveConflicts(ref)
                 .onSuccess { r ->
-                    // The card's own line says who is on it now.
-                    resolves[pr.id] = ResolveStep.Asked(PrModel.resolvedLine(r, pr))
+                    // The PR itself says who is on it now, and for how long: conflicts that come back later can be asked for again.
+                    if ((r.fix ?: r.pr?.fix) != null) resolves.remove(pr.id) else resolves[pr.id] = ResolveStep.Asked(PrModel.resolvedLine(r, pr))
                 }
                 .onFailure {
                     resolves[pr.id] = ResolveStep.Failed(PrModel.resolveFailed(it))
