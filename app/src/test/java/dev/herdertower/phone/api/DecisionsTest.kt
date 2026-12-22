@@ -312,4 +312,21 @@ class DecisionsTest {
         assertNull(TowerJson.decodeFromString(TowerState.serializer(), """{"phase":"idle"}""").answersWaiting)
         assertFalse(TowerJson.decodeFromString(DecisionAnswered.serializer(), """{"id":"d"}""").reading)
     }
+
+    /** What the tower keeps of a card proves that an answer whose reply was lost is in, or that it isn't. */
+    @Test fun whatACardWasAnsweredWith() {
+        val d = Decision(id = "d1", state = "answered", by = "phone:p1", answer = "Green,  but darker")
+        assertEquals(true, DecisionsApi.took(d, "Green, but darker\n"))
+        assertEquals("another phone, or cut", null, DecisionsApi.took(d, "Green"))
+        assertEquals(false, DecisionsApi.took(d.copy(by = "mac"), "Green"))
+        assertEquals(null, DecisionsApi.took(d.copy(by = ""), "Green"))
+        assertEquals(false, DecisionsApi.took(d.copy(state = "open", answer = ""), "Green"))
+        assertEquals(false, DecisionsApi.took(d.copy(state = "dismissed"), "Green"))
+        assertEquals("they were a question", true, DecisionsApi.took(d.copy(state = "open", askedBack = listOf(AskedBack(1, "why green?"))), "why green?"))
+        val set = d.copy(questionId = "q1", by = "", answer = "Beds: The long one; Paths: No bark")
+        assertEquals(true, DecisionsApi.took(set, "The long one\n\nNo bark"))
+        assertEquals("one of them only", null, DecisionsApi.took(set, "The long one\n\nGravel"))
+        assertEquals("a part of a word", null, DecisionsApi.took(set.copy(answer = "Beds: Nothing"), "No"))
+        assertEquals(null, DecisionsApi.took(set.copy(by = "mac"), "Gravel"))
+    }
 }

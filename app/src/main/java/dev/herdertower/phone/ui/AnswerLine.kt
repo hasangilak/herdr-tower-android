@@ -49,7 +49,9 @@ import androidx.compose.ui.unit.dp
 import dev.herdertower.phone.api.TakenBack
 import dev.herdertower.phone.api.TowerApiException
 import dev.herdertower.phone.api.WaitingAnswer
+import dev.herdertower.phone.data.Fate
 import dev.herdertower.phone.data.TowerSession
+import dev.herdertower.phone.data.Unsent
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 
@@ -92,8 +94,12 @@ object AnswerLineModel {
         else -> done(a, DecisionModel.Went.Asked)
     }
 
-    /** What the row of words says that never went in: to which question. */
-    fun unsent(u: TowerSession.Unsent): String = "Your answer wasn't sent" + u.title.trim().ifEmpty { null }?.let { ": $it" }.orEmpty()
+    /** What the row of words says that are with no card any more: to which question, and what became of them. */
+    fun unsent(u: Unsent): String = when (u.fate) {
+        Fate.Refused -> "Your answer wasn't sent"
+        Fate.Begun -> "You had begun an answer"
+        else -> "Your answer may not have gone in"
+    } + u.title.trim().ifEmpty { null }?.let { ": $it" }.orEmpty()
 
     /** "Your answer goes in when shop's turn ends". */
     fun waits(w: WaitingAnswer): String = "Your answer goes in when ${w.name.trim().ifEmpty { w.session }}'s turn ends"
@@ -230,7 +236,7 @@ private fun copiedSay(snack: (String) -> Unit) {
 
 /** Words the user sent that never went in, with no card left to find them on: they stay here until they are copied or put away. */
 @Composable
-fun UnsentRow(u: TowerSession.Unsent, session: TowerSession) = Column(
+fun UnsentRow(u: Unsent, session: TowerSession) = Column(
     Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
 ) {
     val context = LocalContext.current

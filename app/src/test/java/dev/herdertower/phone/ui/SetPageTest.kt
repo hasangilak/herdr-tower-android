@@ -5,7 +5,9 @@ import dev.herdertower.phone.api.Question
 import dev.herdertower.phone.api.QuestionOption
 import dev.herdertower.phone.api.QuestionTab
 import dev.herdertower.phone.api.Recommendation
+import dev.herdertower.phone.api.FilePart
 import dev.herdertower.phone.api.TabRecommendations
+import dev.herdertower.phone.data.Fate
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -80,17 +82,86 @@ class SetPageTest {
     @Test fun theirOwnAnswerIsDoneOnceItIsIn() {
         val p = page(half)
         p.set(0, typed("The one by the wall"))
-        p.sending = true
-        p.look(emptyList())
-        assertEquals("nobody knows yet", SetPage.End.Open, p.end())
-        p.mine = true
-        p.sending = false
+        for (on in listOf(Fate.Sending, Fate.Asking)) {
+            p.look(emptyList(), on)
+            assertEquals("nobody knows yet", SetPage.End.Open, p.end())
+            assertTrue(p.busy)
+        }
+        for (not in listOf(Fate.Refused, Fate.Unknown)) {
+            p.look(emptyList(), not)
+            assertEquals("the words stay", SetPage.End.Lost, p.end())
+        }
+        p.look(emptyList(), Fate.In)
         assertEquals(SetPage.End.Done, p.end())
-        p.look(listOf(half))
+        p.look(listOf(half), Fate.Begun)
         assertEquals("its words were a question: the card says so", SetPage.End.Done, p.end())
+    }
+
+    /** Turned, or left and opened again, while the answer is on its way: the new page has the words, and still knows. */
+    @Test fun aPageMadeAnewKnowsThatItsAnswerWentIn() {
+        val p = page(half)
+        p.set(0, typed("The one by the wall"))
+        val on = half.copy(status = "answering")
+        val turned = SetPage("q1", p.keep()).apply { look(listOf(on), Fate.Sending) }
+        assertEquals("The one by the wall", turned.drafts[0]!!.other)
+        assertTrue(turned.busy)
+        turned.look(listOf(half.copy(status = "answered")), Fate.In)
+        assertEquals("not: it wasn't sent", SetPage.End.Done, turned.end())
+        turned.look(emptyList(), Fate.In)
+        assertEquals(SetPage.End.Done, turned.end())
+    }
+
+    /** Over, and asked once more while the page still stands there. */
+    @Test fun askedAgainWhatStandsThereIsReadFirst() {
+        val p = page(whole.copy(replaces = null))
+        p.set(0, TabDraft(setOf(1), touched = true))
+        p.set(1, typed("Bark"))
         p.look(emptyList())
-        p.mine = false
-        assertEquals("it was refused", SetPage.End.Lost, p.end())
+        p.look(listOf(whole.copy(replaces = null)))
+        assertTrue(p.drafts[0]!!.picks.isEmpty())
+        assertEquals("Bark", p.drafts[1]!!.other)
+        assertEquals(setOf(0, 1), p.unread)
+        assertEquals("the same, once more", setOf(0, 1), p.again)
+        p.read(1)
+        assertEquals("the notice stays", setOf(0, 1), p.again)
+        // Another question isn't "asked again".
+        val q = page(half)
+        q.set(1, typed("Bark"))
+        q.look(listOf(whole))
+        assertEquals(setOf(1), q.unread)
+        assertTrue(q.again.isEmpty())
+    }
+
+    /** The set changed between, twice, or the phone was turned: a pick is gone with the first change, and the question is still not read. */
+    @Test fun aChangeUnderAPickStaysToBeRead() {
+        val p = page(whole.copy(replaces = null))
+        p.set(1, TabDraft(setOf(0), touched = true))
+        val other = whole.copy(id = "q3", replaces = "q2", tabs = listOf(beds, tab("Paths", "Who does the paths?", "Me", "The neighbours")))
+        p.look(listOf(other))
+        assertEquals(setOf(1), p.unread)
+        val turned = SetPage("q3", p.keep()).apply { look(listOf(other)) }
+        assertEquals("turned", setOf(1), turned.unread)
+        val third = other.copy(id = "q4", replaces = "q3", tabs = listOf(beds, tab("Paths", "Who pays for the paths?", "Me", "The neighbours")))
+        p.look(listOf(third))
+        assertEquals("changed again", setOf(1), p.unread)
+        assertEquals(setOf(1), p.changed)
+    }
+
+    /** The set went on under a third id, and the page never saw the second. */
+    @Test fun thePageGoesOnAsWhatTheSetIsNow() {
+        val p = page(half)
+        p.set(0, typed("The one by the wall"))
+        p.look(listOf(whole.copy(id = "q3", replaces = "q2")), now = "q3")
+        assertEquals("q3", p.id)
+        assertEquals("The one by the wall", p.drafts[0]!!.other)
+        assertEquals(SetPage.End.Open, p.end())
+    }
+
+    @Test fun filesAreThereAgainToo() {
+        val p = page(half)
+        val plan = FilePart("plan.pdf", "application/pdf", ByteArray(1))
+        p.set(0, TabDraft(files = listOf(plan), touched = true))
+        assertEquals(listOf(plan), SetPage("q1", p.keep()).apply { look(listOf(half)) }.drafts[0]!!.files)
     }
 
     @Test fun oneOfTheTowersAnswersIsNotTheirWords() {

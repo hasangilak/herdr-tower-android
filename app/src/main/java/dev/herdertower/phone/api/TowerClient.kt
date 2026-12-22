@@ -622,14 +622,17 @@ class TowerClient(
             return null
         }
 
+        /** (OkHttp sends a request again when a connection breaks under it: the tries before this one count too.) */
+        private fun neverSent(e: IOException): Boolean = (e.suppressedExceptions + e).all { it is ConnectException || it is NoRouteToHostException || it is UnknownHostException }
+
         /** Network failures in words a person understands; a changed certificate stays recognisable. */
         fun translate(e: IOException): IOException {
             mismatchIn(e)?.let { return SSLMismatch(it) }
             return when (e) {
                 is TowerApiException, is UnreachableException, is SSLMismatch -> e
                 is SocketTimeoutException -> UnreachableException("The tower didn't answer in time.", e)
-                is ConnectException, is NoRouteToHostException -> UnreachableException("The Mac is out of reach.", e)
-                is UnknownHostException -> UnreachableException("Unknown address.", e)
+                is ConnectException, is NoRouteToHostException -> UnreachableException("The Mac is out of reach.", e, neverSent(e))
+                is UnknownHostException -> UnreachableException("Unknown address.", e, neverSent(e))
                 is SSLException -> UnreachableException("Secure connection failed: ${e.message}", e)
                 else -> UnreachableException(e.message ?: "Connection failed.", e)
             }

@@ -260,7 +260,7 @@ class DecisionNotices internal constructor(
                 try {
                     // A receiver has about ten seconds.
                     withTimeoutOrNull(9_000) { session.answerFromNotice(id, label, shownMs) }
-                        ?: session.noticeFailed(id, "the Mac didn't answer in time")
+                        ?: session.noticeFailed(id, TowerSession.UNSURE)
                 } finally {
                     pending.finish()
                 }
