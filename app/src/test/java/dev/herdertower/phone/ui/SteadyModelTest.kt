@@ -125,6 +125,25 @@ class SteadyModelTest {
         assertEquals("New answers ▾", SteadyModel.word(card.news, card.answer, short = false))
     }
 
+    /** The card with their question on it is open when the tower gives up handing it on. */
+    @Test fun thatNobodyGotTheirQuestionIsSaidOnTheOpenCard() {
+        val asked = AskedBack(1, "is it tested?", 10)
+        val waits = card.copy(askedBack = listOf(asked), again = DecisionBack("Waiting for the answer to it, asked", 10))
+        val marked = open(waits, waits.copy(askedBack = listOf(asked.copy(unreached = "no tower")), again = DecisionBack("Your question reached nobody", 10)))
+        assertEquals("the card stays as it is", waits, marked.shown)
+        assertTrue("and says it", marked.nobody)
+        assertFalse(marked.answer)
+        assertTrue("its answers are the same ones", marked.takes(card.options.first().label))
+        // A tower that says it by the time only: the card shows it at once, as before.
+        val timed = waits.copy(again = DecisionBack("Your question reached nobody", 40))
+        assertEquals(timed, open(waits, timed).shown)
+        assertFalse(open(waits, timed).nobody)
+        // An answer to another question of theirs is the better news.
+        val both = open(waits, waits.copy(askedBack = listOf(asked.copy(answer = "Yes.", answeredMs = 20), AskedBack(2, "who made it?", 15, unreached = "no tower")), again = DecisionBack("both", 20)))
+        assertTrue(both.answer)
+        assertFalse(both.nobody)
+    }
+
     @Test fun whatIsNewShowsWhenItIsAskedFor() {
         val now = card.copy(options = listOf(DecisionOption("Blue", pick = true)))
         val k = Keeping()

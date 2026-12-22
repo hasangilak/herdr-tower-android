@@ -187,10 +187,11 @@ private fun FaceOf(
     }
     val showLate = {
         // What the user asked stands on the face, not in the details, and so do other answers.
-        val read = steady.words && !answered
+        val told = answered || steady.nobody
+        val read = steady.words && !told
         other = steady.news == SteadyModel.News.Changed
         steady.showAll()
-        if (read || answered) late++
+        if (read || told) late++
         if (read) open = true
     }
     val big = LocalDensity.current.fontScale > 1.3f
@@ -238,7 +239,7 @@ private fun FaceOf(
                     }.semantics { heading() }, style = headStyle, color = tc.text,
                     maxLines = headLines, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
-                Exchange(d, onAnswer = showLate.takeIf { answered })
+                Exchange(d, onNews = showLate.takeIf { answered || steady.nobody }, nobody = steady.nobody)
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
                 if (d.kind == "merge") CompositionLocalProvider(LocalInText provides true) { MergeFace(d, host, known) { aboutCut = it } }
                 else if (face.summary.isNotEmpty()) Text(
@@ -487,17 +488,17 @@ private fun Minds(p: DecisionPr, broken: Boolean = true) {
 /**
  * How the card came back, right under the question: what the user asked on it
  * with its answer, or the tower's line while it waits. An answer that comes
- * while the card is open takes the line's own place ([onAnswer] shows it), so
- * nothing under it moves.
+ * while the card is open, or that [nobody] got the question, takes the line's
+ * own place ([onNews] shows it), so nothing under it moves.
  */
 @Composable
-private fun Exchange(d: Decision, onAnswer: (() -> Unit)?) {
+private fun Exchange(d: Decision, onNews: (() -> Unit)?, nobody: Boolean) {
     FaceModel.cameBack(d)?.let { line ->
         val style = MaterialTheme.typography.bodyMedium
-        if (onAnswer == null) Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.decisionInk)
-        else Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Show the answer", onClick = onAnswer)) {
+        if (onNews == null) Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.decisionInk)
+        else Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = if (nobody) "Show why" else "Show the answer", onClick = onNews)) {
             Text(line, Modifier.alpha(0f).clearAndSetSemantics {}, style = style)
-            Text("Your question is answered. Show it ▾", Modifier.matchParentSize().semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.live, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+            Text(if (nobody) "${AnswerLineModel.NOBODY}. Show why ▾" else "${AnswerLineModel.ANSWERED}. Show it ▾", Modifier.matchParentSize().semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = if (nobody) tc.decisionInk else tc.live, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
         }
     }
     FaceModel.shownExchange(d).forEach { Asked(it) }
@@ -507,7 +508,7 @@ private fun Exchange(d: Decision, onAnswer: (() -> Unit)?) {
 @Composable
 private fun Asked(a: AskedBack) = Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(DecisionNotices.asked(a), style = MaterialTheme.typography.bodyMedium, color = tc.muted)
-    Text(if (a.answered) DecisionNotices.says(a) else "No answer yet.", style = MaterialTheme.typography.bodyMedium, color = if (a.answered) tc.text else tc.muted, fontWeight = if (a.answered) FontWeight.Medium else null)
+    Text(if (a.answered) DecisionNotices.says(a) else if (a.nobody) "It reached nobody." else "No answer yet.", style = MaterialTheme.typography.bodyMedium, color = if (a.answered) tc.text else tc.muted, fontWeight = if (a.answered) FontWeight.Medium else null)
 }
 
 /** Everything the face leaves out, in sentences: what was cut there, who asks, why it is the user's, the risk, then the message or command whole. */

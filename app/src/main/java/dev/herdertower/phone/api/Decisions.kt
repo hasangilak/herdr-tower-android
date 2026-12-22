@@ -154,8 +154,15 @@ data class Decision(
     /** [again] says what became of a question of the user's on it: it asks what it asked before. */
     val againIsTheirQuestion: Boolean get() = again?.atMs?.let { at -> askedBack.any { it.atMs == at || it.answeredMs == at } } == true
 
-    /** A question of the user's on it that nobody got: the tower stopped trying to hand it on, and [again] says so. No answer comes by itself. */
-    val unheard: Boolean get() = again?.atMs != null && !againIsTheirQuestion && askedBack.any { !it.answered }
+    /**
+     * A question of the user's on it that nobody got: the tower stopped trying to hand it on. No answer comes by itself.
+     * The question says so itself; from a tower before that, only the time of [again] does, which is none of the question's own.
+     */
+    val unheard: Boolean get() = askedBack.any { it.nobody } || again?.atMs != null && !againIsTheirQuestion && askedBack.any { !it.answered }
+
+    /** The same for the question asked in [words]: of several on the card only that one, where the tower says which. */
+    fun unheard(words: String): Boolean =
+        if (askedBack.any { it.nobody }) askedBack.lastOrNull { it.words.trim() == words.trim() }?.nobody ?: true else unheard
 
     /** The answer to a question of the user's, when that is the last thing that happened to it. */
     val news: AskedBack? get() = again?.atMs?.let { at -> askedBack.filter { it.answered && it.answeredMs == at }.maxByOrNull { it.n } }
@@ -180,7 +187,9 @@ data class DecisionHold(
 /**
  * A question the user typed on a card ("is it tested?"): it settles nothing,
  * the tower answers it. [n]: its number on the card, from 1; [answer] "" while
- * it waits; [by] who answered (`the tower`, or a session's name).
+ * it waits; [by] who answered (`the tower`, or a session's name);
+ * [unreached] why no tower could be reached with it, only while that is so
+ * ("" also from a tower that doesn't say it here).
  */
 @Serializable
 data class AskedBack(
@@ -190,8 +199,12 @@ data class AskedBack(
     val answer: String = "",
     val by: String = "",
     @SerialName("answered_ms") val answeredMs: Long? = null,
+    val unreached: String = "",
 ) {
     val answered: Boolean get() = answer.isNotBlank()
+
+    /** Nobody has it, so no answer comes by itself. */
+    val nobody: Boolean get() = !answered && unreached.isNotBlank()
 }
 
 /**

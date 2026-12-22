@@ -332,7 +332,7 @@ fun MissionScreen(
             acts.values.filter { it.space == name && it.kind == "launch" && !it.undone && it.undo.possible }.maxByOrNull { it.atMs }?.let { ActCard(it, session) }
 
             val later = if (new) emptyList() else DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value, name)
-            if (done != null && !new && later.none { it.target == done.decision.id }) AnsweredRow(done, DecisionModel.went(done, decisions), told = done.asked && decisions.any { it.id == done.decision.id && it.news != null })
+            if (done != null && !new && later.none { it.target == done.decision.id }) AnsweredRow(done, DecisionModel.went(done, decisions), heard = AnswerLineModel.heardOf(done, decisions))
             later.forEach { w -> key(w.target) { WaitsRow(w, host) {} } }
             if (!new) decisions.forEachIndexed { i, d ->
                 if (d.yours) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false, tag = if (i == 0 && decisions.count { it.open } > 1) "Next" else null)

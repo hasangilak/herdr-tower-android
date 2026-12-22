@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -1286,22 +1287,24 @@ private fun Sending(sending: Boolean, inButton: Boolean, answers: @Composable ()
  * ([onOpen]), where that isn't on screen already.
  */
 @Composable
-fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, /** The answer to what they asked is on its card. */ told: Boolean = false, onOpen: (() -> Unit)? = null) {
+fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, /** What became of the question they asked on it, once that is known. */ heard: AnswerLineModel.Heard = AnswerLineModel.Heard.Waits, onOpen: (() -> Unit)? = null) {
     val failed = went == DecisionModel.Went.Failed
+    val told = heard != AnswerLineModel.Heard.Waits
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card)
             .then(if ((failed && !a.onHold || told) && onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open this decision", onClick = onOpen) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when (went) {
+        if (heard == AnswerLineModel.Heard.Nobody) Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text)
+        else when (went) {
             DecisionModel.Went.Reading, DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
             DecisionModel.Went.In, DecisionModel.Went.Asked -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             DecisionModel.Went.Failed -> Icon(Icons.Filled.ErrorOutline, null, Modifier.size(18.dp), tint = tc.failed)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(if (told) "Your question is answered" else DecisionModel.wentLine(a, went), style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(when (heard) { AnswerLineModel.Heard.Answered -> AnswerLineModel.ANSWERED; AnswerLineModel.Heard.Nobody -> AnswerLineModel.NOBODY; else -> DecisionModel.wentLine(a, went) }, style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(a.decision.title, style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

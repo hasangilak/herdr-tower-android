@@ -65,6 +65,9 @@ object SteadyModel {
     /** The user's question on the card has its answer since the card shows it: more than [shown] does. */
     fun answered(shown: Decision, now: Decision): Boolean = now.askedBack.count { it.answered } > shown.askedBack.count { it.answered }
 
+    /** A question of theirs reached nobody since the card shows it, by the question's own mark. */
+    fun nobody(shown: Decision, now: Decision): Boolean = now.askedBack.any { a -> a.nobody && shown.askedBack.none { it.n == a.n && it.nobody } }
+
     /** What an answer on this card answers: when any of it changes, the finger was meant for something else. */
     fun asks(d: Decision, known: Map<String, dev.herdertower.phone.api.Pr>, set: String?): Any =
         listOf(d.id, d.title, d.again?.atMs, d.scores?.high == true, d.detail, d.full, set, d.prs.map { p -> known[p.key]?.let(PrModel::mergePrint) ?: p.checks })
@@ -98,6 +101,8 @@ class Steady(
     val more: Boolean get() = news != SteadyModel.News.None
     /** The answer to the user's question on it is among the news. */
     val answer: Boolean = SteadyModel.answered(shown, now)
+    /** That a question of theirs reached nobody is, and no answer to another one. */
+    val nobody: Boolean = !answer && SteadyModel.nobody(shown, now)
     /** There are words among them, not only other answers: they are read in the details. */
     val words: Boolean = shown.copy(options = now.options, pick = now.pick) != now
 

@@ -216,7 +216,10 @@ fun OpenQueue(
                                 }
                             }
                         }
-                        val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, asked?.takeIf { it.news != null || it.unheard }?.again?.atMs)
+                        val heard = asked?.let { AnswerLineModel.heard(it, done!!) }
+                        // (That nobody got it has no time of its own: the card's line keeps the question's. It counts from when it is seen here.)
+                        val heardAt = rememberSaveable(asked?.id, heard) { System.currentTimeMillis() }
+                        val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, if (heard == AnswerLineModel.Heard.Nobody) heardAt else asked?.takeIf { it.news != null }?.again?.atMs)
                         val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
                         // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does (what a command did is said for a moment, with its Undo).
                         val risky = LocalDensity.current.fontScale > 1.3f && focus?.let { FaceModel.warning(it, LocalImpact.current) } != null
@@ -418,8 +421,9 @@ private fun WaitingRow(d: Decision, now: Long, showSpace: Boolean = true, onClic
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(head, style = MaterialTheme.typography.bodyLarge, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        // The user asked something on it: that the answer is there is what they look for.
-        if (d.news != null) Text("Your question is answered", style = MaterialTheme.typography.bodySmall, color = tc.live, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The user asked something on it: that the answer is there, or that none will come, is what they look for.
+        if (d.news != null) Text(AnswerLineModel.ANSWERED, style = MaterialTheme.typography.bodySmall, color = tc.live, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else if (d.askedBack.any { it.nobody }) Text(AnswerLineModel.NOBODY, style = MaterialTheme.typography.bodySmall, color = tc.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         else Text(FaceModel.line(d, now, showSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

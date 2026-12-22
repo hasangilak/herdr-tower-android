@@ -52,6 +52,19 @@ class DecisionsTest {
         assertTrue(DecisionsApi.failing(Decision(kind = "merge", prs = listOf(pr.copy(checks = "pass")))))
     }
 
+    @Test fun aQuestionThatReachedNobodyIsReadWithAndWithoutItsMark() {
+        fun card(mark: String) = TowerJson.decodeFromString(Decision.serializer(), """{"id":"d1","kind":"question","title":"Ship it?","again":{"why":"line","at_ms":10},
+            "asked_back":[{"n":1,"words":"is it tested?","at_ms":10,"answer":"","by":"","answered_ms":null$mark}]}""")
+        val marked = card(""","unreached":"The tower isn't running"""")
+        assertTrue(marked.unheard)
+        assertEquals("The tower isn't running", marked.askedBack.single().unreached)
+        for (none in listOf("", ""","unreached":""""", ""","unreached":null""")) {
+            assertFalse("none: $none", card(none).askedBack.single().nobody)
+            assertFalse("its line has the question's own time: it waits", card(none).unheard)
+            assertTrue("a tower before that: another time", card(none).copy(again = DecisionBack("line", 40)).unheard)
+        }
+    }
+
     @Test fun aMutedSpacesDecisionIsLeftOutOfTheMainQueue() {
         val all = listOf(Decision(id = "a"), Decision(id = "b", muted = true), Decision(id = "c", state = "answering"))
         assertEquals(listOf("a", "c"), DecisionsApi.main(all).map { it.id })

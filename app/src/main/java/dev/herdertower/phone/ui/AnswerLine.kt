@@ -85,12 +85,32 @@ object AnswerLineModel {
         else -> "Answered: ${words(a.answer)}"
     }
 
-    /** What became of the question [a] on [d]. [large]: with very large letters only a few words fit beside "Open". */
-    fun asked(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere, large: Boolean = false): String = when {
-        d.news != null -> if (large) "Answer ready" else "Your question is answered"
-        d.unheard -> if (large) "Nobody got it" else "Your question reached nobody"
-        else -> done(a, DecisionModel.Went.Asked)
+    /** What became of a question typed on a card. */
+    enum class Heard { /** Its answer comes on the card. */ Waits, Answered, /** No answer comes by itself. */ Nobody }
+
+    /** What became of the question [a] on [d]. Another one there can have its answer while this one reached nobody. */
+    fun heard(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere): Heard = when {
+        d.askedBack.lastOrNull { it.words.trim() == a.answer.trim() }?.nobody == true -> Heard.Nobody
+        d.news != null -> Heard.Answered
+        d.unheard(a.answer) -> Heard.Nobody
+        else -> Heard.Waits
     }
+
+    /** The same for the last answer, by the cards that are there: only its question's own mark counts, or that its answer came. */
+    fun heardOf(a: TowerSession.AnsweredHere, all: List<dev.herdertower.phone.api.Decision>): Heard {
+        val d = all.firstOrNull { a.asked && it.id == a.decision.id } ?: return Heard.Waits
+        return heard(d, a).takeIf { it != Heard.Nobody || d.askedBack.any { q -> q.nobody } } ?: Heard.Waits
+    }
+
+    /** That in words. [large]: with very large letters only a few words fit beside "Open". */
+    fun asked(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere, large: Boolean = false): String = when (heard(d, a)) {
+        Heard.Answered -> if (large) "Answer ready" else ANSWERED
+        Heard.Nobody -> if (large) "Nobody got it" else NOBODY
+        Heard.Waits -> done(a, DecisionModel.Went.Asked)
+    }
+
+    const val ANSWERED = "Your question is answered"
+    const val NOBODY = "Your question reached nobody"
 
     /** What the row of words says that never went in: to which question. */
     fun unsent(u: TowerSession.Unsent): String = "Your answer wasn't sent" + u.title.trim().ifEmpty { null }?.let { ": $it" }.orEmpty()
@@ -147,13 +167,14 @@ fun WrongLine(d: dev.herdertower.phone.api.Decision, onOpen: () -> Unit) = Line(
 
 /** What the user asked on a card that isn't open now ([d]): that it was taken for a question, then that its answer is there, or that nobody got it. */
 @Composable
-fun AskedLine(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere, onOpen: () -> Unit) = Line(
-    lead = {
-        val over = d.news != null || d.unheard
-        Icon(if (over) Icons.Filled.Info else Icons.Filled.Check, null, Modifier.size(18.dp), tint = if (d.news != null) tc.live else if (over) tc.text else tc.ok)
-    },
-    text = AnswerLineModel.asked(d, a, large = LocalDensity.current.fontScale > 1.3f), about = if (d.news != null || d.unheard) FaceModel.face(d).head else "The answer comes on its card",
-) { LineButton("Open", d.id, "Open its card", onClick = onOpen) }
+fun AskedLine(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere, onOpen: () -> Unit) {
+    val heard = AnswerLineModel.heard(d, a)
+    val waits = heard == AnswerLineModel.Heard.Waits
+    Line(
+        lead = { Icon(if (waits) Icons.Filled.Check else Icons.Filled.Info, null, Modifier.size(18.dp), tint = if (waits) tc.ok else if (heard == AnswerLineModel.Heard.Answered) tc.live else tc.text) },
+        text = AnswerLineModel.asked(d, a, large = LocalDensity.current.fontScale > 1.3f), about = if (waits) "The answer comes on its card" else FaceModel.face(d).head,
+    ) { LineButton("Open", d.id, "Open its card", onClick = onOpen) }
+}
 
 /**
  * What a command did, where only one line has room for it: the thing that was
