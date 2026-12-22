@@ -23,7 +23,7 @@ object SteadyModel {
 
     /** [now] with the words the card had: its state, its error and its PRs' checks are always the ones of now. */
     fun keep(shown: Decision, now: Decision): Decision = now.copy(
-        again = shown.again, askedBack = shown.askedBack, titleFull = shown.titleFull, summary = shown.summary, detail = shown.detail, full = shown.full, scores = shown.scores,
+        title = shown.title, titleFull = shown.titleFull, asked = shown.asked, again = shown.again, askedBack = shown.askedBack, summary = shown.summary, detail = shown.detail, full = shown.full, scores = shown.scores,
         options = now.options.mapIndexed { i, o -> o.copy(why = shown.options.getOrNull(i)?.why ?: o.why) },
         prs = now.prs.mapIndexed { i, p -> shown.prs.getOrNull(i)?.let { p.copy(title = it.title, summary = it.summary, body = it.body) } ?: p },
     )

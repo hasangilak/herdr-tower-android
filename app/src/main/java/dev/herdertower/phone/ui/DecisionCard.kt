@@ -251,8 +251,8 @@ object DecisionModel {
         return word to tone
     }
 
-    /** The question as the card's headline: never one cut short ("…"), which is shown as it was asked. */
-    fun headline(d: Decision): String = if (d.title.endsWith("…")) d.titleFull?.takeIf { it.isNotBlank() } ?: d.title else d.title
+    /** The question as the card's headline: never one cut short ("…"), which is shown as it was asked; unless that stands right under it already ([Decision.asked]). */
+    fun headline(d: Decision): String = if (d.title.endsWith("…") && d.asked.isNullOrBlank()) d.titleFull?.takeIf { it.isNotBlank() } ?: d.title else d.title
 
     /** Its text is a command or a plan the user approves: shown word for word, not as prose (a command only on request, once the tower says what it does: `summary`). */
     fun verbatim(d: Decision): Boolean = d.kind == "permission" || d.kind == "blocked" || dev.herdertower.phone.api.PlansApi.isRevisionCard(d)
@@ -266,7 +266,7 @@ object DecisionModel {
     fun unshown(d: Decision): String? {
         if (d.summary.isBlank()) return null
         if (verbatim(d)) return d.full.trim().ifEmpty { null }
-        val asked = d.titleFull?.trim().orEmpty().takeIf { it.isNotEmpty() && it != headline(d).trim() }
+        val asked = d.titleFull?.trim().orEmpty().takeIf { it.isNotEmpty() && it != headline(d).trim() && it !in d.summary }
         return listOfNotNull(asked, d.full.trim().ifEmpty { null }).joinToString("\n\n").ifEmpty { null }
     }
 

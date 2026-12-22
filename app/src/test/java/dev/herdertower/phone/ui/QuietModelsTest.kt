@@ -742,6 +742,19 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertNull("an older tower", DecisionModel.unshown(Decision(kind = "question", title = "Ship it?", detail = "The flag is in.")))
     }
 
+    /** A tower that puts the first words right under the headline: they aren't the headline too, nor in Details again. */
+    @Test fun aQuestionWithItsFirstWordsUnderItStandsThereOnce() {
+        val asked = "May I open the release PR from dev into main now, carrying the switch and two more changes, leaving the merge to you?"
+        val d = Decision(kind = "question", title = "May I open the release PR from dev into main now, carrying…", titleFull = asked, asked = asked, summary = "As asked: $asked\nIt carries one switch, still off.", full = "Dev is **ahead**.")
+        assertEquals(d.title, DecisionModel.headline(d))
+        assertEquals("As asked: $asked\nIt carries one switch, still off.", FaceModel.face(d).summary)
+        assertEquals("Dev is **ahead**.", DecisionModel.unshown(d))
+        val short = d.copy(title = "Open the release PR now?")
+        assertEquals("Open the release PR now?", DecisionModel.headline(short))
+        assertEquals("Dev is **ahead**.", DecisionModel.unshown(short))
+        assertEquals("the title says just that, cut", asked, DecisionModel.headline(d.copy(asked = "")))
+    }
+
     @Test fun aCommandIsToldInWordsAndShownOnRequest() {
         val bare = Decision(kind = "permission", title = "Allow: Clear the build?", titleFull = "Allow: Clear the build?", detail = "rm -rf build", full = "rm -rf build")
         assertTrue(DecisionModel.verbatim(bare))

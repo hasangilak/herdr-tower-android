@@ -79,6 +79,17 @@ object FaceModel {
         return "Not in this merge: ${why.trimEnd('.')}"
     }
 
+    /**
+     * An answer's reason in two: what the answer was called first, or what it
+     * is in other words, when the tower gave it new ones ("First called: (b)":
+     * its first line, never cut, on every answer), and why.
+     */
+    fun reason(why: String): Pair<String, String> {
+        val first = why.trim().substringBefore('\n').trim()
+        return if (OTHER_WORDS.any(first::startsWith)) first to why.trim().substringAfter('\n', "").trim() else "" to why.trim()
+    }
+    private val OTHER_WORDS = listOf("First called: ", "In other words: ")
+
     /** Why the tower picks it, without saying again that it does: the one filled answer is its pick. */
     fun pickWhy(why: String): String = why.trim().removePrefix("the tower's pick").removePrefix("The tower's pick").trimStart(':', '.', ',', ' ').replaceFirstChar { it.uppercase() }
 

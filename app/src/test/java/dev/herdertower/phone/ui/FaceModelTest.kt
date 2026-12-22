@@ -264,4 +264,11 @@ class FaceModelTest {
         assertEquals("opened from its notification before it is on the list", "b", DecisionModel.stillPicked("b", stood = "a", now = "a"))
         assertEquals("b", DecisionModel.stillPicked("b", stood = "b", now = "b"))
     }
+
+    @Test fun whatAnAnswerWasCalledFirstIsALineOfItsOwn() {
+        assertEquals("First called: (b)" to "the tests pass", FaceModel.reason("First called: (b)\nthe tests pass"))
+        assertEquals("In other words: Prices first" to "", FaceModel.reason("In other words: Prices first"))
+        assertEquals("a reason in two lines is just that", "" to "the tests pass\nand it is smaller", FaceModel.reason("the tests pass\nand it is smaller"))
+        assertEquals("" to "", FaceModel.reason(""))
+    }
 }

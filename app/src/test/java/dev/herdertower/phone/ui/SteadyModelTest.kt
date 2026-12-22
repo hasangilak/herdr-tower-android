@@ -23,6 +23,16 @@ class SteadyModelTest {
         assertEquals("and its answers are the same ones", SteadyModel.asks(card, emptyMap(), null), SteadyModel.asks(SteadyModel.keep(card, now), emptyMap(), null))
     }
 
+    /** A long question gets a short headline a few seconds after it came up: not under the user's finger. */
+    @Test fun aShorterHeadlineWaitsToo() {
+        val asked = "May I open the release PR from dev into main now, carrying the switch and two more changes?"
+        val long = card.copy(title = "May I open the release PR from dev into main now, carrying…", titleFull = asked)
+        val now = long.copy(title = "Open the release PR now?", asked = asked, summary = "As asked: $asked\nIt carries one switch.")
+        assertFalse(SteadyModel.asksAnew(long, now))
+        assertEquals(long, SteadyModel.keep(long, now))
+        assertEquals("its headline is what it was", asked, DecisionModel.headline(SteadyModel.keep(long, now)))
+    }
+
     @Test fun whatIsTrueNowIsNeverHeldBack() {
         val now = card.copy(summary = "Late", error = "the dialog moved on", state = "answering")
         val shown = SteadyModel.keep(card, now)

@@ -81,6 +81,8 @@ data class Decision(
     val title: String = "",
     /** The whole title, as asked (a tower from 24c1c47 on; null before). */
     @SerialName("title_full") val titleFull: String? = null,
+    /** What was asked first, word for word, when [title] says it in other words or only its beginning ("": it says just that; null: a tower that doesn't tell). [summary] starts with it. */
+    val asked: String? = null,
     val why: String = "",
     val options: List<DecisionOption> = emptyList(),
     /** The tower's pick: an option's label. */
