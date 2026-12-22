@@ -125,7 +125,8 @@ fun OpenCard(
     // A short screen: a smaller headline and a reason of one line, so a line or two of what it is about still show above the answers.
     val short = room < SHORT
     val shape = RoundedCornerShape(22.dp)
-    // How far down the question reaches: that much always stays above the answers.
+    val warning = FaceModel.warning(d)
+    // How far down the question reaches, and what can go wrong under it: that much always stays above the answers.
     var asked by remember(d.id) { mutableIntStateOf(0) }
     BoxWithConstraints(modifier) {
         // On its side the phone has width and no height: the words left, the answers right, both always in view.
@@ -146,11 +147,11 @@ fun OpenCard(
                     CardMenu(d, host, onQuestion, onSession)
                 }
                 Text(
-                    face.head, Modifier.onPlaced { asked = it.positionInParent().y.toInt() + it.size.height }.semantics { heading() }, style = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }, color = tc.text,
+                    face.head, Modifier.onPlaced { if (warning == null) asked = it.positionInParent().y.toInt() + it.size.height }.semantics { heading() }, style = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }, color = tc.text,
                     fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
-                // What can go wrong stands above the answers, not behind Details.
-                FaceModel.warning(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk, fontWeight = FontWeight.Medium) }
+                // What can go wrong stands above the answers, not behind Details; in red, for every card here needs the user and is amber.
+                warning?.let { Text(it, Modifier.onPlaced { at -> asked = at.positionInParent().y.toInt() + at.size.height }, style = MaterialTheme.typography.bodyMedium, color = tc.failed, fontWeight = FontWeight.Medium) }
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
                 if (d.kind == "merge") MergeFace(d, host, known) { aboutCut = it }
                 else if (face.summary.isNotEmpty()) Text(
@@ -159,7 +160,10 @@ fun OpenCard(
                     style = if (face.code) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
                     color = if (face.code) tc.screenText else tc.text, maxLines = if (face.code) COMMAND_LINES else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis, onTextLayout = { aboutCut = it.hasVisualOverflow },
                 )
-                if (!open && (aboutCut || FaceModel.more(d, face) != null)) Text(if (face.code) "It goes on: Details has all of it." else "There is more in Details.", style = MaterialTheme.typography.bodySmall, color = tc.muted)
+                if (!open && (aboutCut || FaceModel.more(d, face) != null)) Box(
+                    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Show all of it") { open = true },
+                    contentAlignment = Alignment.CenterStart,
+                ) { Text(if (face.code) "The command goes on. Show all of it ▾" else "There is more. Show all of it ▾", style = MaterialTheme.typography.bodyMedium, color = tc.accentHi, fontWeight = FontWeight.Medium) }
                 d.error?.let { Notice("It didn't go in: $it", Icons.Filled.ErrorOutline) }
                 if (open) Column(Modifier.onPlaced { detailsAt = it.positionInParent().y.toInt() }.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     HorizontalDivider(color = tc.edge)
@@ -279,10 +283,10 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
 private fun Notice(text: String, icon: ImageVector) {
     val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(tc.screen).border(1.dp, tc.failed, shape).padding(horizontal = 10.dp, vertical = 8.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        Modifier.fillMaxWidth().clip(shape).background(tc.screen).border(1.dp, tc.failedOnScreen, shape).padding(horizontal = 10.dp, vertical = 8.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(18.dp), tint = tc.failed)
+        Icon(icon, null, Modifier.size(18.dp), tint = tc.failedOnScreen)
         Spacer(Modifier.width(8.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = tc.screenText)
     }

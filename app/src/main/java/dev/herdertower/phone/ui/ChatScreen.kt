@@ -225,7 +225,7 @@ fun ChatScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
-                    .background(if (tc.dark) Color(0xFF120B08).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f))
+                    .background(if (tc.calm) tc.field else if (tc.dark) Color(0xFF120B08).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f))
                     .border(1.dp, tc.edge, RoundedCornerShape(28.dp))
                     .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             ) {

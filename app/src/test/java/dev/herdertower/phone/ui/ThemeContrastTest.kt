@@ -28,12 +28,12 @@ class ThemeContrastTest {
             }
         }
         val open = t.card.copy(alpha = (t.card.alpha * 1.7f).coerceAtMost(1f))
-        val sheets = if (t.dark) listOf(0xFF1A1310, 0xFF16100D, 0xFF2C221D, 0xFF17110E) else listOf(0xFFFFF9F3, 0xFFFFF7EF, 0xFFF2E1D1, 0xFFFFF8F1)
+        val sheets = listOf(t.sheet, t.field, if (t.dark) CALM_RAISED_DARK else CALM_RAISED_LIGHT)
         return bare +
             bare.map { (n, g) -> "a card on $n" to t.card.compositeOver(g) } +
             bare.map { (n, g) -> "the open card on $n" to open.compositeOver(g) } +
             bare.map { (n, g) -> "an answer on $n" to t.text.copy(alpha = 0.06f).compositeOver(open.compositeOver(g)) } +
-            sheets.mapIndexed { i, c -> "sheet $i" to Color(c) }
+            sheets.mapIndexed { i, c -> "sheet $i" to c }
     }
 
     private fun check(name: String, t: TowerColors) {
@@ -44,13 +44,18 @@ class ThemeContrastTest {
         val low = inks.flatMap { (i, ink) -> grounds(t).mapNotNull { (g, ground) -> ratio(ink, ground).takeIf { it < 4.5f }?.let { "$name: $i on $g is only %.2f:1".format(it) } } }
         assertTrue(low.joinToString("\n"), low.isEmpty())
         // Words on a filled button or badge.
-        val fills = mapOf("decision" to (t.onDecision to t.decision), "badge" to (t.onBadge to t.badge), "talk" to (t.onTalk to t.talk), "live" to (t.onLive to t.live), "failed" to (t.onFailed to t.failed), "merge" to (t.bgTop to t.text), "hearing" to (t.onHearing to t.hearing))
+        val fills = mapOf("decision" to (t.onDecision to t.decision), "badge" to (t.onBadge to t.badge), "talk" to (t.onTalk to t.talk), "live" to (t.onLive to t.live), "failed" to (t.onFailed to t.failed), "merge" to (t.bgTop to t.text), "hearing" to (t.onHearing to t.hearing), "idle" to (t.onIdle to t.idle), "accent" to (t.onAccent to t.accent), "bubble" to (t.onBubble to t.bubbleTop), "code" to (t.screenText to t.screen), "an error" to (t.failedOnScreen to t.screen))
         fills.forEach { (n, p) -> assertTrue("$name: words on $n are only ${ratio(p.first, p.second)}:1", ratio(p.first, p.second) >= 4.5f) }
     }
 
     @Test fun darkCanBeRead() = check("dark", CalmDark)
 
     @Test fun lightCanBeRead() = check("light", CalmLight)
+
+    /** On a card, as the design asks. */
+    @Test fun aCardIsReadEasily() = listOf(CalmDark, CalmLight).forEach { t ->
+        listOf(t.text, t.muted, t.faint, t.live, t.done, t.failed, t.decisionInk).forEach { assertTrue("$it on ${t.card} is only ${ratio(it, t.card)}:1", ratio(it, t.card) >= 6.0f) }
+    }
 
     @Test fun eachStatusHasItsOwnColour() = listOf(CalmDark, CalmLight).forEach { t ->
         assertTrue(listOf(t.decisionInk, t.live, t.done, t.failed).distinct().size == 4)

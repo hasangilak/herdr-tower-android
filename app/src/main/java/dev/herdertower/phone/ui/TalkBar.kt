@@ -154,7 +154,7 @@ fun TalkBar(
             val focus = remember { FocusRequester() }
             Column(
                 Modifier.weight(1f).clip(shape)
-                    .background(if (tc.dark) Color(0xFF120B08).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.86f))
+                    .background(if (tc.calm) tc.field else if (tc.dark) Color(0xFF120B08).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.86f))
                     .border(1.dp, tc.edge, shape)
                     // The whole pill starts typing, not only the line of words in it.
                     .clickable(interactionSource = null, indication = null) { focus.requestFocus() },
@@ -212,7 +212,7 @@ fun HoldToTalk(voice: VoiceController, target: TalkTarget, enabled: Boolean, com
         else -> tc.talk
     }
     val fg = when {
-        !enabled -> Color.White
+        !enabled -> tc.onIdle
         recording -> tc.onLive
         else -> tc.onTalk
     }

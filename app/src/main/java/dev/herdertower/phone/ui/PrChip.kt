@@ -251,7 +251,7 @@ private fun MergeButton(text: String, enabled: Boolean, prominent: Boolean, modi
         !enabled -> tc.faint
         danger -> tc.onFailed
         prominent -> tc.bgTop
-        else -> Color.White
+        else -> if (tc.calm) tc.onAccent else Color.White
     }
     Box(
         modifier.heightIn(min = 48.dp).widthIn(min = 96.dp).clip(CircleShape).background(bg)
@@ -371,7 +371,7 @@ fun MergeSheet(
     ModalBottomSheet(
         onDismissRequest = { if (step !is MergeStep.Merging) onDismiss() },
         sheetState = sheet,
-        containerColor = if (tc.dark) Color(0xFF17110E) else Color(0xFFFFF8F1),
+        containerColor = tc.sheet,
     ) {
         val shown: MergeConfirm? = MergeStep.shown(step)
         val p = shown?.pr?.takeIf { it.id.isNotBlank() } ?: pr

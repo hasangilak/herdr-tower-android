@@ -39,12 +39,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * The tower's warm look: copper light falling into black (dark), or a soft
- * peach into cream (light). [CalmDark] and [CalmLight] go with the new layout:
- * every text colour has at least 4.5:1 on every ground it can stand on
+ * The tower's look. [CalmDark] and [CalmLight] go with the new layout and are
+ * the Mac's: text stands on one plain ground or on a card, never on a glow; every text colour has at least 4.5:1 on every ground it can stand on
  * (`ThemeContrastTest`), and a status colour has one meaning: amber needs the
  * user, blue moves, green is done, red failed or destroys. [DarkTower] and
- * [LightTower] are the look before that ("As before").
+ * [LightTower] are the look before that ("As before"): copper light falling
+ * into black, or a soft peach into cream.
  */
 @Immutable
 data class TowerColors(
@@ -87,6 +87,10 @@ data class TowerColors(
     val onFailed: Color = Color.White,
     /** How strong the backdrop's glow is at its middle. */
     val glow: Float = if (dark) 0.42f else 0.30f,
+    /** Where the user types. */
+    val field: Color = if (dark) Color(0xFF120B08).copy(alpha = 0.82f) else Color.White.copy(alpha = 0.89f),
+    /** A sheet from below. */
+    val sheet: Color = if (dark) Color(0xFF17110E) else Color(0xFFFFF8F1),
     /** The new look, where each status colour has its one meaning. */
     val calm: Boolean = false,
 ) {
@@ -104,6 +108,10 @@ data class TowerColors(
     /** The button to press where nothing waits for the user ("New space", Send), and a switch that is on. */
     val main: Color get() = if (calm) talk else decision
     val onMain: Color get() = if (calm) onTalk else onDecision
+    /** Red on [screen], which is dark in both themes. */
+    val failedOnScreen: Color get() = if (calm) CalmDark.failed else failed
+    /** A button that can't be pressed now, on [idle]. */
+    val onIdle: Color get() = if (calm) bgBottom else Color.White
     /** Taking dictation. */
     val hearing: Color get() = if (calm) live else blocked
     val onHearing: Color get() = if (calm) onLive else Color.White
@@ -191,41 +199,86 @@ val LightTower = TowerColors(
     onLive = Color.White,
 )
 
+/** The night and the day of the shared design, value for value as on the Mac (its `src/orb/look.rs`). */
 val CalmDark = DarkTower.copy(
-    bgTop = Color(0xFF421A08),
-    bgMid = Color(0xFF2A1107),
-    glow = 0.10f,
-    muted = Color(0xFFFFF6EE).copy(alpha = 0.84f),
-    faint = Color(0xFFFFF6EE).copy(alpha = 0.76f),
-    card = Color.White.copy(alpha = 0.05f),
-    accentHi = Color(0xFFFFC494),
-    working = Color(0xFFA3DAFF),
-    live = Color(0xFFA3DAFF),
-    done = Color(0xFF9BEBB3),
-    blocked = Color(0xFFFFCF70),
-    failed = Color(0xFFFFB0BA),
-    onFailed = Color(0xFF3A0711),
-    idle = Color(0xFFD8CDC1),
+    bgTop = Color(0xFF19222F),
+    bgMid = Color(0xFF19222F),
+    bgBottom = Color(0xFF19222F),
+    glow = 0f,
+    text = Color(0xFFF3F6FB),
+    muted = Color(0xFFC0CBDA),
+    faint = Color(0xFFAAB7C9),
+    edge = Color(0xFFD9E6FF).copy(alpha = 0.17f),
+    card = Color(0xFF2A3341),
+    cardStrong = Color(0xFF2A3341),
+    reply = Color(0xFF2A3341),
+    field = Color(0xFF1D2A3C),
+    sheet = Color(0xFF212B39),
+    accent = Color(0xFFD3E0F5),
+    accentHi = Color(0xFFD3E0F5),
+    onAccent = Color(0xFF141D2B),
+    bubbleTop = Color(0xFF3A4C69),
+    bubbleBottom = Color(0xFF3A4C69),
+    onBubble = Color(0xFFF3F6FB),
+    working = Color(0xFF86C8FF),
+    live = Color(0xFF86C8FF),
+    onLive = Color(0xFF141D2B),
+    done = Color(0xFF7FDBA6),
+    blocked = Color(0xFFFFC861),
+    decision = Color(0xFFFFC861),
+    onDecision = Color(0xFF141D2B),
+    decisionInk = Color(0xFFFFC861),
+    failed = Color(0xFFFFA49D),
+    onFailed = Color(0xFF141D2B),
+    idle = Color(0xFFAAB7C9),
+    screen = Color(0xFF121A25),
+    screenText = Color(0xFFF3F6FB),
+    talk = Color(0xFFE6EDF8),
+    onTalk = Color(0xFF141D2B),
     calm = true,
 )
 
 val CalmLight = LightTower.copy(
-    bgTop = Color(0xFFF9D3AD),
-    bgMid = Color(0xFFFAE8D5),
-    glow = 0.14f,
-    muted = Color(0xFF553F31),
-    faint = Color(0xFF5F4938),
-    accent = Color(0xFF8C3C0D),
-    accentHi = Color(0xFF8C3C0D),
-    working = Color(0xFF07558F),
-    live = Color(0xFF07558F),
-    done = Color(0xFF1B5E33),
-    blocked = Color(0xFF6E3800),
-    decisionInk = Color(0xFF6E3800),
-    failed = Color(0xFF9A1535),
-    idle = Color(0xFF5F5248),
+    bgTop = Color(0xFFEBF0F3),
+    bgMid = Color(0xFFEBF0F3),
+    bgBottom = Color(0xFFEBF0F3),
+    glow = 0f,
+    text = Color(0xFF141D2B),
+    muted = Color(0xFF3B485B),
+    faint = Color(0xFF4B586B),
+    edge = Color(0xFF1A2A42).copy(alpha = 0.16f),
+    card = Color(0xFFFDFDFD),
+    cardStrong = Color(0xFFFDFDFD),
+    reply = Color(0xFFFDFDFD),
+    field = Color.White,
+    sheet = Color(0xFFFDFDFD),
+    accent = Color(0xFF274A7D),
+    accentHi = Color(0xFF274A7D),
+    onAccent = Color.White,
+    bubbleTop = Color(0xFF274A7D),
+    bubbleBottom = Color(0xFF274A7D),
+    onBubble = Color.White,
+    working = Color(0xFF0A559E),
+    live = Color(0xFF0A559E),
+    onLive = Color.White,
+    done = Color(0xFF17623A),
+    blocked = Color(0xFF7D4A00),
+    decision = Color(0xFFFFC861),
+    onDecision = Color(0xFF141D2B),
+    decisionInk = Color(0xFF7D4A00),
+    failed = Color(0xFFA8231B),
+    onFailed = Color.White,
+    idle = Color(0xFF4B586B),
+    screen = Color(0xFF141D2B),
+    screenText = Color(0xFFF3F6FB),
+    talk = Color(0xFF1D2330),
+    onTalk = Color.White,
     calm = true,
 )
+
+/** One step above a card: a chosen chip, a menu on a sheet. */
+val CALM_RAISED_DARK = Color(0xFF334055)
+val CALM_RAISED_LIGHT = Color(0xFFE3EAF1)
 
 val NAVY = Color(0xFF16233A) // text on the Mac's account hues
 
@@ -274,7 +327,31 @@ fun TowerTheme(mode: String = "system", calm: Boolean = false, content: @Composa
         reduce = animationsOff(context)
         onDispose { runCatching { context.contentResolver.unregisterContentObserver(watch) } }
     }
-    val scheme = if (dark) {
+    val scheme = if (calm && dark) {
+        darkColorScheme(
+            primary = t.accent, onPrimary = t.onAccent, secondary = t.accentHi, onSecondary = t.onAccent,
+            tertiary = t.working, error = t.failed, onError = t.onFailed,
+            background = t.bgBottom, onBackground = t.text,
+            surface = t.sheet, onSurface = t.text, surfaceVariant = t.card, onSurfaceVariant = t.muted,
+            surfaceContainerLowest = t.bgBottom, surfaceContainerLow = t.sheet, surfaceContainer = t.card,
+            surfaceContainerHigh = t.card, surfaceContainerHighest = CALM_RAISED_DARK,
+            outline = t.edge, outlineVariant = t.edge,
+            primaryContainer = t.bubbleTop, onPrimaryContainer = t.text,
+            secondaryContainer = CALM_RAISED_DARK, onSecondaryContainer = t.text,
+        )
+    } else if (calm) {
+        lightColorScheme(
+            primary = t.accent, onPrimary = t.onAccent, secondary = t.accentHi, onSecondary = t.onAccent,
+            tertiary = t.working, error = t.failed, onError = t.onFailed,
+            background = t.bgBottom, onBackground = t.text,
+            surface = t.sheet, onSurface = t.text, surfaceVariant = CALM_RAISED_LIGHT, onSurfaceVariant = t.muted,
+            surfaceContainerLowest = Color.White, surfaceContainerLow = t.sheet, surfaceContainer = t.sheet,
+            surfaceContainerHigh = t.sheet, surfaceContainerHighest = CALM_RAISED_LIGHT,
+            outline = Color(0xFF8B96A6), outlineVariant = t.edge,
+            primaryContainer = CALM_RAISED_LIGHT, onPrimaryContainer = t.text,
+            secondaryContainer = CALM_RAISED_LIGHT, onSecondaryContainer = t.text,
+        )
+    } else if (dark) {
         darkColorScheme(
             primary = t.accentHi, onPrimary = t.onAccent, secondary = t.accent, onSecondary = t.onAccent,
             tertiary = t.working, error = t.failed,

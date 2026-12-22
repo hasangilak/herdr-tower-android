@@ -162,7 +162,9 @@ fun OpenQueue(
                         val last = held.lastOrNull()
                         // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
                         val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
-                        if (!tight || last == null) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f))
+                        // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does.
+                        val risky = LocalDensity.current.fontScale > 1.3f && focus?.let(FaceModel::warning) != null
+                        if (!tight || (last == null && LocalLinkSays.current == null && !risky)) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f))
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
                                 feel(Feel.Back)
