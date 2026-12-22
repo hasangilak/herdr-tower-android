@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -54,6 +55,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -128,27 +130,26 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
         if (t !in latest.tabs.indices) return
         drafts = QuestionModel.withDefaults(latest, drafts) + (t to d)
     }
+    /** How long each question's answer had stood still when it was picked: the smallest of them goes with the set. */
+    var pressed by remember(id) { mutableStateOf(mapOf<Int, Long>()) }
     val steps = QuestionModel.steps(q)
     var stepSaved by rememberSaveable(id) { mutableStateOf(0) }
     // Kept within the set: it can change (fewer questions) while it's open.
     val step = QuestionModel.clampStep(q, stepSaved)
-    // "Submit" comes in where "Next" was: a quick tap meant for that one doesn't send answers nobody has read.
-    var turnedAt by remember(id) { mutableStateOf(0L) }
+    // ("Submit" comes in where "Next" was: a quick tap meant for that one doesn't send answers nobody has read, see [Still].)
     fun go(to: Int) {
         stepSaved = QuestionModel.clampStep(q, to)
-        turnedAt = android.os.SystemClock.uptimeMillis()
     }
     val reviewing = steps > 1 && step >= q.tabs.size
     val answers = QuestionModel.answers(q, effective)
     val busy = q.status == "answering"
     var heard by remember(id) { mutableStateOf<Pair<Int, String>?>(null) }
 
-    fun submit() {
-        if (android.os.SystemClock.uptimeMillis() - turnedAt < DecisionModel.TOOK_PLACE_MS) return
+    fun submit(shownMs: Long) {
         val a = answers ?: return
         scope.launch {
             if (!session.current()) return@launch snack(DecisionModel.OLD)
-            session.answerQuestion(q.id, a).onFailure { snack("Couldn't answer: ${TowerSession.describe(it)}") }
+            session.answerQuestion(q.id, a, minOf(shownMs, pressed.values.minOrNull() ?: shownMs)).onFailure { snack(DecisionModel.said("Couldn't answer", TowerSession.describe(it))) }
         }
     }
 
@@ -194,7 +195,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+    SaysAbove(q.id) { Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Box(Modifier.fillMaxWidth().padding(top = 12.dp, start = 16.dp, end = 8.dp, bottom = 4.dp)) {
             ClosePill(modifier = Modifier.align(Alignment.Center), onClick = onClose)
             if (!done) TextButton(onClick = {
@@ -221,13 +222,18 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
                 q.tabs.isEmpty() -> NoTabs(q) { onSession(q.session) }
                 else -> {
                     val t = step.coerceAtMost(q.tabs.lastIndex)
-                    TabPage(
+                    // The next question's answers stand where this one's stood: a second tap picks none of them.
+                    CompositionLocalProvider(LocalAsks provides (q.id to t)) { TabPage(
                         q, t, effective[t] ?: TabDraft(),
                         onDraft = { setDraft(t, it) },
+                        onPick = { d, ms ->
+                            pressed = pressed + (t to ms)
+                            setDraft(t, d)
+                        },
                         heard = heard?.takeIf { it.first == t }?.second,
                         listening = take != null, interpreting = interpreting,
                         onSay = { say(t) }, onFiles = { pickFiles.launch("*/*") },
-                    )
+                    ) }
                     if (steps == 1) answers?.firstOrNull()?.let { a -> Text("Your answer: " + a.choice.words(q.tabs.firstOrNull()), style = MaterialTheme.typography.bodyMedium, color = tc.muted) }
                 }
             }
@@ -237,16 +243,17 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
             }
             Spacer(Modifier.height(8.dp))
         }
+        NotSentAbove(Modifier.padding(horizontal = 20.dp))
         if (!done) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (step > 0) BigButton("Back", primary = false) { go(step - 1) }
             Spacer(Modifier.weight(1f))
             val last = steps == 1 || reviewing
             if (q.tabs.isNotEmpty()) {
-                if (last) BigButton(if (q.status == "failed") "Try again" else "Submit", enabled = answers != null && !busy) { submit() }
+                if (last) BigButton(if (q.status == "failed") "Try again" else "Submit", enabled = answers != null && !busy, sends = true) { submit(it) }
                 else BigButton(if (step == q.tabs.lastIndex) "Review" else "Next") { go(step + 1) }
             }
         }
-    }
+    } }
 }
 
 /** The steps as segments: each question, then the review; tap one to go there. */
@@ -280,15 +287,15 @@ private fun Progress(q: Question, step: Int, drafts: Map<Int, TabDraft>, onGo: (
 
 @Composable
 private fun TabPage(
-    q: Question, t: Int, d: TabDraft, onDraft: (TabDraft) -> Unit,
+    q: Question, t: Int, d: TabDraft, onDraft: (TabDraft) -> Unit, /** One that was tapped, and how long it had stood still. */ onPick: (TabDraft, Long) -> Unit,
     heard: String?, listening: Boolean, interpreting: Boolean, onSay: () -> Unit, onFiles: () -> Unit,
 ) {
     val tab = q.tabs[t]
     Text(tab.question.ifBlank { q.title }, style = MaterialTheme.typography.headlineSmall, color = tc.text)
     if (q.detail.isNotBlank()) {
         Text(
-            q.detail, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.screen).padding(12.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.screenText,
+            q.detail, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.codeOnGround).padding(12.dp).heightIn(max = 220.dp).nestedScroll(TextScroll).verticalScroll(rememberScrollState()),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.codeText,
         )
     }
     if (tab.multi) Text("Pick any number.", style = MaterialTheme.typography.bodySmall, color = tc.faint)
@@ -303,7 +310,7 @@ private fun TabPage(
         }
     } else recs.forEachIndexed { i, r ->
         RecommendationCard(r, recommended = i == 0, selected = QuestionModel.matches(tab, d, r)) {
-            onDraft(QuestionModel.draftOf(r.parsed, tab, touched = true, files = d.files))
+            onPick(QuestionModel.draftOf(r.parsed, tab, touched = true, files = d.files), it)
         }
     }
 
@@ -312,8 +319,9 @@ private fun TabPage(
         Column(Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, tc.edge, RoundedCornerShape(18.dp))) {
             tab.options.forEachIndexed { i, o ->
                 val on = i in d.picks
+                val still = rememberStill(o.label)
                 Row(
-                    Modifier.fillMaxWidth().clickable(role = if (tab.multi) Role.Checkbox else Role.RadioButton) { onDraft(QuestionModel.toggle(tab, d, i)) }
+                    Modifier.still(still).fillMaxWidth().clickable(role = if (tab.multi) Role.Checkbox else Role.RadioButton, onClick = still.tap { onPick(QuestionModel.toggle(tab, d, i), it) })
                         .background(if (on) tc.accent.copy(alpha = 0.12f) else Color.Transparent).padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -367,13 +375,14 @@ private fun TabPage(
 
 /** One of the tower's answers: big, one tap. The first is its pick. */
 @Composable
-private fun RecommendationCard(r: Recommendation, recommended: Boolean, selected: Boolean, onClick: () -> Unit) {
+private fun RecommendationCard(r: Recommendation, recommended: Boolean, selected: Boolean, onClick: (Long) -> Unit) {
+    val still = rememberStill(r.label)
     val shape = RoundedCornerShape(20.dp)
     Column(
-        Modifier.fillMaxWidth().clip(shape)
+        Modifier.still(still).fillMaxWidth().clip(shape)
             .background(if (selected) tc.accent.copy(alpha = if (tc.dark) 0.26f else 0.16f) else tc.card)
             .border(if (selected) 2.dp else 1.dp, if (selected) tc.accent else tc.edge, shape)
-            .clickable(role = Role.RadioButton, onClickLabel = "Answer ${r.label}", onClick = onClick)
+            .clickable(role = Role.RadioButton, onClickLabel = "Answer ${r.label}", onClick = still.tap(onClick))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -443,11 +452,12 @@ private fun Done() {
 }
 
 @Composable
-private fun BigButton(text: String, primary: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
+private fun BigButton(text: String, primary: Boolean = true, enabled: Boolean = true, /** It sends the answers: a press counts only when it stood still. */ sends: Boolean = false, onClick: (Long) -> Unit) {
+    val still = rememberStill(text, enabled)
     Box(
-        Modifier.heightIn(min = 52.dp).clip(CircleShape)
+        (if (sends) Modifier.still(still) else Modifier).heightIn(min = 52.dp).clip(CircleShape)
             .then(if (primary && enabled) Modifier.background(tc.accentBrush) else Modifier.border(1.dp, tc.edge, CircleShape))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = if (sends) still.tap(onClick) else ({ onClick(0) }))
             .padding(horizontal = 28.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {

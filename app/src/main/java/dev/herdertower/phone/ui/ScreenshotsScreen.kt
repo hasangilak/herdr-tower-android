@@ -225,7 +225,7 @@ fun PicViewer(shots: List<Pic>, start: Int, onClose: () -> Unit) {
                 .statusBarsPadding().padding(top = 12.dp, bottom = 20.dp),
         ) {
             Row(
-                Modifier.align(Alignment.Center).clip(CircleShape).background(Color(0xFF241A15)).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                Modifier.align(Alignment.Center).clip(CircleShape).background(if (tc.calm) CalmDark.card else Color(0xFF241A15)).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                     .clickable(role = Role.Button, onClick = onClose).padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -235,7 +235,7 @@ fun PicViewer(shots: List<Pic>, start: Int, onClose: () -> Unit) {
             }
             Text(
                 "${pager.currentPage + 1} / ${shots.size}",
-                Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).clip(CircleShape).background(Color(0xFF241A15)).padding(horizontal = 10.dp, vertical = 4.dp),
+                Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).clip(CircleShape).background(if (tc.calm) CalmDark.card else Color(0xFF241A15)).padding(horizontal = 10.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.labelMedium, color = Color.White,
             )
         }

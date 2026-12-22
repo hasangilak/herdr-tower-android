@@ -80,9 +80,9 @@ fun RoundIcon(icon: ImageVector, label: String, modifier: Modifier = Modifier, b
         ) { Icon(icon, null, Modifier.size(20.dp), tint = tc.text) }
         if (badge > 0) {
             Box(
-                Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape).background(tc.blocked),
+                Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape).background(tc.badge),
                 contentAlignment = Alignment.Center,
-            ) { Text(if (badge > 9) "9+" else "$badge", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold) }
+            ) { Text(if (badge > 9) "9+" else "$badge", style = MaterialTheme.typography.labelSmall, color = tc.onBadge, fontWeight = FontWeight.Bold) }
         }
     }
 }

@@ -61,7 +61,7 @@ fun MarkdownText(text: String, color: Color, modifier: Modifier = Modifier, styl
                     // A checklist's item: done, or still open.
                     else Icon(
                         if (b.done) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank, if (b.done) "Done" else "Not done",
-                        Modifier.padding(end = 6.dp, top = tick / 6).size(tick), tint = if (b.done) tc.live else color.copy(alpha = 0.6f),
+                        Modifier.padding(end = 6.dp, top = tick / 6).size(tick), tint = if (b.done) tc.ok else color.copy(alpha = 0.6f),
                     )
                     Text(annotate(b.runs, codeBg, link), style = style, color = color)
                 }

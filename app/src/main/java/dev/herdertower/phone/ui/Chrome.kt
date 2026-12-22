@@ -107,7 +107,7 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
         val reach = LocalReach.current
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             MuteOrb(30.dp, status = if (reach) "Tower, Mac in reach. " else "Tower, Mac out of reach. ")
-            Dot(if (reach) tc.working else tc.idle, size = 10.dp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).border(2.dp, tc.bgTop, CircleShape))
+            Dot(if (reach) tc.reach else tc.idle, size = 10.dp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).border(2.dp, tc.bgTop, CircleShape))
         }
         if (settings) HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
     }
@@ -130,7 +130,7 @@ fun SlimBar(title: String, amber: Boolean, rest: String) {
         val reach = LocalReach.current
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             MuteOrb(30.dp, status = if (reach) "Tower, Mac in reach. " else "Tower, Mac out of reach. ")
-            Dot(if (reach) tc.working else tc.idle, size = 10.dp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).border(2.dp, tc.bgTop, CircleShape))
+            Dot(if (reach) tc.reach else tc.idle, size = 10.dp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).border(2.dp, tc.bgTop, CircleShape))
         }
         HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
     }
@@ -192,7 +192,8 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
  * ([busy]) it turns, where it was tapped.
  */
 @Composable
-fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, busy: Boolean = false, onClick: (Long) -> Unit) {
+    val still = rememberStill(label to why, enabled)
     val shape = if (why.isBlank()) CircleShape else RoundedCornerShape(20.dp)
     val fg = when {
         !enabled -> tc.faint
@@ -200,9 +201,9 @@ fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, wh
         else -> tc.text
     }
     Row(
-        modifier.fillMaxWidth().heightIn(min = 54.dp).clip(shape)
+        modifier.still(still).fillMaxWidth().heightIn(min = 54.dp).clip(shape)
             .then(if (primary && enabled) Modifier.background(tc.decision) else Modifier.border(1.dp, tc.edge, shape))
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = still.tap(onClick))
             .semantics { if (!enabled) disabled() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -220,12 +221,12 @@ fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, wh
 fun PillButton(text: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null, onClick: () -> Unit) {
     val fg = when {
         !enabled -> tc.faint
-        primary -> tc.onDecision
+        primary -> tc.onMain
         else -> tc.text
     }
     Row(
         modifier.heightIn(min = 48.dp).clip(CircleShape)
-            .then(if (primary && enabled) Modifier.background(tc.decision) else Modifier.border(1.dp, tc.edge, CircleShape))
+            .then(if (primary && enabled) Modifier.background(tc.main) else Modifier.border(1.dp, tc.edge, CircleShape))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { if (!enabled) disabled() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -317,7 +318,7 @@ fun MoodGlyph(mood: Mood, needs: Int = 0, muted: Boolean = false, modifier: Modi
                 Text(countWords(needs), style = MaterialTheme.typography.labelMedium, color = if (muted) tc.decisionInk else tc.onDecision, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
             Mood.Working -> Dot(tc.live, size = 10.dp)
-            Mood.Ready, Mood.Done -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+            Mood.Ready, Mood.Done -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             Mood.Idle, Mood.Quiet -> Box(Modifier.size(10.dp).border(1.5.dp, tc.faint, CircleShape))
         }
     }

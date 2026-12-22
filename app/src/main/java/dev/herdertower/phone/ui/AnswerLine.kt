@@ -71,6 +71,13 @@ fun HeldLine(h: TowerSession.HeldAnswer, onUndo: () -> Unit) = Line(
     text = AnswerLineModel.held(h), about = FaceModel.face(h.decision).head,
 ) { if (!h.going) TextButton(onClick = onUndo, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo", color = tc.text, fontWeight = FontWeight.SemiBold) } }
 
+/** An answer that came back while another card is open: that one stays, this says so and opens it. */
+@Composable
+fun WrongLine(d: dev.herdertower.phone.api.Decision, onOpen: () -> Unit) = Line(
+    lead = { Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text) },
+    text = "An answer didn't go in", about = FaceModel.face(d).head,
+) { TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open", color = tc.text, fontWeight = FontWeight.SemiBold) } }
+
 /** The last answer the tower took, and "Make it a rule" when it can be one. */
 @Composable
 fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: TowerSession.RuleOffer?, session: TowerSession) {
@@ -80,7 +87,7 @@ fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: Tower
             when {
                 a.over != null -> Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text)
                 went == DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
-                else -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+                else -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             }
         },
         text = AnswerLineModel.done(a, went), about = FaceModel.face(a.decision).head,

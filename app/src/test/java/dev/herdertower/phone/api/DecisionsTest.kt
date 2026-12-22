@@ -102,6 +102,9 @@ class DecisionsTest {
         assertEquals("""{"choice":1}""", DecisionsApi.choiceBody(1))
         assertEquals("""{"choice":1,"label":"Not yet"}""", DecisionsApi.choiceBody(1, "Not yet"))
         assertEquals("""{"other":"only the read, \"once\""}""", DecisionsApi.otherBody("only the read, \"once\""))
+        // How long the answer had stood still when it was pressed: only said when it is known.
+        assertEquals("""{"choice":1,"label":"Not yet","shown_ms":812}""", DecisionsApi.choiceBody(1, "Not yet", 812))
+        assertEquals("""{"other":"later","shown_ms":4000}""", DecisionsApi.otherBody("later", 4_000))
     }
 
     /** Words on a merge card: `{"other"}` for all its PRs, `"pr"` added for one of several; the tower's 200 keeps it open with its notes. */

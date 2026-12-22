@@ -150,7 +150,7 @@ fun PlanCard(plan: LaunchPlan, modifier: Modifier = Modifier) {
 private fun StateSign(state: String) {
     Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
         when (state) {
-            "done" -> Icon(Icons.Filled.Check, null, Modifier.size(20.dp), tint = tc.live)
+            "done" -> Icon(Icons.Filled.Check, null, Modifier.size(20.dp), tint = tc.ok)
             "undone" -> Icon(Icons.Filled.Check, null, Modifier.size(20.dp), tint = tc.faint)
             "failed" -> Icon(Icons.Filled.PriorityHigh, null, Modifier.size(18.dp), tint = tc.failed)
             else -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.decisionInk)

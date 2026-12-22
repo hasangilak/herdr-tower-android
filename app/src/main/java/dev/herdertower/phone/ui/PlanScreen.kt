@@ -141,7 +141,7 @@ fun PlanSign(tone: PlanModel.Tone) {
         when (tone) {
             PlanModel.Tone.Busy -> Dot(tc.live, size = 10.dp)
             PlanModel.Tone.Waits -> Dot(tc.decision, size = 10.dp)
-            PlanModel.Tone.Ready -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+            PlanModel.Tone.Ready -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             PlanModel.Tone.Failed -> Icon(Icons.Filled.Error, null, Modifier.size(18.dp), tint = tc.failed)
             PlanModel.Tone.Closed -> Box(Modifier.size(10.dp).border(1.5.dp, tc.faint, CircleShape))
         }
@@ -204,7 +204,7 @@ private fun PlanDependents(p: PredictedPr) {
 /** "Needs review" in amber, "Low risk" in cyan. */
 @Composable
 private fun ScoreBadge(word: String, needsReview: Boolean) {
-    val color = if (needsReview) tc.decisionInk else tc.live
+    val color = if (needsReview) tc.decisionInk else tc.ok
     Text(
         word, Modifier.padding(start = 8.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)).border(1.dp, color.copy(alpha = 0.5f), CircleShape)
             .padding(horizontal = 10.dp, vertical = 3.dp),

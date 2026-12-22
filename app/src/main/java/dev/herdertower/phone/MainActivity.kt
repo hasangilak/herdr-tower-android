@@ -50,7 +50,8 @@ class MainActivity : ComponentActivity() {
                 }
                 seen = creds
             }
-            TowerTheme(theme) {
+            val calm by app.session.newLayout.collectAsStateWithLifecycle()
+            TowerTheme(theme, calm) {
                 val l = link
                 if (creds == null || repairing || l != null) {
                     PairingScreen(

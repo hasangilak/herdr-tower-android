@@ -113,6 +113,8 @@ class FaceModelTest {
         assertEquals(504f, FaceModel.answersMost(card = 690f, room = 700f, asked = 90f, big = false), 0.1f)
         // 22 Dec: at 200% letters with Undo above it, the card showed two answers and no question.
         assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 140f, big = true), 0.1f)
+        // 22 Dec: Undo came and went above the card, and its answers moved under the finger by its height.
+        assertEquals("with the line and without it", FaceModel.answersMost(card = 240f, room = 320f, asked = 130f, big = true, least = 240f), FaceModel.answersMost(card = 312f, room = 320f, asked = 130f, big = true, least = 240f), 0.1f)
         // A question higher than the card scrolls; the first answer is there all the same.
         assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 400f, big = true), 0.1f)
         assertEquals(56f, FaceModel.answersMost(card = 100f, room = 420f, asked = 400f, big = true), 0.1f)
@@ -128,6 +130,32 @@ class FaceModelTest {
         assertEquals("Merge 2: Sort the shelf by colour", FaceModel.row(two))
         assertEquals("Merge: Sort the shelf by colour", FaceModel.row(two.copy(prs = listOf(p))))
         assertEquals("Which colour?", FaceModel.row(Decision(id = "q", kind = "question", title = "Which colour?")))
+    }
+
+    @Test fun theMergeSheetIsHeadedLikeItsCard() {
+        assertEquals(FaceModel.Face("Sorts the shelf by colour", "The labels follow."), FaceModel.sheet("feat(shop): sort", 12, "Sorts the shelf by colour. The labels follow."))
+        assertEquals(FaceModel.Face("Sort the shelf"), FaceModel.sheet("ABC-12 feat(shop): sort the shelf", 12, null))
+        assertEquals(FaceModel.Face("Pull request #12"), FaceModel.sheet("", 12, ""))
+    }
+
+    @Test fun aBreakingChangeIsSaidOnce() {
+        val b = "a breaking change (renames a to b, used by shop x.ts:18 in f and 2 more; renames the field c, used by app and 1 more)"
+        assertEquals(emptyList<String>(), PrModel.withoutBreaking(listOf("Needs review: $b", "Breaking change: renames a to b.")))
+        assertEquals(listOf("Needs review: a database migration (x.sql; y.sql); and 1 more"), PrModel.withoutBreaking(listOf("Needs review: a database migration (x.sql; y.sql); $b; and 1 more")))
+        assertEquals(listOf("It merges into main: that ships to production."), PrModel.withoutBreaking(listOf("It merges into main: that ships to production.")))
+    }
+
+    /** The tower cuts a reviewer's words at a length, and that can fall inside a bracket: no reason after it may vanish. */
+    @Test fun aWarningAfterAnUnclosedBracketStays() {
+        val cut = "Needs review: a breaking change (total is gone, used by shop-web (src/Tot); deletes or overwrites data (old orders)"
+        assertEquals(listOf(cut), PrModel.withoutBreaking(listOf(cut)))
+        assertEquals(listOf("Needs review: deletes or overwrites data (old orders)"), PrModel.withoutBreaking(listOf("Needs review: a breaking change (total is gone); deletes or overwrites data (old orders)")))
+    }
+
+    @Test fun theTowersPickIsNotSaidTwice() {
+        assertEquals("It reads at small sizes", FaceModel.pickWhy("the tower's pick: it reads at small sizes"))
+        assertEquals("You said go for prod.", FaceModel.pickWhy("You said go for prod."))
+        assertEquals("", FaceModel.pickWhy("the tower's pick"))
     }
 
     /** What the face leaves out is offered whole, also when nothing on it was cut by the screen. */
@@ -161,5 +189,14 @@ class FaceModelTest {
         assertNull("a tower that doesn't look", FaceModel.warning(one, impact = false))
         assertNull("several say it on their button", FaceModel.warning(one.copy(prs = one.prs + p(4, "main"))))
         assertEquals("#3 breaks something other code uses. #1 and #2 into dev, then #3 into main. In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"), p(3, "main", breaks = true))))
+    }
+
+    /** A failed check behind a closed Details is a check nobody sees before merging. */
+    @Test fun aFailedPlannedCheckIsNamed() {
+        fun v(vararg states: String) = dev.herdertower.phone.api.PrValidation(checks = states.mapIndexed { i, s -> dev.herdertower.phone.api.PrCheck(id = "c$i", what = "Check number $i", status = s) })
+        assertNull(FaceModel.failedCheck(null))
+        assertNull(FaceModel.failedCheck(v("passed", "not_run")))
+        assertEquals("A planned check failed: Check number 1", FaceModel.failedCheck(v("passed", "failed")))
+        assertEquals("2 planned checks failed: Check number 0, and 1 more", FaceModel.failedCheck(v("failed", "passed", "failed")))
     }
 }

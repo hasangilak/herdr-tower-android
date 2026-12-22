@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -154,7 +155,7 @@ fun TalkBar(
             val focus = remember { FocusRequester() }
             Column(
                 Modifier.weight(1f).clip(shape)
-                    .background(if (tc.dark) Color(0xFF120B08).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.86f))
+                    .background(if (tc.calm) tc.field else if (tc.dark) Color(0xFF120B08).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.86f))
                     .border(1.dp, tc.edge, shape)
                     // The whole pill starts typing, not only the line of words in it (for the finger only: TalkBack has the line itself).
                     .pointerInput(Unit) { detectTapGestures { focus.requestFocus() } },
@@ -184,13 +185,13 @@ fun TalkBar(
 @Composable
 private fun SendButton(sending: Boolean, enabled: Boolean, onSend: () -> Unit) {
     Box(
-        Modifier.requiredSize(48.dp).clip(CircleShape).background(if (enabled) tc.decision else tc.idle)
+        Modifier.requiredSize(48.dp).clip(CircleShape).background(if (enabled) tc.main else tc.idle)
             .clickable(enabled = enabled && !sending, role = Role.Button, onClick = onSend)
             .semantics { contentDescription = "Send" },
         contentAlignment = Alignment.Center,
     ) {
-        if (sending) CircularProgressIndicator(Modifier.size(20.dp), color = tc.onDecision, strokeWidth = 2.dp)
-        else Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(22.dp), tint = tc.onDecision)
+        if (sending) CircularProgressIndicator(Modifier.size(20.dp), color = tc.onMain, strokeWidth = 2.dp)
+        else Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(22.dp), tint = tc.onMain)
     }
 }
 
@@ -213,7 +214,7 @@ fun HoldToTalk(voice: VoiceController, target: TalkTarget, enabled: Boolean, com
         else -> tc.talk
     }
     val fg = when {
-        !enabled -> Color.White
+        !enabled -> tc.onIdle
         recording -> tc.onLive
         else -> tc.onTalk
     }
@@ -354,15 +355,15 @@ fun MicOrSend(hasText: Boolean, sending: Boolean, enabled: Boolean, size: Dp, on
         Modifier
             .requiredSize(size)
             .clip(CircleShape)
-            .background(if (enabled) tc.decision else tc.idle)
+            .background(if (enabled) tc.main else tc.idle)
             .clickable(enabled = enabled && !sending, role = Role.Button, onClick = { if (hasText) onSend() else onMic() })
             .semantics { contentDescription = if (hasText) "Send" else "Talk to the tower" },
         contentAlignment = Alignment.Center,
     ) {
         when {
-            sending -> CircularProgressIndicator(Modifier.size(20.dp), color = tc.onDecision, strokeWidth = 2.dp)
-            hasText -> Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(22.dp), tint = tc.onDecision)
-            else -> Icon(Icons.Filled.Mic, null, Modifier.size(24.dp), tint = tc.onDecision)
+            sending -> CircularProgressIndicator(Modifier.size(20.dp), color = tc.onMain, strokeWidth = 2.dp)
+            hasText -> Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(22.dp), tint = tc.onMain)
+            else -> Icon(Icons.Filled.Mic, null, Modifier.size(24.dp), tint = tc.onMain)
         }
     }
 }

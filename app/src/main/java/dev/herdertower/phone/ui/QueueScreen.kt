@@ -112,8 +112,6 @@ fun QueueScreen(
         val before = showing
         showing = focus?.id
         if (focus == null) return@LaunchedEffect
-        // Also one that comes into an empty queue: it stands where the one just answered stood.
-        if (before != focus.id) host.tookPlace(focus.id)
         // A decision opened from further down (or from its notification) is brought into view; the one after an answer is read from its top.
         // (0 is the notices and the reply above them: a long one would leave the card off the screen.)
         if (picked == focus.id && before != focus.id) list.animateScrollToItem(1)
@@ -243,6 +241,9 @@ object ReplyModel {
     /** Whether the card shows: not closed since, and fresh (an old reply is in the conversation, not on the queue). */
     fun shows(x: Exchange?, closedAt: Long, now: Long, freshMs: Long = FRESH_MS): Boolean =
         x != null && x.at > closedAt && now - x.at < freshMs
+
+    /** Whether it has the one line there is room for, over an answer that didn't go in at [wrongAt] (0 = none): the newer of the two. */
+    fun first(x: Exchange, wrongAt: Long): Boolean = x.at >= wrongAt
 
     /** "You, to the main tower", "You, to the sandbox tower". */
     fun who(space: String?): String = if (space == null) "You, to the main tower" else "You, to the $space tower"

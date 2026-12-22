@@ -393,6 +393,9 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertTrue("a newer one shows again", ReplyModel.shows(x.copy(at = 2600), closedAt = 2500, now = 3000))
         assertFalse("old: it's in the conversation", ReplyModel.shows(x, closedAt = 0, now = 2000 + ReplyModel.FRESH_MS + 1))
         assertFalse(ReplyModel.shows(null, 0, 0))
+        assertTrue("nothing went wrong", ReplyModel.first(x, wrongAt = 0))
+        assertTrue("it came after an answer that didn't go in", ReplyModel.first(x, wrongAt = 1999))
+        assertFalse("the answer that didn't go in is newer", ReplyModel.first(x, wrongAt = 2001))
     }
 
     // The talk button
@@ -431,7 +434,7 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals(listOf(90L, 70L, 60L, 50L, 40L, 30L, 20L, 10L), rows.map { it.at })
         assertEquals(listOf("Note", "Answered for you", "Screenshots", "Between sessions", "Between sessions", "Finished", "The tower", "You asked"), rows.map { it.tag })
         assertEquals("sandbox › tower", RecordModel.where(rows[0]))
-        assertEquals("Where to start? → the small fix", rows[1].text)
+        assertEquals("Where to start?\n→ the small fix", rows[1].text)
         assertEquals("shot1.png", rows[2].shot)
         // A decision's answer stands on a line of its own; an arrow in the question stays.
         fun said(t: String) = RecordModel.rows(listOf(HistoryEntry(kind = "decision", at = 5, text = t))) { null }.single().text
@@ -733,6 +736,11 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals("Needs review: a database migration; infrastructure; and 1 more" to true, PrModel.scoreShort(s))
         assertNull(PrModel.scoreShort(null))
         assertEquals("feature/\u200Bthird-\u200Bchoice", PrModel.breakable("feature/third-choice"))
+    }
+
+    @Test fun theRecordSaysWhatWasAnsweredForYouWithoutNumbers() {
+        val e = dev.herdertower.phone.api.HistoryEntry(at = 1, kind = "answered", text = "answered for you: Which package manager? -> pnpm, because the repo has a pnpm-lock.yaml (risk low · confidence 0.91; risk: stays in its project)")
+        assertEquals("Which package manager?\n→ pnpm, because the repo has a pnpm-lock.yaml", RecordModel.rows(listOf(e)) { null }.single().text)
     }
 
     /** Why a PR isn't in its merge, from what the phone knows, when the tower's own label doesn't say it. */

@@ -108,11 +108,11 @@ object ScoringApi {
         p.confidence?.let { "confidence ${"%.2f".format(java.util.Locale.ROOT, it)}" },
     ).joinToString(" · ")
 
-    /** The record's line for it: "Which database? → Postgres, because it's what the repo uses · risk low · confidence 0.82". */
+    /** The record's line for it: "Which database? → Postgres, because it's what the repo uses". Its scores are on the page of answers given for the user. */
     fun recordLine(text: String): String {
         val p = parseAnswered(text)
         val head = if (p.answer.isNotEmpty()) "${p.question} → ${p.answer}" else p.question
-        return listOf(head + (if (p.because.isNotEmpty()) ", because ${p.because}" else ""), badge(p)).filter { it.isNotBlank() }.joinToString(" · ")
+        return head + if (p.because.isNotEmpty()) ", because ${p.because}" else ""
     }
 
     /** How the tower decides, as the Mac's settings say it. */

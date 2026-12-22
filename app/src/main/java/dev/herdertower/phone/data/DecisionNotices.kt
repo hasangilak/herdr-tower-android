@@ -168,7 +168,7 @@ class DecisionNotices internal constructor(
                 Intent(context, MainActivity::class.java).setAction(ACTION_OPEN).putExtra(EXTRA_ID, d.id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val text = failure?.let { "Couldn't answer: $it" } ?: brief(d)
+            val text = failure?.let { dev.herdertower.phone.ui.DecisionModel.said("Couldn't answer", it) } ?: brief(d)
             val b = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_tower)
                 .setContentTitle(d.title.ifBlank { "A decision waits for you" })
@@ -193,7 +193,7 @@ class DecisionNotices internal constructor(
             actions(d).forEach { (index, label) ->
                 val answer = PendingIntent.getBroadcast(
                     context, (d.id + "#" + index).hashCode(),
-                    Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_LABEL, d.options[index].label),
+                    Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_LABEL, d.options[index].label).putExtra(EXTRA_SINCE, android.os.SystemClock.elapsedRealtime()),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
                 // An answer is the user's own: on a locked phone it asks for the unlock first.
@@ -229,12 +229,14 @@ class DecisionNotices internal constructor(
             if (intent.action != ACTION_ANSWER) return
             val id = intent.getStringExtra(EXTRA_ID) ?: return
             val label = intent.getStringExtra(EXTRA_LABEL)?.takeIf { it.isNotBlank() } ?: return
+            // Since when it stood there (this clock runs on while the phone sleeps; after a restart no notification is left).
+            val shownMs = intent.getLongExtra(EXTRA_SINCE, -1).takeIf { it >= 0 }?.let { android.os.SystemClock.elapsedRealtime() - it }
             val pending = goAsync()
             val session = context.tower.session
             session.scope.launch {
                 try {
                     // A receiver has about ten seconds.
-                    withTimeoutOrNull(9_000) { session.answerFromNotice(id, label) }
+                    withTimeoutOrNull(9_000) { session.answerFromNotice(id, label, shownMs) }
                         ?: session.noticeFailed(id, "the Mac didn't answer in time")
                 } finally {
                     pending.finish()
@@ -272,6 +274,7 @@ class DecisionNotices internal constructor(
         const val ACTION_DISCARD = "dev.herdertower.phone.DECISION_DISCARD"
         const val EXTRA_ID = "decision"
         const val EXTRA_LABEL = "label"
+        const val EXTRA_SINCE = "since"
 
         /** "Production data · 3 sessions wait". That nothing waits on it is only worth saying when there is no reason to give. */
         fun line(d: Decision): String =

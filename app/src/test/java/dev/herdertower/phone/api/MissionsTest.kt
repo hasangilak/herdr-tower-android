@@ -183,4 +183,11 @@ class MissionsTest {
         // A brief with only its text: the text.
         assertEquals(listOf(Briefs.Part("", "All quiet.")), Briefs.space(SpaceBrief(text = "All quiet.")))
     }
+
+    /** What was given up gets no tick, also when all that was left of it is done. */
+    @Test fun aDroppedRequestIsNotFinished() {
+        val r = MissionRequest("a1", "The cart badge", "abandoned", 2, 2)
+        assertEquals(true to false, r.dropped to r.finished)
+        assertEquals(false to true, r.copy(state = "done").let { it.dropped to it.finished })
+    }
 }

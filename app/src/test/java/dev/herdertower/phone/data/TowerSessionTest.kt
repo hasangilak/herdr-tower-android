@@ -1216,18 +1216,18 @@ class TowerSessionTest {
         val card = dev.herdertower.phone.api.Decision(id = "b1", kind = "blocked")
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}.apply { undoMs = 60_000 }
         val asked = s.questions.value.single()
-        withContext(Dispatchers.Main) { host.answerSet(card, asked, "Yes") }
+        withContext(Dispatchers.Main) { host.answerSet(card, asked, "Yes", 900) }
         assertEquals(emptyList<String>(), typed())
         assertEquals("Yes", withContext(Dispatchers.Main) { s.takeBack() }!!.answer)
         // It asks something else by the time it would go.
-        withContext(Dispatchers.Main) { host.answerSet(card, asked, "Yes") }
+        withContext(Dispatchers.Main) { host.answerSet(card, asked, "Yes", 900) }
         now = set("Blue")
         val blue = dev.herdertower.phone.api.TowerJson.decodeFromString(dev.herdertower.phone.api.Question.serializer(), now)
         withContext(Dispatchers.Main) { TowerSession::class.java.getDeclaredMethod("setQuestions", List::class.java).also { it.isAccessible = true }.invoke(s, listOf(blue)) }
         withContext(Dispatchers.Main) { s.sendHeld() }
         until(what = "over") { s.heldAnswers.value.isEmpty() }
         assertEquals(emptyList<String>(), typed())
-        withContext(Dispatchers.Main) { host.answerSet(card, s.questions.value.single(), "No"); s.sendHeld() }
+        withContext(Dispatchers.Main) { host.answerSet(card, s.questions.value.single(), "No", 900); s.sendHeld() }
         until(what = "typed in") { typed().size == 1 }
     }
 
@@ -1434,6 +1434,8 @@ class TowerSessionTest {
         val c = s.mergeAll(dev.herdertower.phone.api.Decision(id = "d1", kind = "merge"), listOf("o/app#839", "o/app#842")).getOrThrow()
         assertEquals("m1", c.id)
         assertTrue(calls.any { it == "POST /v1/decisions/d1/merge-all {\"prs\":[\"o/app#839\",\"o/app#842\"]}" })
+        s.mergeAll(dev.herdertower.phone.api.Decision(id = "d1", kind = "merge"), listOf("o/app#839"), shownMs = 900).getOrThrow()
+        assertTrue(calls.any { it == "POST /v1/decisions/d1/merge-all {\"prs\":[\"o/app#839\"],\"shown_ms\":900}" })
         assertTrue(s.stopMerges("m1").getOrThrow().stopped)
     }
 
@@ -1492,7 +1494,7 @@ class TowerSessionTest {
         assertEquals("The shop", s.missions.value.spaces.single().goal)
         // The tower's pick, "No", is the dialog's second option: that goes to the question's own call.
         s.answerDecision(q, 0).getOrThrow()
-        assertTrue(calls.any { it == """POST /v1/questions/q2/answer {"answers":[{"tab":0,"choice":1}],"submit":true}""" })
+        assertTrue(calls.any { it == """POST /v1/questions/q2/answer {"answers":[{"tab":0,"choice":1}],"submit":true,"shown":"q2"}""" })
         assertTrue(calls.none { it.startsWith("POST /v1/decisions") })
         until(what = "the card holds") { s.decisions.value.first { it.id == q.id }.state != "open" }
     }
@@ -1729,18 +1731,28 @@ class TowerSessionTest {
         until(what = "the queue") { s.decisions.value.size == 1 }
         val copy = s.spaceDecisions("notes").single()
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
-        withContext(Dispatchers.Main) { host.tookPlace("another card"); host.answer(copy, 0) }
+        withContext(Dispatchers.Main) { host.answer(copy, 0, 900) }
         until(what = "the first on its way") { answersToD1().size == 1 }
-        withContext(Dispatchers.Main) { host.answer(copy, 1) }
+        withContext(Dispatchers.Main) { host.answer(copy, 1, 900) }
         gate.countDown()
         until(what = "in") { s.decisions.value.none { it.yours } }
-        withContext(Dispatchers.Main) { host.answer(copy, 1) }
+        withContext(Dispatchers.Main) { host.answer(copy, 1, 900) }
         Thread.sleep(300)
         assertEquals(answersToD1().toString(), 1, answersToD1().size)
     }
 
-    /** A blocked card that took another one's place: the second tap on that one's answer types nothing into its dialog. */
-    @Test fun aSecondTapAnswersNoBlockedCardEither() = runBlocking {
+    /** Undo holds an answer back: the time it had been in view is the one of the press, not of the sending. */
+    @Test fun anAnswerSentLaterStillSaysHowLongItWasInViewWhenPressed() = runBlocking {
+        val s = queueOf("d1")
+        val d = s.decisions.value.first()
+        withContext(Dispatchers.Main) { s.answerSoon(d, 0, d.options[0].label, undoMs = 400, shownMs = 812) }
+        until(what = "sent") { calls.any { it.startsWith("POST /v1/decisions/d1/answer") } }
+        val sent = calls.first { it.startsWith("POST /v1/decisions/d1/answer") }
+        assertTrue(sent, "\"shown_ms\":812" in sent && "\"label\":\"${d.options[0].label}\"" in sent)
+    }
+
+    /** A blocked card's answer names the set that was shown and how long the answer had stood there. */
+    @Test fun aBlockedCardsAnswerSaysHowLongItWasInView() = runBlocking {
         val set = """{"id":"q1","session":"s1","kind":"claude-permission","title":"Allow this?","status":"open","decision":"escalate","tabs":[{"title":"","question":"Allow this?","options":[{"label":"Yes"},{"label":"No"}]}]}"""
         extra = { r ->
             when (r.url.encodedPath) {
@@ -1755,12 +1767,10 @@ class TowerSessionTest {
         until(what = "its question") { s.questions.value.any { it.id == "q1" } }
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
         val blocked = dev.herdertower.phone.api.Decision(id = "b1", kind = "blocked")
-        withContext(Dispatchers.Main) { host.tookPlace("b1"); host.answerSet(blocked, s.questions.value.single(), "Yes") }
-        Thread.sleep(300)
-        assertEquals(emptyList<String>(), calls.filter { it.startsWith("POST /v1/questions/q1/answer") })
-        // Long enough on the screen to have been read.
-        withContext(Dispatchers.Main) { host.tookPlace("b1", now = -1_000); host.answerSet(blocked, s.questions.value.single(), "Yes") }
-        until(what = "a tap of its own goes in") { calls.any { it.startsWith("POST /v1/questions/q1/answer") } }
+        withContext(Dispatchers.Main) { host.answerSet(blocked, s.questions.value.single(), "Yes", 1_234) }
+        until(what = "it goes in") { calls.any { it.startsWith("POST /v1/questions/q1/answer") } }
+        val sent = calls.first { it.startsWith("POST /v1/questions/q1/answer") }
+        assertTrue(sent, "\"shown\":\"q1\"" in sent && "\"shown_ms\":1234" in sent)
     }
 
     /** The queue with d1, whose card can be read by itself too; [now]: how it is there by then. */
@@ -1816,7 +1826,8 @@ class TowerSessionTest {
         tower(stays = false)
         val s = session(voice = false)
         s.setForeground(true)
-        until(what = "the queue") { s.decisions.value.size == 1 }
+        // Each stream here ends at once, and a read that a busy machine didn't finish by then waits for the next one: 1, 2, then 5 s later.
+        until(15_000, "the queue") { s.decisions.value.size == 1 }
         ready = false
         delay(300) // a read that was on its way already
         val read = System.currentTimeMillis()
@@ -1844,8 +1855,8 @@ class TowerSessionTest {
         val pr = dev.herdertower.phone.api.Pr(key = "o/shop#842", repo = "o/shop", number = 842)
         withContext(Dispatchers.Main) {
             s.lose()
-            host.answer(d, 0)
-            assertFalse("the words stay in their field", host.sendWords(d, "Do it tomorrow"))
+            host.answer(d, 0, 900)
+            assertFalse("the words stay in their field", host.sendWords(d, "Do it tomorrow", 900))
             host.dismiss(d)
             host.resolve(d, pr)
         }
@@ -1853,17 +1864,6 @@ class TowerSessionTest {
         assertEquals(emptyList<String>(), calls.filter { it.startsWith("POST ") && ("/decisions/" in it || "/resolve" in it) })
         assertEquals(4, said.count { it.startsWith("Not connected") })
         assertTrue(s.heldAnswers.value.isEmpty())
-    }
-
-    @Test fun aSecondTapOnTheCardBeforeAsksNoSessionToResolve() = runBlocking {
-        val s = queueOf("d1")
-        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
-        val card = dev.herdertower.phone.api.Decision(id = "m1", kind = "merge")
-        val pr = dev.herdertower.phone.api.Pr(key = "o/shop#842", repo = "o/shop", number = 842)
-        withContext(Dispatchers.Main) { host.tookPlace("m1"); host.resolve(card, pr) }
-        assertTrue("nothing was asked", host.resolves.isEmpty())
-        withContext(Dispatchers.Main) { host.tookPlace("m1", now = -1_000); host.resolve(card, pr) }
-        assertFalse("a tap of its own does", host.resolves.isEmpty())
     }
 
     /** Merged one after the other, a PR can fall into conflicts more than once: its card offers the way out each time. */
@@ -1880,7 +1880,7 @@ class TowerSessionTest {
         fun offer(p: dev.herdertower.phone.api.Pr) = dev.herdertower.phone.ui.PrModel.resolveOffer(p, true, host.resolves[p.id])
         fun asked() = calls.count { it.startsWith("POST ") && "/resolve" in it }
         assertEquals("Resolve conflicts", offer(pr))
-        withContext(Dispatchers.Main) { host.tookPlace("m1", now = -1_000); host.resolve(card, pr) }
+        withContext(Dispatchers.Main) { host.resolve(card, pr) }
         until(what = "its session on it") { s.prs.value["o/shop#842"]?.fix != null && host.resolves["o/shop#842"] !is dev.herdertower.phone.ui.ResolveStep.Asking }
         assertNull("a session is on it", offer(s.prs.value.getValue("o/shop#842")))
         withContext(Dispatchers.Main) { host.resolve(card, pr) }
@@ -1953,7 +1953,7 @@ class TowerSessionTest {
             s.setForeground(true)
             until(what = "card and question") { s.current() && s.decisions.value.size == 1 && s.questions.value.any { it.id == "q1" } }
             val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}.apply { undoMs = 60_000 }
-            withContext(Dispatchers.Main) { host.answerSet(s.decisions.value.single(), s.questions.value.single(), "Yes") }
+            withContext(Dispatchers.Main) { host.answerSet(s.decisions.value.single(), s.questions.value.single(), "Yes", 900) }
             now = card(later)
             withContext(Dispatchers.Main) { s.refreshLists() }
             withContext(Dispatchers.Main) { s.sendHeld() }

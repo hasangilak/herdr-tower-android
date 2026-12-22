@@ -33,7 +33,7 @@ import dev.herdertower.phone.api.PrCheck
 @Composable
 private fun stageColor(state: String, bad: Boolean): Color = when {
     bad -> tc.failed
-    state == "done" -> tc.live
+    state == "done" -> tc.ok
     else -> tc.working
 }
 
@@ -56,7 +56,7 @@ private fun SmallCaps(text: String, modifier: Modifier = Modifier) {
 private fun StageCheck(`when`: String, c: PrCheck) {
     val (mark, bad) = PlansApi.checkMark(c)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(mark, Modifier.width(14.dp), style = MaterialTheme.typography.bodySmall, color = if (bad) tc.failed else if (mark == "✓") tc.live else tc.faint)
+        Text(mark, Modifier.width(14.dp), style = MaterialTheme.typography.bodySmall, color = if (bad) tc.failed else if (mark == "✓") tc.ok else tc.faint)
         Text(listOfNotNull(`when`, ValidationModel.tag(c)).joinToString(" "), Modifier.width(52.dp), style = MaterialTheme.typography.bodySmall, color = tc.faint, maxLines = 1)
         Column(Modifier.weight(1f)) {
             Text(c.what, style = MaterialTheme.typography.bodySmall, color = tc.text)
@@ -134,7 +134,7 @@ fun PlanQuestions(p: Plan) {
             ) {
                 Text("${q.id} · ${q.text}", style = MaterialTheme.typography.titleSmall, color = tc.text, fontWeight = FontWeight.SemiBold)
                 if (q.why.isNotBlank()) Text(q.why, style = MaterialTheme.typography.bodySmall, color = tc.faint)
-                Text(PlansApi.questionLine(q), style = MaterialTheme.typography.bodyMedium, color = if (q.open) tc.decisionInk else tc.live)
+                Text(PlansApi.questionLine(q), style = MaterialTheme.typography.bodyMedium, color = if (q.open) tc.decisionInk else tc.ok)
             }
         }
     }
@@ -153,7 +153,7 @@ fun PlanAssumptions(p: Plan) {
             p.assumptions.forEach { a ->
                 val mark = PlansApi.assumptionMark(a)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(mark, Modifier.width(14.dp), style = MaterialTheme.typography.bodySmall, color = when (mark) { "✓" -> tc.live; "✗" -> tc.failed; else -> tc.faint })
+                    Text(mark, Modifier.width(14.dp), style = MaterialTheme.typography.bodySmall, color = when (mark) { "✓" -> tc.ok; "✗" -> tc.failed; else -> tc.faint })
                     Column(Modifier.weight(1f)) {
                         Text("${a.id} · ${a.text}", style = MaterialTheme.typography.bodyMedium, color = tc.text)
                         Text(PlansApi.assumptionLine(a), style = MaterialTheme.typography.bodySmall, color = tc.faint)

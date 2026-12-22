@@ -72,7 +72,7 @@ private fun AnsweredCard(r: AnsweredRow) {
             if (r.at > 0) Text(dayClock(r.at), style = MaterialTheme.typography.labelSmall, color = tc.faint)
         }
         Text(p.question, style = MaterialTheme.typography.titleSmall, color = tc.text, fontWeight = FontWeight.SemiBold)
-        if (p.answer.isNotEmpty()) Text("Answered: ${p.answer}", style = MaterialTheme.typography.bodyMedium, color = tc.live, fontWeight = FontWeight.Medium)
+        if (p.answer.isNotEmpty()) Text("Answered: ${p.answer}", style = MaterialTheme.typography.bodyMedium, color = tc.ok, fontWeight = FontWeight.Medium)
         if (p.because.isNotEmpty()) Text("Why: ${p.because}", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
         ScoringApi.badge(p).takeIf { it.isNotEmpty() }?.let { b ->
             Text(

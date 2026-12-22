@@ -117,6 +117,12 @@ object PrModel {
         else -> "Checking for conflicts" to Tone.Pending
     }
 
+    /** Its checks and its conflicts for the merge sheet, without the one that [look]'s red notice says already. */
+    fun stand(pr: Pr, look: MergeConfirm?): List<Pair<String, Tone>> = listOfNotNull(
+        checks(pr).takeUnless { it.second == Tone.Bad && look?.needsOverride != null },
+        mergeable(pr)?.takeUnless { it.second == Tone.Bad && look?.blocked?.contains("conflict", ignoreCase = true) == true },
+    )
+
     /** "Merged into main from the Mac", "Closed". */
     fun closedLine(pr: Pr): String? = when (pr.state) {
         "merged" -> "Merged" + (if (pr.base.isNotBlank()) " into ${pr.base}" else "") + when {
@@ -197,6 +203,27 @@ object PrModel {
     }
 
     /**
+     * [warnings] without what a breaking change's own box says already: its
+     * line goes, and "Needs review" keeps its other reasons ("a migration
+     * (…); a breaking change (…)" -> "a migration (…)"), or goes with its only one.
+     */
+    fun withoutBreaking(warnings: List<String>): List<String> = warnings.mapNotNull { w ->
+        if (w.trimStart().startsWith("Breaking change", ignoreCase = true)) return@mapNotNull null
+        val head = "Needs review: "
+        if (!w.startsWith(head)) return@mapNotNull w
+        val reasons = mutableListOf(StringBuilder())
+        var deep = 0
+        w.removePrefix(head).forEach { c ->
+            if (c == '(') deep++ else if (c == ')') deep--
+            if (c == ';' && deep <= 0) reasons += StringBuilder() else reasons.last().append(c)
+        }
+        // A bracket that never closes (words cut at their length): where the reason ends can't be told, so all of it stays.
+        if (deep > 0) return@mapNotNull w
+        val rest = reasons.map { it.trim().toString() }.filterNot { it.startsWith("a breaking change") }
+        if (rest.isEmpty()) null else head + rest.joinToString("; ")
+    }
+
+    /**
      * What a merge step on [pr] was taken against (the tower's
      * `Pr::merge_print`): its commit, its state, draft or not, whether it
      * merges cleanly, its checks (and which fail) and its review. Any change
@@ -259,7 +286,7 @@ sealed interface MergeStep {
      */
     data class Override(val confirm: MergeConfirm, val at: Long, val asked: Long = at) : MergeStep
 
-    data class Merging(val confirm: MergeConfirm, val override: Boolean) : MergeStep
+    data class Merging(val confirm: MergeConfirm, val override: Boolean, /** How long the button had stood still when it was pressed. */ val shownMs: Long? = null) : MergeStep
 
     data class Merged(val pr: Pr?) : MergeStep
 
@@ -275,7 +302,7 @@ sealed interface MergeStep {
          * comes up right where Merge was: the second tap of a double tap was
          * the second yes, and merged a PR with failing checks into production.
          */
-        const val SETTLE_MS = 600L
+        const val SETTLE_MS = STILL_MS
 
         /** Whether a button that came up at [since] is too new to be meant (a clock set back doesn't lock it). */
         private fun tooSoon(since: Long, now: Long) = now - since in 0 until SETTLE_MS
@@ -293,18 +320,18 @@ sealed interface MergeStep {
         )
 
         /** Merge tapped on [s]: the second yes when checks fail, else merging; an old look is renewed first. */
-        fun mergeTapped(s: Ready, now: Long): MergeStep = when {
+        fun mergeTapped(s: Ready, now: Long, shownMs: Long? = null): MergeStep = when {
             s.blocked != null || tooSoon(s.at, now) -> s
             now - s.at > TOKEN_MS -> Looking(s.confirm, "That look was over two minutes old: looked again. Check it, then merge.")
             s.confirm.needsOverride != null -> Override(s.confirm, s.at, asked = now)
-            else -> Merging(s.confirm, false)
+            else -> Merging(s.confirm, false, shownMs)
         }
 
         /** The second yes: a tap of its own, never the end of the tap that asked for it. */
-        fun overrideTapped(s: Override, now: Long): MergeStep = when {
+        fun overrideTapped(s: Override, now: Long, shownMs: Long? = null): MergeStep = when {
             tooSoon(s.asked, now) -> s
             now - s.at > TOKEN_MS -> Looking(s.confirm, "That look was over two minutes old: looked again. Check it, then merge.")
-            else -> Merging(s.confirm, true)
+            else -> Merging(s.confirm, true, shownMs)
         }
 
         /**

@@ -189,7 +189,7 @@ data class MergeConfirm(
 )
 
 @Serializable
-data class MergeRequest(val token: String, val override: Boolean? = null)
+data class MergeRequest(val token: String, val override: Boolean? = null, @SerialName("shown_ms") val shownMs: Long? = null)
 
 @Serializable
 data class MergeResult(val merged: Boolean = false, val pr: Pr? = null)

@@ -223,7 +223,7 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
                     Switch(
                         stayConnected, { session.setStayConnected(it) }, Modifier.padding(start = 12.dp).semantics { contentDescription = "Stay connected in the background" },
                         enabled = !voiceOn,
-                        colors = SwitchDefaults.colors(checkedTrackColor = tc.decision, checkedThumbColor = tc.onDecision),
+                        colors = SwitchDefaults.colors(checkedTrackColor = tc.main, checkedThumbColor = tc.onMain),
                     )
                 }
                 val power = context.getSystemService(android.os.PowerManager::class.java)
@@ -237,7 +237,7 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
                     Column(Modifier.weight(1f)) { Words(SettingsModel.voiceWords(voiceOn, stayConnected)) }
                     Switch(
                         voiceOn, { setVoice(it, session, perms, context) }, Modifier.padding(start = 12.dp).semantics { contentDescription = "Phone is the voice" },
-                        colors = SwitchDefaults.colors(checkedTrackColor = tc.decision, checkedThumbColor = tc.onDecision),
+                        colors = SwitchDefaults.colors(checkedTrackColor = tc.main, checkedThumbColor = tc.onMain),
                     )
                 }
                 // Phones (Samsung especially) stop background services to save battery: point to the exemption.
@@ -254,7 +254,7 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
                             Text("Say “stop” to stop", style = MaterialTheme.typography.bodyLarge, color = tc.text)
                             Words("While it talks here, the phone listens for stop, hush or quiet.")
                         }
-                        Switch(hushWord, { on -> if (on) perms.withMic { session.setHushWord(true) } else session.setHushWord(false) }, colors = SwitchDefaults.colors(checkedTrackColor = tc.decision, checkedThumbColor = tc.onDecision))
+                        Switch(hushWord, { on -> if (on) perms.withMic { session.setHushWord(true) } else session.setHushWord(false) }, colors = SwitchDefaults.colors(checkedTrackColor = tc.main, checkedThumbColor = tc.onMain))
                     }
                 }
             }

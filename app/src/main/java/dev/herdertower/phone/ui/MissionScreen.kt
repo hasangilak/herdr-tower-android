@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -162,8 +163,6 @@ fun MissionScreen(
     val decisions = DecisionModel.steady(listed, order)
     val ids = decisions.map { it.id }
     LaunchedEffect(ids) {
-        // One went: the next one is where it was.
-        if (order.any { it !in ids }) host.tookPlace(null)
         order = ids
     }
     // The last answer given in this view.
@@ -203,11 +202,13 @@ fun MissionScreen(
         if (releasesOn) dev.herdertower.phone.api.ReleasesApi.of(dev.herdertower.phone.api.ReleasesApi.parse(state?.releases), name) else null
     }
 
+    val new by session.newLayout.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         TopBar(
             name,
             // Its release summary first ("prod 14:20 · 1 on dev"): the line is cut at its end, and this is what it says under the name on the Mac.
-            (track?.summary?.takeIf { it.isNotBlank() }?.let { "$it · " } ?: "") +
+            // The new layout has room for one thing there: its sessions. The release has its own card below.
+            (track?.summary?.takeIf { it.isNotBlank() && !new }?.let { "$it · " } ?: "") +
                 MissionsApi.sessionsLine(m) + (if (m.ownTower) " · its own tower" else "") + (if (m.state == "closed") " · closed" else ""),
             onBack = onBack,
         )
@@ -215,36 +216,14 @@ fun MissionScreen(
         val activeNow = rememberNow(m.active != null)
         dev.herdertower.phone.api.ActiveTime.line(m.active, activeNow)?.let { line ->
             Text(
-                line, Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.bodySmall,
+                // One line in the new layout: whether it is at work now, and today's time.
+                if (new) line.split(" · ").take(2).joinToString(" · ") else line, Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.bodySmall,
                 color = if (m.active?.now == true) tc.live else if (m.active?.waitingNow == true) tc.decisionInk else tc.muted,
+                maxLines = if (new) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
             )
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Where the space is, in plain parts (a tower that keeps briefs); the goal is in its own card below.
-            m.brief?.let { WhereWeAre(it) }
-            // The goal, and what counts as done.
-            Row(verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f).padding(start = 4.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Labelled("Goal", m.goal?.takeIf { it.isNotBlank() } ?: "No goal yet. Say what this space is for.", dim = m.goal.isNullOrBlank())
-                    m.doneWhen?.takeIf { it.isNotBlank() }?.let { Labelled("Done when", it) }
-                    GoalHistory(m)
-                }
-                if (full && m.state != "closed") Box(
-                    Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Change the goal") { editing = true }.semantics { contentDescription = "Change the goal" },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp), tint = tc.muted) }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (full && m.state != "closed") {
-                    Toggle("Follow", m.follow) { scope.launch { session.followSpace(name, !m.follow).onSuccess { snack(if (!m.follow) "Following $name: its results reach you as they land." else "Not following $name.") }.onFailure { snack(TowerSession.describe(it)) } } }
-                    Toggle("Mute", m.mute) { scope.launch { session.muteSpace(name, !m.mute).onSuccess { snack(if (!m.mute) "$name is muted: its decisions stay here, off your queue." else "$name is back on your queue.") }.onFailure { snack(TowerSession.describe(it)) } } }
-                } else if (supported == false) {
-                    // A tower from before Follow and Mute: its focus holds the other spaces' news.
-                    Toggle("Focus", focused) { scope.launch { session.act { it.focus(if (focused) null else name) }.onSuccess { session.refreshLists() }.onFailure { snack(TowerSession.describe(it)) } } }
-                }
-                if (m.standing) Tag("Standing", tc.muted, Modifier.align(Alignment.CenterVertically))
-            }
-
+        val at = rememberScrollState()
+        val ending: @Composable () -> Unit = {
             // A close under way, or its receipt (what was ended, removed, and kept and why).
             closeAction?.let { a ->
                 ActionCard(a)
@@ -262,42 +241,8 @@ fun MissionScreen(
                     if (full) PillButton("Close $name", primary = true) { closing = true }
                 }
             }
-
-            ReplyCard(session, space = name, onChat = onChat, followed = m.follow)
-            RuleOffers(session, space = name)
-            // A launch from this phone became an act: it can be taken back from here.
-            val acts by session.acts.collectAsStateWithLifecycle()
-            acts.values.filter { it.space == name && it.kind == "launch" && !it.undone && it.undo.possible }.maxByOrNull { it.atMs }?.let { ActCard(it, session) }
-
-            if (done != null) AnsweredRow(done, DecisionModel.went(done, decisions))
-            decisions.forEachIndexed { i, d ->
-                if (d.yours) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false, tag = if (i == 0 && decisions.count { it.open } > 1) "Next" else null)
-                else DecisionDone(d)
-            }
-            if (held.isNotEmpty()) {
-                SectionLabel(DecisionModel.holdLabel(held.size))
-                held.forEach { d -> HeldCard(d, now, host, onQuestion, onSession, showSpace = false) }
-            }
-
-            // The plan it was launched with (planning v2): how far the work is against it, and what changed.
-            val live = remember(state?.plansLive, name) { dev.herdertower.phone.api.PlansApi.liveOf(dev.herdertower.phone.api.PlansApi.live(state?.plansLive), name) }
-            live?.let { LivePlanCard(it) }
-
-            // On prod, on dev, open; and its releases: as the Mac's space panel shows them.
-            track?.takeIf { it.repos.isNotEmpty() }?.let { ReleaseTrackCard(it, now) }
-
-            if (m.requests.isNotEmpty()) {
-                SectionLabel("Requests")
-                m.requests.forEach { r ->
-                    SignRow(
-                        sign = { if (r.finished) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live) else Dot(tc.live, size = 9.dp, modifier = Modifier.padding(start = 5.dp, top = 6.dp)) },
-                        name = r.title.ifBlank { "A request" },
-                        right = if (!r.finished && r.total > 1) "${r.done} of ${r.total}" else if (r.finished) "done" else r.state,
-                        sub = "",
-                    )
-                }
-            }
-
+        }
+        val sessions: @Composable () -> Unit = {
             // Which account each runs on, and what the failover moved (a tower with accounts).
             val board = remember(state?.accounts) { dev.herdertower.phone.api.AccountsApi.parse(state?.accounts) }
             fun seat(address: String?, account: String?) = dev.herdertower.phone.api.AccountsApi.seat(board, address, account) { dayClock(it) }
@@ -335,6 +280,82 @@ fun MissionScreen(
             } else if (m.state != "closed") {
                 EmptyBox("No session runs here now.")
             }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val view = maxHeight
+        Column(Modifier.fillMaxSize().verticalScroll(at).padding(start = 14.dp, end = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // What needs the user here comes first; what the space is and does, under it.
+            if (new) {
+                ReplyCard(session, space = name, onChat = onChat, followed = m.follow)
+                SpaceCards(session, name, decisions, held, done, now, host, room = (view - 34.dp).coerceAtLeast(200.dp), onQuestion, onSession, onTop = { scope.launch { at.animateScrollTo(0) } })
+            }
+            if (new) ending()
+            // Where the space is, in plain parts (a tower that keeps briefs); the goal is in its own card below.
+            m.brief?.let { WhereWeAre(it) }
+            if (new) sessions()
+            // The goal, and what counts as done.
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f).padding(start = 4.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Labelled("Goal", m.goal?.takeIf { it.isNotBlank() } ?: "No goal yet. Say what this space is for.", dim = m.goal.isNullOrBlank())
+                    m.doneWhen?.takeIf { it.isNotBlank() }?.let { Labelled("Done when", it) }
+                    GoalHistory(m)
+                }
+                if (full && m.state != "closed") Box(
+                    Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Change the goal") { editing = true }.semantics { contentDescription = "Change the goal" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Edit, null, Modifier.size(18.dp), tint = tc.muted) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (full && m.state != "closed") {
+                    Toggle("Follow", m.follow) { scope.launch { session.followSpace(name, !m.follow).onSuccess { snack(if (!m.follow) "Following $name: its results reach you as they land." else "Not following $name.") }.onFailure { snack(TowerSession.describe(it)) } } }
+                    Toggle("Mute", m.mute) { scope.launch { session.muteSpace(name, !m.mute).onSuccess { snack(if (!m.mute) "$name is muted: its decisions stay here, off your queue." else "$name is back on your queue.") }.onFailure { snack(TowerSession.describe(it)) } } }
+                } else if (supported == false) {
+                    // A tower from before Follow and Mute: its focus holds the other spaces' news.
+                    Toggle("Focus", focused) { scope.launch { session.act { it.focus(if (focused) null else name) }.onSuccess { session.refreshLists() }.onFailure { snack(TowerSession.describe(it)) } } }
+                }
+                if (m.standing) Tag("Standing", tc.muted, Modifier.align(Alignment.CenterVertically))
+            }
+
+            if (!new) ending()
+
+            if (!new) {
+                ReplyCard(session, space = name, onChat = onChat, followed = m.follow)
+                RuleOffers(session, space = name)
+            }
+            // A launch from this phone became an act: it can be taken back from here.
+            val acts by session.acts.collectAsStateWithLifecycle()
+            acts.values.filter { it.space == name && it.kind == "launch" && !it.undone && it.undo.possible }.maxByOrNull { it.atMs }?.let { ActCard(it, session) }
+
+            if (done != null && !new) AnsweredRow(done, DecisionModel.went(done, decisions))
+            if (!new) decisions.forEachIndexed { i, d ->
+                if (d.yours) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false, tag = if (i == 0 && decisions.count { it.open } > 1) "Next" else null)
+                else DecisionDone(d)
+            }
+            if (held.isNotEmpty() && !new) {
+                SectionLabel(DecisionModel.holdLabel(held.size))
+                held.forEach { d -> HeldCard(d, now, host, onQuestion, onSession, showSpace = false) }
+            }
+
+            // The plan it was launched with (planning v2): how far the work is against it, and what changed.
+            val live = remember(state?.plansLive, name) { dev.herdertower.phone.api.PlansApi.liveOf(dev.herdertower.phone.api.PlansApi.live(state?.plansLive), name) }
+            live?.let { LivePlanCard(it) }
+
+            // On prod, on dev, open; and its releases: as the Mac's space panel shows them.
+            track?.takeIf { it.repos.isNotEmpty() }?.let { ReleaseTrackCard(it, now) }
+
+            if (m.requests.isNotEmpty()) {
+                SectionLabel("Requests")
+                m.requests.forEach { r ->
+                    SignRow(
+                        sign = { if (r.finished) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok) else Dot(if (r.dropped) tc.idle else tc.live, size = 9.dp, modifier = Modifier.padding(start = 5.dp, top = 6.dp)) },
+                        name = r.title.ifBlank { "A request" },
+                        right = if (r.dropped) "dropped" else if (!r.finished && r.total > 1) "${r.done} of ${r.total}" else if (r.finished) "done" else r.state,
+                        sub = "",
+                    )
+                }
+            }
+
+            if (!new) sessions()
 
             if (thread.isNotEmpty() || m.threadCount > 0) {
                 val count = maxOf(m.threadCount, thread.size)
@@ -357,7 +378,9 @@ fun MissionScreen(
                 }
                 Row {
                     if (thread.size > 3) TextButton(onClick = { allThread = !allThread }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        val lost = if (allThread) 0 else thread.dropLast(3).count { !it.delivered }
                         Text(if (allThread) "Only the latest" else "All ${thread.size}", color = tc.muted)
+                        if (lost > 0) Text("  $lost not delivered", color = tc.failed)
                     }
                     if (allThread && spaceThread?.more == true) TextButton(onClick = { scope.launch { session.olderSpaceThread(name).onFailure { snack(TowerSession.describe(it)) } } }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Earlier", color = tc.muted)
@@ -374,6 +397,7 @@ fun MissionScreen(
             if (full && closeAction == null && m.state != "closed" && m.state != "ready" && m.report.isNullOrBlank()) TextButton(onClick = { closing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Close this space", color = tc.muted)
             }
+        }
         }
     }
     host.Dialogs()
@@ -506,7 +530,8 @@ private fun SessionBriefFold(address: String, b: dev.herdertower.phone.api.Sessi
                 .clickable(role = Role.Button, onClickLabel = if (open) "Fold its brief" else "Open its brief") { open = !open },
             contentAlignment = Alignment.CenterStart,
         ) { Text("Brief " + if (open) "▴" else "▾", color = tc.muted, style = MaterialTheme.typography.labelLarge) }
-        if (open) parts.forEach { BriefPart(it) }
+        // What it is stuck on is never folded away.
+        parts.filter { open || it.tone != dev.herdertower.phone.api.Briefs.Tone.Plain }.forEach { BriefPart(it) }
     }
 }
 
@@ -531,7 +556,7 @@ fun SessionSign(status: String) {
         when (status) {
             "working" -> Dot(tc.live, size = 10.dp)
             "blocked" -> Box(Modifier.size(22.dp).clip(CircleShape).background(tc.decision), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PriorityHigh, "Waits for you", Modifier.size(14.dp), tint = tc.onDecision) }
-            "done", "idle" -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+            "done", "idle" -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             "failed", "error", "exited" -> Dot(tc.failed, size = 10.dp)
             else -> Box(Modifier.size(10.dp).clip(CircleShape).background(tc.idle))
         }
@@ -556,7 +581,7 @@ private fun GoalDialog(m: Mission, onDismiss: () -> Unit, onSave: (goal: String,
                         Text("Standing", style = MaterialTheme.typography.bodyLarge)
                         Text("It has no end: it never asks to be closed.", style = MaterialTheme.typography.bodySmall, color = tc.muted)
                     }
-                    Switch(standing, { standing = it }, colors = SwitchDefaults.colors(checkedTrackColor = tc.decision, checkedThumbColor = tc.onDecision))
+                    Switch(standing, { standing = it }, colors = SwitchDefaults.colors(checkedTrackColor = tc.main, checkedThumbColor = tc.onMain))
                 }
             }
         },
