@@ -1012,6 +1012,92 @@ class TowerSessionTest {
         assertEquals(listOf("d2"), s.marked(older).filter { it.live }.map { it.id })
     }
 
+    /** A card with a question of the user's on it, as the tower sends it. */
+    private fun askedBack(id: String, answer: String = "", at: Long = 50, answered: Long? = null) = decision(id).dropLast(1) +
+        ""","again":{"why":"${if (answered == null) "Waiting for the answer to it, asked" else "You asked it"}","at_ms":${answered ?: at}},"asked_back":[{"n":1,"words":"is it tested?","at_ms":$at,"answer":"$answer","by":"","answered_ms":$answered}]}"""
+
+    private fun cards(vararg cards: String) = """{"count":${cards.size},"decisions":[${cards.joinToString(",")}]}"""
+
+    @Test fun wordsThatAreReadAreNeitherInNorBackUntilTheCardSaysSo() = runBlocking {
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(cards(decision("d1"), decision("d2")))
+                "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answering","reading":true,"rule":{"can":true,"text":"Make this a rule: ask"}}""")
+                else -> null
+            }
+        }
+        answers = listOf({ stream(hello(), "event: decisions\ndata: ${cards(decision("d1"), decision("d2"))}\n\n", later = "event: decisions\ndata: ${cards(askedBack("d1"), decision("d2"))}\n\n", laterMs = 1500) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        s.typedAnswers["d1"] = "is it tested?"
+        s.answerDecisionOther(s.decisions.value.first(), "is it tested?", 900).getOrThrow()
+        val a = s.answeredHere.value!!
+        assertEquals("Reading: is it tested?", dev.herdertower.phone.ui.AnswerLineModel.done(a, dev.herdertower.phone.ui.DecisionModel.went(a, s.decisions.value)))
+        assertTrue("no rule for what may be a question", s.ruleOffers.value.isEmpty())
+        until(what = "the card with its question") { s.decisions.value.first().askedBack.isNotEmpty() }
+        assertTrue("open at once, whatever this phone noted", s.decisions.value.first().open)
+        assertNull("not answered, not failed", s.answeredHere.value)
+        assertFalse("settled elsewhere from now on, it says so", s.overHere(s.decisions.value.first()))
+        assertNull("the words are used up", s.typedAnswers["d1"])
+        assertFalse(s.taken("d1"))
+    }
+
+    @Test fun aQuestionThatIsBackBeforeTheReplyIsOpen() = runBlocking {
+        val seen = java.util.concurrent.CountDownLatch(1)
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(cards(decision("d1")))
+                "/v1/decisions/d1/answer" -> {
+                    seen.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    json("""{"ok":true,"id":"d1","state":"answering","reading":true}""")
+                }
+                else -> null
+            }
+        }
+        answers = listOf({ stream(hello(), "event: decisions\ndata: ${cards(decision("d1"))}\n\n", later = "event: decisions\ndata: ${cards(askedBack("d1"))}\n\n", laterMs = 900) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 1 }
+        val sent = async(Dispatchers.IO) { s.answerDecisionOther(s.decisions.value.first(), "is it tested?", 900) }
+        until(what = "the news of it") { s.decisions.value.firstOrNull()?.askedBack?.isNotEmpty() == true }
+        seen.countDown()
+        sent.await().getOrThrow()
+        assertTrue(s.decisions.value.single().open)
+        assertNull(s.answeredHere.value)
+    }
+
+    @Test fun anAnswerThatWaitsIsTakenBackAndItsCardIsOpen() = runBlocking {
+        var tooLate = false
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(cards(decision("d1", state = "answering"), decision("d2")))
+                "/v1/decisions/d1/take-back" ->
+                    if (tooLate) json("""{"error":{"code":"went_in","message":"Not taken back","at_ms":1794171202515}}""", 409)
+                    else json("""{"state":"open","taken_back":["s1"],"went_in":[],"decision":${decision("d1")}}""")
+                "/v1/questions/q9/take-back" -> json("""{"error":{"code":"went_in","message":"Not taken back","at_ms":null}}""", 409)
+                else -> null
+            }
+        }
+        val waits = """{"question":"q1","decision":"d1","session":"t5","name":"shop","space":"sandbox","title":"T","answer":"Only on Mondays","own":false,"at_ms":7}"""
+        val state = "event: state\ndata: {\"phase\":\"idle\",\"answers_waiting\":[$waits]}\n\n"
+        answers = listOf({ stream(hello(), state, "event: decisions\ndata: ${cards(decision("d1", state = "answering"), decision("d2"))}\n\n", later = state, laterMs = 1200) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "what waits") { s.answersWaiting.value.size == 1 && s.decisions.value.size == 2 }
+        val w = s.answersWaiting.value.single()
+        assertEquals("d1", s.takeBack(w).getOrThrow().decision?.id)
+        assertTrue("its card is open again", s.decisions.value.first { it.id == "d1" }.open)
+        assertEquals("their own words are there to change", "Only on Mondays", s.typedAnswers["d1"])
+        assertTrue(s.answersWaiting.value.isEmpty())
+        delay(1500)
+        assertTrue("a state from just before doesn't bring it back", s.answersWaiting.value.isEmpty())
+        tooLate = true
+        assertEquals(1794171202515, (s.takeBack(w).exceptionOrNull() as TowerSession.WentIn).atMs)
+        val alone = w.copy(question = "q9", decision = null)
+        assertNull("its question's own call, and no time known", (s.takeBack(alone).exceptionOrNull() as TowerSession.WentIn).atMs)
+    }
+
     /** The queue without the card can come before the reply does: whose doing it is counts from the tap. */
     @Test fun whatIsDoneHereIsKnownBeforeTheReply() = runBlocking {
         val go = java.util.concurrent.CountDownLatch(1)
@@ -1235,6 +1321,25 @@ class TowerSessionTest {
 
     private fun TowerSession.soon(id: String, index: Int = 0, ms: Long = 60_000) =
         decisions.value.first { it.id == id }.let { answerSoon(it, index, it.options[index].label, ms) }
+
+    /** The answer to the user's own question comes within the seconds of the Undo: the card asks what it asked, and what they tapped goes in, as on the Mac. */
+    @Test fun anAnswerGoesInWhenTheUsersQuestionIsAnsweredMeanwhile() = runBlocking {
+        val told = java.util.concurrent.atomic.AtomicBoolean()
+        val s = queueOf("d1")
+        val before = extra
+        extra = { r ->
+            if (told.get() && sentAnswers().isEmpty() && r.url.encodedPath == "/v1/decisions" && r.method == "GET") json("""{"decisions":[${askedBack("d1", "Yes.", 50, 90)}]}""")
+            else before(r)
+        }
+        withContext(Dispatchers.Main) { s.soon("d1") }
+        told.set(true)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "answered") { s.decisions.value.single().news?.answer == "Yes." }
+        withContext(Dispatchers.Main) { s.sendHeld() }
+        until(what = "over") { s.heldAnswers.value.isEmpty() }
+        assertEquals(1, sentAnswers().size)
+        assertTrue(s.decisions.value.none { it.error != null })
+    }
 
     /** "Allow once" on the phone, "Deny" on the Mac within the seconds of the Undo, and the session asks again: the tower opens the same card. */
     @Test fun anAnswerDoesNotGoToTheCardAskedAgainMeanwhile() = runBlocking {

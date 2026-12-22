@@ -1,5 +1,7 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.runtime.key
+import dev.herdertower.phone.api.DecisionsApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -326,7 +328,9 @@ fun MissionScreen(
             val acts by session.acts.collectAsStateWithLifecycle()
             acts.values.filter { it.space == name && it.kind == "launch" && !it.undone && it.undo.possible }.maxByOrNull { it.atMs }?.let { ActCard(it, session) }
 
-            if (done != null && !new) AnsweredRow(done, DecisionModel.went(done, decisions))
+            val later = if (new) emptyList() else DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value, name)
+            if (done != null && !new && later.none { it.target == done.decision.id }) AnsweredRow(done, DecisionModel.went(done, decisions))
+            later.forEach { w -> key(w.target) { WaitsRow(w, host) {} } }
             if (!new) decisions.forEachIndexed { i, d ->
                 if (d.yours) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false, tag = if (i == 0 && decisions.count { it.open } > 1) "Next" else null)
                 else DecisionDone(d)

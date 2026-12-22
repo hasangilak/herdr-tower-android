@@ -1,5 +1,9 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.TakenBack
+import dev.herdertower.phone.api.WaitingAnswer
+import dev.herdertower.phone.api.DecisionBack
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionOption
 import dev.herdertower.phone.api.DecisionPr
@@ -198,5 +202,38 @@ class FaceModelTest {
         assertNull(FaceModel.failedCheck(v("passed", "not_run")))
         assertEquals("A planned check failed: Check number 1", FaceModel.failedCheck(v("passed", "failed")))
         assertEquals("2 planned checks failed: Check number 0, and 1 more", FaceModel.failedCheck(v("failed", "passed", "failed")))
+    }
+
+    /** Every way the tower says how a card came back: its line stands as it is, or the exchange says it all; never both, never neither. */
+    @Test fun howACardCameBackIsSaidOnce() {
+        fun line(why: String, at: Long) = DecisionBack(why, at)
+        val one = AskedBack(1, "is it tested?", 10)
+        val told = one.copy(answer = "Yes.", by = "the tower", answeredMs = 20)
+        val two = AskedBack(2, "who made it?", 15)
+        val d = Decision(id = "d", kind = "question", title = "Ship it?")
+        fun says(x: Decision) = (FaceModel.cameBack(x) != null) to FaceModel.shownExchange(x).map { it.n }
+
+        assertEquals("never asked", false to emptyList<Int>(), says(d))
+        assertEquals("it waits: the tower's line", true to emptyList<Int>(), says(d.copy(askedBack = listOf(one), again = line("Waiting for the answer to it, asked", 10))))
+        assertEquals("answered: the exchange", false to listOf(1), says(d.copy(askedBack = listOf(told), again = line("You asked it: Yes.", 20))))
+        assertEquals("one answered, one waits: the line has both", true to emptyList<Int>(), says(d.copy(askedBack = listOf(told, two), again = line("2. Waiting\n1. You asked", 20))))
+        assertEquals("both answered", false to listOf(1, 2), says(d.copy(askedBack = listOf(told, two.copy(answer = "Anna.", answeredMs = 30)), again = line("1. You asked\n2. You asked", 30))))
+        assertEquals("it reached nobody: that is said, with what was answered before", true to listOf(1), says(d.copy(askedBack = listOf(told, two), again = line("Your question reached nobody", 40))))
+        assertEquals("taken back after the exchange", true to listOf(1), says(d.copy(askedBack = listOf(told), again = line("Your answer was taken back", 40))))
+        assertEquals("on hold while it was read", true to emptyList<Int>(), says(d.copy(again = line("Your answer didn't go in: this was put on hold meanwhile. Typed", 9))))
+        assertEquals("the last two on the face", listOf(2, 3), FaceModel.exchange(d.copy(askedBack = (1..3).map { told.copy(n = it) })).map { it.n })
+        assertTrue("its line breaks stay", FaceModel.cameBack(d.copy(askedBack = listOf(told, two), again = line("2. Waiting\n1. You asked", 20)))!!.contains("\n"))
+    }
+
+    @Test fun theLineOfAnAnswerThatIsNotInYet() {
+        val w = WaitingAnswer("q", "d", "t5", "shop", "Shop", "T", "Yes,\n open it.")
+        assertEquals("Your answer goes in when shop's turn ends", AnswerLineModel.waits(w))
+        assertEquals("Your answer goes in when t5's turn ends", AnswerLineModel.waits(w.copy(name = "")))
+        assertEquals("“Yes, open it.”", AnswerLineModel.says(w))
+        assertNull(AnswerLineModel.back(TakenBack(takenBack = listOf("t5"))) { it })
+        assertEquals("Taken back, but shop had it already.", AnswerLineModel.back(TakenBack(takenBack = listOf("t6"), wentIn = listOf("t5"))) { "shop" })
+        assertEquals("Too late: your answer went in at 10:31.", AnswerLineModel.notBack(TowerSession.WentIn(5)) { "10:31" })
+        assertEquals("Too late: your answer went in already.", AnswerLineModel.notBack(TowerSession.WentIn(null)))
+        assertEquals("Too late: this is over already.", AnswerLineModel.notBack(dev.herdertower.phone.api.TowerApiException(404, "no_decision", "no")))
     }
 }

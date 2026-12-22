@@ -302,7 +302,8 @@ object DecisionModel {
 
     /** The snack once it went: "Sent to its session: …" (several: "to 2 sessions"). */
     fun noteSent(r: dev.herdertower.phone.api.DecisionAnswered): String =
-        if (r.to.size > 1) "Sent to ${r.to.size} sessions. The card stays here for the merge." else "Sent to its session. The card stays here for the merge."
+        if (r.reading) "Being read first. A question gets its answer here on the card, a change goes to the session that wrote it."
+        else if (r.to.size > 1) "Sent to ${r.to.size} sessions. The card stays here for the merge." else "Sent to its session. The card stays here for the merge."
 
     /**
      * What a card without answers to tap offers instead: the stepper for a
@@ -379,7 +380,7 @@ object DecisionModel {
     }
 
     /** What became of the last answer given here. */
-    enum class Went { OnItsWay, In, Failed }
+    enum class Went { Reading, OnItsWay, In, Failed }
 
     /**
      * Where the answer [a] is now, by the queue's [list]: the tower takes an
@@ -387,7 +388,7 @@ object DecisionModel {
      * into the session, and opens it again when that failed.
      */
     fun went(a: TowerSession.AnsweredHere, list: List<Decision>): Went = when (list.firstOrNull { it.id == a.decision.id }?.state) {
-        "answering" -> Went.OnItsWay
+        "answering" -> if (a.reading) Went.Reading else Went.OnItsWay
         "open", DecisionsApi.SENDING -> Went.Failed
         else -> Went.In
     }
@@ -395,7 +396,7 @@ object DecisionModel {
     /** "Answered: Allow once", "On its way: Allow once", "Didn't go in: Allow once". */
     fun wentLine(a: TowerSession.AnsweredHere, went: Went): String {
         val words = a.answer.trim().replace(Regex("""\s+"""), " ")
-        val head = when (went) { Went.OnItsWay -> "On its way"; Went.In -> "Answered"; Went.Failed -> "Didn't go in" }
+        val head = when (went) { Went.Reading -> "Reading"; Went.OnItsWay -> "On its way"; Went.In -> "Answered"; Went.Failed -> "Didn't go in" }
         return if (words.isEmpty()) head else "$head: $words"
     }
 
@@ -615,6 +616,30 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         // Its card says why, where the answer was tapped: not twice.
         if (e !is DecisionOver && session.decisions.value.any { it.id == d.id && it.error != null }) return
         snack(if (e is DecisionOver) e.message.orEmpty() else DecisionModel.said("Couldn't answer", TowerSession.describe(e)))
+    }
+
+    /** Answers being taken back now, by their card (or question). */
+    var takingBack by mutableStateOf(emptySet<String>())
+        private set
+
+    /**
+     * Takes an answer back that the tower has and that isn't in yet. Its card
+     * opens when that is quick ([onBack]); later the user may be at another
+     * one, which stays: then a line says where it is.
+     */
+    fun takeBack(w: dev.herdertower.phone.api.WaitingAnswer, onBack: (String) -> Unit) {
+        if (w.target in takingBack) return
+        takingBack = takingBack + w.target
+        val from = android.os.SystemClock.uptimeMillis()
+        scope.launch {
+            session.takeBack(w).onSuccess { r ->
+                feel(Feel.Back)
+                val partly = AnswerLineModel.back(r) { a -> r.decision?.sessions?.firstOrNull { it.address == a }?.label ?: a }
+                if (r.decision != null && android.os.SystemClock.uptimeMillis() - from < 1_000) onBack(r.decision.id) else if (partly == null) snack("Taken back. Its card waits in your queue again.")
+                partly?.let(snack)
+            }.onFailure { snack(AnswerLineModel.notBack(it)) }
+            takingBack = takingBack - w.target
+        }
     }
 
     fun dismiss(d: Decision) {
@@ -1151,7 +1176,7 @@ fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (went) {
-            DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
+            DecisionModel.Went.Reading, DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
             DecisionModel.Went.In -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             DecisionModel.Went.Failed -> Icon(Icons.Filled.ErrorOutline, null, Modifier.size(18.dp), tint = tc.failed)
         }

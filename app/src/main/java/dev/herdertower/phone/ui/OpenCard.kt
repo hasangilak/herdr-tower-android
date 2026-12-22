@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.herdertower.phone.data.DecisionNotices
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionPr
 import dev.herdertower.phone.api.MergesApi
@@ -129,7 +131,7 @@ fun OpenCard(
     CompositionLocalProvider(
         LocalAsks provides SteadyModel.asks(steady.shown, known, DecisionModel.blockedSet(steady.shown, sets)?.id),
         LocalNotSent provides { notSent = it to android.os.SystemClock.uptimeMillis() },
-    ) { FaceOf(steady.shown, now, host, onQuestion, onSession, room, least, modifier, showSpace, answers, steady.showAll.takeIf { steady.more }, notSent?.first) }
+    ) { FaceOf(steady.shown, now, host, onQuestion, onSession, room, least, modifier, showSpace, answers, steady.showAll.takeIf { steady.more }, steady.answer, notSent?.first) }
 }
 
 @Composable
@@ -146,6 +148,8 @@ private fun FaceOf(
     answers: Boolean,
     /** Words came since the card opened: shows them. */
     onMore: (() -> Unit)?,
+    /** The answer to the user's question is among them. */
+    answered: Boolean,
     /** Why the last press didn't count, for a moment. */
     notSent: String?,
 ) {
@@ -174,7 +178,8 @@ private fun FaceOf(
     val showLate = {
         onMore?.invoke()
         late++
-        open = true
+        // (What the user asked stands on the face, not in the details.)
+        if (!answered) open = true
     }
     val big = LocalDensity.current.fontScale > 1.3f
     // A short screen: a smaller headline and a reason of one line, so a line or two of what it is about still show above the answers.
@@ -204,7 +209,7 @@ private fun FaceOf(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        listOfNotNull(FaceModel.line(d, now, showSpace).ifEmpty { null }, if (d.back != null) "back from hold" else if (d.again != null) "asked again" else null).joinToString(" · "),
+                        listOfNotNull(FaceModel.line(d, now, showSpace).ifEmpty { null }, if (d.back != null) "back from hold" else null).joinToString(" · "),
                         Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     CardMenu(d, host, onQuestion, onSession)
@@ -216,6 +221,7 @@ private fun FaceOf(
                     }.semantics { heading() }, style = headStyle, color = tc.text,
                     maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
+                Exchange(d, onAnswer = showLate.takeIf { answered && onMore != null })
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
                 if (d.kind == "merge") CompositionLocalProvider(LocalInText provides true) { MergeFace(d, host, known) { aboutCut = it } }
                 else if (face.summary.isNotEmpty()) Text(
@@ -274,7 +280,7 @@ private fun FaceOf(
                             val strong = FontWeight.SemiBold
                             Box(contentAlignment = if (wrapped) Alignment.CenterStart else Alignment.CenterEnd) {
                                 Text(if (big) "Details ▾" else "New details ▾", Modifier.alpha(0f).clearAndSetSemantics {}, fontWeight = strong, maxLines = 1)
-                                Text(if (onMore != null) (if (big) "New ▾" else "New details ▾") else if (open) "Less ▴" else "Details ▾", color = if (onMore != null) tc.text else tc.muted, fontWeight = if (onMore != null) strong else null, maxLines = 1)
+                                Text(if (onMore != null) (if (answered) "Answer ▾" else if (big) "New ▾" else "New details ▾") else if (open) "Less ▴" else "Details ▾", color = if (onMore != null) tc.text else tc.muted, fontWeight = if (onMore != null) strong else null, maxLines = 1)
                             }
                         }
                     }
@@ -295,7 +301,7 @@ private fun FaceOf(
                 else if (goesOn || onMore != null && !under) Text(
                     // Short where there is little room: it must not lie on the question itself.
                     // Words that came late are said here too when the row that says it is out of view.
-                    if (onMore != null && !under) "New ▾" else if (short || big) "More ↓" else "More to read ↓",
+                    if (onMore != null && !under) (if (answered) "Answer ▾" else "New ▾") else if (short || big) "More ↓" else "More to read ↓",
                     Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp)).background(tc.screen)
                         .then(if (onMore != null && !under) Modifier.clickable(role = Role.Button, onClickLabel = "Show the new details", onClick = showLate).semantics { contentDescription = "New details" } else Modifier.semantics { contentDescription = "More to read" })
                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -455,10 +461,40 @@ private fun Minds(p: DecisionPr, broken: Boolean = true) {
     if (scoreShown(p.score, p.impact)) PrModel.scoreShort(p.score)?.takeIf { it.second }?.let { (line, _) -> Text(line, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 }
 
+/**
+ * How the card came back, right under the question: what the user asked on it
+ * with its answer, or the tower's line while it waits. An answer that comes
+ * while the card is open takes the line's own place ([onAnswer] shows it), so
+ * nothing under it moves.
+ */
+@Composable
+private fun Exchange(d: Decision, onAnswer: (() -> Unit)?) {
+    FaceModel.cameBack(d)?.let { line ->
+        val style = MaterialTheme.typography.bodyMedium
+        if (onAnswer == null) Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.decisionInk)
+        else Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Show the answer", onClick = onAnswer)) {
+            Text(line, Modifier.alpha(0f).clearAndSetSemantics {}, style = style)
+            Text("Your question is answered. Show it ▾", Modifier.matchParentSize().semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.live, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    FaceModel.shownExchange(d).forEach { Asked(it) }
+}
+
+/** A question of the user's on a card, and what it was answered. */
+@Composable
+private fun Asked(a: AskedBack) = Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(DecisionNotices.asked(a), style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+    Text(if (a.answered) DecisionNotices.says(a) else "No answer yet.", style = MaterialTheme.typography.bodyMedium, color = if (a.answered) tc.text else tc.muted, fontWeight = if (a.answered) FontWeight.Medium else null)
+}
+
 /** Everything the face leaves out, in sentences: what was cut there, who asks, why it is the user's, the risk, then the message or command whole. */
 @Composable
 private fun CardDetails(d: Decision, face: FaceModel.Face, headCut: Boolean, aboutCut: Boolean) {
-    DecisionModel.topLine(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk) }
+    DecisionModel.backLine(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk) }
+    if (d.askedBack.size > FaceModel.shownExchange(d).size) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Small("What you asked")
+        d.askedBack.sortedBy { it.n }.forEach { Asked(it) }
+    }
     // Cut on the face, and not said again by the full message below.
     val rest = if (d.summary.isBlank()) "" else DecisionModel.unshown(d).orEmpty()
     if (headCut && face.head !in rest) Detail("The whole question", face.head)

@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.DecisionsApi
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,7 +105,8 @@ fun QueueScreen(
     val waiting = decisions.filter { it.yours }
     val answered by session.answeredHere.collectAsStateWithLifecycle()
     val done = answered?.takeIf { it.atMs >= cameAt }
-    val busy = decisions.filter { (it.state == "answering" || it.state == "answered") && it.id != done?.decision?.id }
+    val later = DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value)
+    val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && later.none { it.target == d.id } }
     val (focus, tag) = DecisionModel.focus(waiting, picked, showing)
     val rest = waiting.filter { it.id != focus?.id }
     val (need, line) = DecisionModel.status(waiting.size, MissionsApi.working(missions), reach, current)
@@ -129,13 +131,14 @@ fun QueueScreen(
                     RuleOffers(session)
                 }
             }
-            if (done != null) item(key = "done") { AnsweredRow(done, DecisionModel.went(done, decisions), onOpen = { picked = done.decision.id }) }
+            if (done != null && later.none { it.target == done.decision.id }) item(key = "done") { AnsweredRow(done, DecisionModel.went(done, decisions), onOpen = { picked = done.decision.id }) }
             // By its own key: what was unfolded in one card isn't unfolded in the next.
             if (focus != null) item(key = "o" + focus.id) {
                 DecisionCard(focus, now, host, onQuestion, onSession, tag = tag)
             }
             // Answered elsewhere, or by the tower: under the open card, which they'd push down and pull up again.
             items(busy, key = { "b" + it.id }) { DecisionDone(it) }
+            items(later, key = { "w" + it.target }) { w -> WaitsRow(w, host) { picked = it } }
             if (waiting.isEmpty() && busy.isEmpty()) item(key = "empty") {
                 EmptyBox(if (current) "Nothing needs you." else if (readAt > 0) "Can't tell right now. Nothing waited at ${dayClock(readAt)}." else "Can't tell right now: your queue wasn't read yet.")
             }

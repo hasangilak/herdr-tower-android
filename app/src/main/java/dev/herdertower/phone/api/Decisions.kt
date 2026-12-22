@@ -115,6 +115,8 @@ data class Decision(
     val back: DecisionBack? = null,
     /** The same card asked again minutes after it closed (the same id): why ("Asked again: you answered …") and when. */
     val again: DecisionBack? = null,
+    /** What the user asked back on it before they decide, oldest first, each with its answer once it has one. */
+    @SerialName("asked_back") val askedBack: List<AskedBack> = emptyList(),
     /** A merge card's: what the user asked to have added to its PRs, as sent to their sessions, oldest first (the card stays open). */
     val notes: List<PrNote> = emptyList(),
     /** Who answered or closed it: `mac`, `phone:<device>`, a tower's name, "" when nobody's answer did. */
@@ -147,6 +149,12 @@ data class Decision(
     /** It is still in the queue: open, or its answer going in. */
     val live: Boolean get() = state == "open" || state == "answering" || sending
 
+    /** [again] says what became of a question of the user's on it: it asks what it asked before. */
+    val againIsTheirQuestion: Boolean get() = again?.atMs?.let { at -> askedBack.any { it.atMs == at || it.answeredMs == at } } == true
+
+    /** The answer to a question of the user's, when that is the last thing that happened to it. */
+    val news: AskedBack? get() = again?.atMs?.let { at -> askedBack.filter { it.answered && it.answeredMs == at }.maxByOrNull { it.n } }
+
     /** Made here from a question or from waiting PRs, for a tower without the Quiet Tower. */
     val legacy: Boolean get() = id.startsWith(DecisionsApi.LEGACY)
 }
@@ -162,6 +170,53 @@ data class DecisionHold(
     val by: String = "",
     @SerialName("since_ms") val sinceMs: Long = 0,
     @SerialName("until_prs") val untilPrs: List<String> = emptyList(),
+)
+
+/**
+ * A question the user typed on a card ("is it tested?"): it settles nothing,
+ * the tower answers it. [n]: its number on the card, from 1; [answer] "" while
+ * it waits; [by] who answered (`the tower`, or a session's name).
+ */
+@Serializable
+data class AskedBack(
+    val n: Int = 0,
+    val words: String = "",
+    @SerialName("at_ms") val atMs: Long = 0,
+    val answer: String = "",
+    val by: String = "",
+    @SerialName("answered_ms") val answeredMs: Long? = null,
+) {
+    val answered: Boolean get() = answer.isNotBlank()
+}
+
+/**
+ * An answer that waits for its session's turn to end, which can take an hour:
+ * until then it can be taken back. [question]: the set it answers;
+ * [decision]: the card it was given on (null: none); [own]: the tower's own.
+ */
+@Serializable
+data class WaitingAnswer(
+    val question: String = "",
+    val decision: String? = null,
+    val session: String = "",
+    val name: String = "",
+    val space: String? = null,
+    val title: String = "",
+    val answer: String = "",
+    val own: Boolean = false,
+    @SerialName("at_ms") val atMs: Long = 0,
+) {
+    /** What Undo takes back: its card, else its question. */
+    val target: String get() = decision ?: question
+}
+
+/** `POST …/take-back`: the sessions it never went to, and those that had it already. */
+@Serializable
+data class TakenBack(
+    val state: String = "open",
+    @SerialName("taken_back") val takenBack: List<String> = emptyList(),
+    @SerialName("went_in") val wentIn: List<String> = emptyList(),
+    val decision: Decision? = null,
 )
 
 /** Why a decision came back from hold, and when. */
@@ -223,6 +278,8 @@ data class DecisionAnswered(
     val abandoned: kotlinx.serialization.json.JsonElement? = null,
     /** Whether the answer can become a standing rule, and the words that would ask for it. */
     val rule: DecisionRule? = null,
+    /** Typed words that may ask something back are read first: whether they settle the card isn't known yet. */
+    val reading: Boolean = false,
     /** Words on a merge card: what went ([note]), about which PRs, to which sessions; [state] stays `open`. */
     val note: String? = null,
     val prs: List<String> = emptyList(),
@@ -508,6 +565,13 @@ object DecisionsApi {
      */
     fun closedBy(e: Throwable): String? = (e as? TowerApiException)?.takeIf { it.status == 409 && it.code == "closed" }?.let { it.word("state") ?: "answered" }
 
+    /** Whether [now] wasn't asked anew since [seen]. What becomes of the user's own question on it doesn't ask anything anew. */
+    fun sameAsking(seen: Decision, now: Decision): Boolean = seen.again?.atMs == now.again?.atMs || now.againIsTheirQuestion
+
+    /** The user's answers that wait, oldest first: one for each card, the tower's own left out ([space]: those of it only). */
+    fun waitingAnswers(all: List<WaitingAnswer>, space: String? = null): List<WaitingAnswer> =
+        all.filter { !it.own && it.question.isNotEmpty() && (space == null || it.space.equals(space, ignoreCase = true)) }.distinctBy { it.target }
+
     /**
      * Whether [now] still asks what [seen] asked when its answer was tapped.
      * The same id can ask something else a moment later: closed and asked
@@ -518,7 +582,7 @@ object DecisionsApi {
     fun sameQuestion(seen: Decision, now: Decision): Boolean {
         fun kept(a: String?, b: String?) = a.isNullOrBlank() || a.trim() == b?.trim()
         val title = if (!seen.titleFull.isNullOrBlank() && !now.titleFull.isNullOrBlank()) kept(seen.titleFull, now.titleFull) else kept(seen.title, now.title)
-        return seen.kind == now.kind && seen.again?.atMs == now.again?.atMs && title && kept(seen.detail, now.detail) && kept(seen.full, now.full) &&
+        return seen.kind == now.kind && sameAsking(seen, now) && title && kept(seen.detail, now.detail) && kept(seen.full, now.full) &&
             (now.scores?.high != true || seen.scores?.high == true)
     }
 

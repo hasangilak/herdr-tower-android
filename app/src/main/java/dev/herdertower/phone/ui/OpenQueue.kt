@@ -1,5 +1,7 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.DecisionsApi
+import androidx.compose.runtime.DisposableEffect
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -142,7 +144,12 @@ fun OpenQueue(
     }
     val answered by session.answeredHere.collectAsStateWithLifecycle()
     val done = answered?.takeIf { it.atMs >= cameAt }
-    val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } }
+    val later = DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value)
+    // The last one given here has its Undo above the card already (in large letters that line is too short to say it all).
+    val doneWaits = done?.let { a -> later.firstOrNull { it.target == a.decision.id } }
+    var saidAbove by remember { mutableStateOf(false) }
+    val laterBelow = if (saidAbove && LocalDensity.current.fontScale <= 1.3f) later - setOfNotNull(doneWaits) else later
+    val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
     val rest = waiting.filter { it.id != focus?.id }
@@ -184,7 +191,13 @@ fun OpenQueue(
                             LaunchedEffect(done) { snack(AnswerLineModel.done(done, DecisionModel.went(done, decisions))) }
                         }
                         val went: @Composable () -> Unit = {
-                            if (!tiny && done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+                            if (!tiny && done != null && waiting.none { it.id == done.decision.id }) {
+                                SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host) { picked = it }
+                                DisposableEffect(Unit) {
+                                    saidAbove = true
+                                    onDispose { saidAbove = false }
+                                }
+                            }
                         }
                         val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
                         // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does.
@@ -218,6 +231,7 @@ fun OpenQueue(
                     item(key = "more") { SectionLabel("${rest.size} more waiting") }
                     items(rest, key = { "r" + it.id }) { d -> WaitingRow(d, now) { picked = d.id } }
                 }
+                items(laterBelow, key = { "w" + it.target }) { w -> WaitsRow(w, host) { picked = it } }
                 // Answered elsewhere, or by the tower.
                 items(busy, key = { "b" + it.id }) { DecisionDone(it) }
                 if (onHold.isNotEmpty()) {
@@ -294,6 +308,9 @@ fun SpaceCards(
     }
     // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
     val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
+    val later = DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value, space)
+    val doneWaits = done?.let { a -> later.firstOrNull { it.target == a.decision.id } }
+    val sent = last == null && missed == null && done != null && waiting.none { it.id == done.decision.id }
     if (last != null) HeldLine(last) {
         session.takeBack()?.let {
             feel(Feel.Back)
@@ -303,7 +320,10 @@ fun SpaceCards(
     } else if (missed != null) WrongLine(missed) {
         picked = missed.id
         onTop()
-    } else if (done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+    } else if (sent) SentLine(done!!, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host) {
+        picked = it
+        onTop()
+    }
     if (rest.isNotEmpty()) SectionLabel("${rest.size} more waiting")
     rest.forEach { d ->
         key(d.id) {
@@ -313,7 +333,15 @@ fun SpaceCards(
             }
         }
     }
-    decisions.filter { d -> !d.yours && d.id != done?.decision?.id && held.none { it.decision.id == d.id } }.forEach { DecisionDone(it) }
+    (if (sent && LocalDensity.current.fontScale <= 1.3f) later - setOfNotNull(doneWaits) else later).forEach { w ->
+        key(w.target) {
+            WaitsRow(w, host) {
+                picked = it
+                onTop()
+            }
+        }
+    }
+    decisions.filter { d -> !d.yours && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }.forEach { DecisionDone(it) }
     if (onHold.isNotEmpty()) SectionLabel(DecisionModel.holdLabel(onHold.size))
     onHold.forEach { d -> key(d.id) { HeldRow(d, now, host, onQuestion, onSession, room, showSpace = false) } }
 }
@@ -356,7 +384,9 @@ private fun WaitingRow(d: Decision, now: Long, showSpace: Boolean = true, onClic
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(head, style = MaterialTheme.typography.bodyLarge, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(FaceModel.line(d, now, showSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The user asked something on it: that the answer is there is what they look for.
+        if (d.news != null) Text("Your question is answered", style = MaterialTheme.typography.bodySmall, color = tc.live, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else Text(FaceModel.line(d, now, showSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

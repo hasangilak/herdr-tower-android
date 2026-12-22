@@ -156,6 +156,8 @@ data class TowerState(
     /** What blocked sessions ask (question sets), and how the tower handles them. */
     val questions: List<Question> = emptyList(),
     @SerialName("question_policy") val questionPolicy: String? = null,
+    /** Answers that wait for their session's turn to end, oldest first. Null from a tower before them. */
+    @SerialName("answers_waiting") val answersWaiting: List<WaitingAnswer>? = null,
     /** The open decisions outside muted spaces (the badge); the list itself has its own call and event. Null from a tower before them. */
     @SerialName("decisions_count") val decisionsCount: Int? = null,
     /** How much the tower tells the user: `decisions`, `results` or `everything`. Null from a tower before it. */

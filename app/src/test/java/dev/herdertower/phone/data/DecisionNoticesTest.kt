@@ -1,5 +1,7 @@
 package dev.herdertower.phone.data
 
+import dev.herdertower.phone.api.DecisionBack
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionOption
 import dev.herdertower.phone.api.DecisionPr
@@ -300,6 +302,53 @@ class DecisionNoticesTest {
         val back = d("d1").copy(back = dev.herdertower.phone.api.DecisionBack("you let it go from hold", 7000))
         n.seenBack(back)
         n.follow(listOf(back), background = true)
+        assertEquals(emptyList<String>(), out.posted)
+    }
+
+    /** Who asked something on a card hears the answer once: from its own notification, which is only read. */
+    @Test fun theAnswerToTheUsersQuestionIsNewsOnce() {
+        val out = Recorded()
+        val kept = Kept()
+        val n = DecisionNotices({ true }, out, kept)
+        fun card(vararg a: AskedBack, at: Long) = d("d1").copy(does = emptyList(), scores = Scores(risk = "low"), askedBack = a.toList(), again = DecisionBack("line", at))
+        val asked = AskedBack(1, "is it tested?", 10)
+        val told = asked.copy(answer = "Yes, on two phones.", by = "the tower", answeredMs = 20)
+        n.follow(listOf(d("d1")), background = false)
+        n.follow(listOf(card(asked, at = 10)), background = true)
+        assertEquals("the question going out isn't news", emptyList<String>(), out.posted)
+        n.follow(listOf(card(told, at = 20)), background = true)
+        n.follow(listOf(card(told, at = 20)), background = true)
+        assertEquals("once", listOf("d1"), out.posted)
+        // Read and swiped away; the app was stopped and started since.
+        out.cancel("d1")
+        DecisionNotices({ true }, out, kept).follow(listOf(card(told, at = 20)), background = true)
+        assertEquals(listOf("d1"), out.posted)
+        // A better answer to the same question, and one to another question.
+        n.follow(listOf(card(told.copy(answer = "On three.", answeredMs = 30), at = 30)), background = true)
+        val both = card(told.copy(answer = "On three.", answeredMs = 30), AskedBack(2, "who made it?", 25, "Anna.", "shop", 40), at = 40)
+        n.follow(listOf(both), background = true)
+        assertEquals(listOf("d1", "d1", "d1"), out.posted)
+
+        assertFalse("swiping it away leaves the card", DecisionNotices.swipeDismisses(both))
+        assertTrue("no answers in it: they read first", DecisionNotices.actions(both).isEmpty())
+        assertTrue("another card's is as ever", DecisionNotices.swipeDismisses(d("d1")) && DecisionNotices.actions(card(at = 0).copy(again = null)).isNotEmpty())
+        assertEquals("You asked: who made it?" to "Shop: Anna.", both.news!!.let { DecisionNotices.asked(it) to DecisionNotices.says(it) })
+        assertEquals("You asked: who made it?\nShop: Anna.\n\nYou asked: is it tested?\nThe tower: On three.\n\nAllow d1?", DecisionNotices.newsText(both))
+    }
+
+    @Test fun anAnswerOnAMutedOrHeldCardIsNoNews() {
+        val out = Recorded()
+        val n = DecisionNotices({ true }, out, Kept())
+        val told = d("d1").copy(askedBack = listOf(AskedBack(1, "is it tested?", 10, "Yes.", "the tower", 20)), again = DecisionBack("line", 20))
+        n.follow(listOf(d("d1"), d("d2")), background = false)
+        n.follow(listOf(told.copy(muted = true), told.copy(id = "d2", hold = dev.herdertower.phone.api.DecisionHold("later"))), background = true)
+        assertEquals(emptyList<String>(), out.posted)
+        n.follow(listOf(told, told.copy(id = "d2")), background = true)
+        assertEquals("nor when it comes back: it was there to read", emptyList<String>(), out.posted)
+        // Seen on the screen: no notification for it later.
+        val other = told.copy(id = "d3")
+        n.follow(listOf(other), background = false)
+        n.follow(listOf(other), background = true)
         assertEquals(emptyList<String>(), out.posted)
     }
 }

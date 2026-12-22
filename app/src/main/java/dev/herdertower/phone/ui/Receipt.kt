@@ -61,6 +61,8 @@ object ReceiptModel {
                     how.by == "mac" -> "Answered on your Mac"
                     how.by.startsWith("phone") -> "Answered on a phone"
                     how.by.startsWith("tower") -> "The tower answered"
+                    // By nobody yet: words typed on it are being read, and may turn out to be a question.
+                    how.state == "answering" -> "Being answered"
                     else -> "Answered"
                 }, how.answer,
             )

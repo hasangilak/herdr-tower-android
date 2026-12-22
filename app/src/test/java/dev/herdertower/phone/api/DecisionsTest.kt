@@ -276,4 +276,33 @@ class DecisionsTest {
         val risk = Scores(risk = "low", riskWhy = "", confidence = 0.9, brainConfidence = 0.9, decided = "escalate", decidedWhy = "", line = "")
         assertFalse("the risk turned out high", DecisionsApi.sameQuestion(seen.copy(scores = risk), seen.copy(scores = risk.copy(risk = "high"))))
     }
+
+    private val asked = AskedBack(n = 1, words = "is it tested?", atMs = 10)
+
+    @Test fun whatBecomesOfTheUsersQuestionAsksNothingAnew() {
+        val seen = Decision(id = "d", kind = "question", title = "Ship it?")
+        val waits = seen.copy(askedBack = listOf(asked), again = DecisionBack("Waiting for the answer", 10))
+        val told = seen.copy(askedBack = listOf(asked.copy(answer = "Yes.", answeredMs = 20)), again = DecisionBack("You asked", 20))
+        assertTrue(DecisionsApi.sameQuestion(seen, waits) && DecisionsApi.sameQuestion(waits, told) && DecisionsApi.sameQuestion(seen, told))
+        assertFalse("asked again after it closed", DecisionsApi.sameQuestion(told, told.copy(again = DecisionBack("Asked again: you answered Yes", 30))))
+        assertFalse(DecisionsApi.sameQuestion(seen, seen.copy(again = DecisionBack("Asked again", 30))))
+        assertNull("it waits", waits.news)
+        assertEquals("Yes.", told.news?.answer)
+        assertNull("something else happened since", told.copy(again = DecisionBack("Your answer was taken back", 30)).news)
+    }
+
+    /** The Mac's own list and test, so both show the same lines. */
+    @Test fun theAnswersThatWaitAreTheUsersOneForEachCard() {
+        fun w(q: String, d: String?, space: String, own: Boolean = false) = WaitingAnswer(q, d, "t5", "shop", space, "O", "Yes", own)
+        val all = listOf(w("q1", "d1", "Shop"), w("q2", "d1", "Shop"), w("q3", null, "Docs"), w("q4", "d4", "Shop", own = true), w("", "d5", "Shop"))
+        assertEquals(listOf("d1", "q3"), DecisionsApi.waitingAnswers(all).map { it.target })
+        assertEquals(listOf("q3"), DecisionsApi.waitingAnswers(all, "docs").map { it.target })
+    }
+
+    @Test fun aTowerThatKnowsNeitherSendsNeither() {
+        val d = TowerJson.decodeFromString(Decision.serializer(), """{"id":"d","title":"T"}""")
+        assertTrue(d.askedBack.isEmpty() && d.news == null)
+        assertNull(TowerJson.decodeFromString(TowerState.serializer(), """{"phase":"idle"}""").answersWaiting)
+        assertFalse(TowerJson.decodeFromString(DecisionAnswered.serializer(), """{"id":"d"}""").reading)
+    }
 }

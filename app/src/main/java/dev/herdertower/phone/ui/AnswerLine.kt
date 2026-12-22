@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -40,6 +41,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.herdertower.phone.api.TakenBack
+import dev.herdertower.phone.api.TowerApiException
+import dev.herdertower.phone.api.WaitingAnswer
 import dev.herdertower.phone.data.TowerSession
 import kotlinx.coroutines.launch
 
@@ -49,8 +53,26 @@ object AnswerLineModel {
 
     fun done(a: TowerSession.AnsweredHere, went: DecisionModel.Went): String = when {
         a.over != null -> "Not sent. ${a.over}"
+        went == DecisionModel.Went.Reading -> "Reading: ${words(a.answer)}"
         went == DecisionModel.Went.OnItsWay -> "On its way: ${words(a.answer)}"
         else -> "Answered: ${words(a.answer)}"
+    }
+
+    /** "Your answer goes in when shop's turn ends". */
+    fun waits(w: WaitingAnswer): String = "Your answer goes in when ${w.name.trim().ifEmpty { w.session }}'s turn ends"
+
+    /** What it says, in quotes. */
+    fun says(w: WaitingAnswer): String = "“${words(w.answer)}”"
+
+    /** What came of taking [w] back: null when all of it is back; [name] is a session's, by its address. */
+    fun back(r: TakenBack, name: (String) -> String): String? =
+        r.wentIn.takeIf { it.isNotEmpty() }?.let { "Taken back, but ${it.joinToString(" and ", transform = name)} had it already." }
+
+    /** Why it couldn't be taken back. */
+    fun notBack(e: Throwable, clock: (Long) -> String = { dayClock(it) }): String = when {
+        e is TowerSession.WentIn -> if (e.atMs != null && e.atMs > 0) "Too late: your answer went in at ${clock(e.atMs)}." else "Too late: your answer went in already."
+        (e as? TowerApiException)?.status == 404 -> "Too late: this is over already."
+        else -> "It couldn't be taken back: ${TowerSession.describe(e)}"
     }
 
     /** How much of the time to take it back is left, 1 to 0. */
@@ -78,9 +100,22 @@ fun WrongLine(d: dev.herdertower.phone.api.Decision, onOpen: () -> Unit) = Line(
     text = "An answer didn't go in", about = FaceModel.face(d).head,
 ) { TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open", color = tc.text, fontWeight = FontWeight.SemiBold) } }
 
-/** The last answer the tower took, and "Make it a rule" when it can be one. */
+/**
+ * The last answer the tower took, and "Make it a rule" when it can be one.
+ * While it isn't in yet, Undo stays where it was: its words are read first,
+ * or it waits ([waits]) for its session's turn to end.
+ */
 @Composable
-fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: TowerSession.RuleOffer?, session: TowerSession) {
+fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: TowerSession.RuleOffer?, session: TowerSession, waits: WaitingAnswer? = null, host: DecisionHost? = null, onBack: (String) -> Unit = {}) {
+    val back = waits ?: if (went == DecisionModel.Went.Reading) WaitingAnswer(decision = a.decision.id, answer = a.answer, atMs = a.atMs) else null
+    if (back != null && host != null && a.over == null) {
+        val large = LocalDensity.current.fontScale > 1.3f
+        return Line(
+            lead = { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live) },
+            text = if (waits == null) AnswerLineModel.done(a, went) else (if (large) "Goes in later: " else "") + a.answer.trim().replace(Regex("\\s+"), " "),
+            about = if (waits == null) FaceModel.face(a.decision).head else AnswerLineModel.waits(waits), aboutLines = 2,
+        ) { UndoWaiting(back, host, onBack) }
+    }
     var asking by remember(a.decision.id) { mutableStateOf(false) }
     Line(
         lead = {
@@ -93,6 +128,32 @@ fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: Tower
         text = AnswerLineModel.done(a, went), about = FaceModel.face(a.decision).head,
     ) { if (rule != null) TextButton(onClick = { asking = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Make it a rule", color = tc.text) } }
     if (asking && rule != null) RuleDialog(rule, session) { asking = false }
+}
+
+/** An answer that waits for its session's turn to end, for as long as it does: below the queue, for these come and go by themselves. */
+@Composable
+fun WaitsRow(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).heightIn(min = 56.dp).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+) {
+    CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = tc.live)
+    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(AnswerLineModel.waits(w), style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.Medium)
+        Text(AnswerLineModel.says(w), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+    UndoWaiting(w, host, onBack, row = true)
+}
+
+/** [row]: it can take another one's place by itself, so a tap counts only for the one that stood there. Above the card it is always the last answer's. */
+@Composable
+private fun UndoWaiting(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit, row: Boolean = false) {
+    val still = rememberStill(w.target to w.atMs)
+    val snack = LocalSnack.current
+    val busy = w.target in host.takingBack
+    TextButton(
+        onClick = { if (row && still.press() is Press.Not) snack("This line had only just moved here. Please tap Undo again.") else host.takeBack(w, onBack) }, enabled = !busy,
+        modifier = Modifier.heightIn(min = 48.dp).still(still).semantics { contentDescription = "Undo your answer ${AnswerLineModel.says(w)}" },
+    ) { Text("Undo", color = if (busy) tc.muted else tc.text, fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable
@@ -121,7 +182,7 @@ private fun RuleDialog(o: TowerSession.RuleOffer, session: TowerSession, onClose
 }
 
 @Composable
-private fun Line(lead: @Composable () -> Unit, text: String, about: String, action: @Composable () -> Unit) {
+private fun Line(lead: @Composable () -> Unit, text: String, about: String, aboutLines: Int = 1, action: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).heightIn(min = 52.dp).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -129,7 +190,7 @@ private fun Line(lead: @Composable () -> Unit, text: String, about: String, acti
         Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { lead() }
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
             Text(text, style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (LocalDensity.current.fontScale <= 1.3f) Text(about, style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (LocalDensity.current.fontScale <= 1.3f) Text(about, style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = aboutLines, overflow = TextOverflow.Ellipsis)
         }
         action()
     }
