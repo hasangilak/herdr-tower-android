@@ -206,14 +206,16 @@ data class PrResolved(val asked: Boolean = false, val line: String? = null, val 
 /** The PRs as the app keeps them: by key, the freshest copy of each. */
 object PrsApi {
     /**
-     * Whether [new] replaces [old]: a later look at GitHub does, and so does
-     * a merged or closed one over an open one (it never opens again); an
-     * older copy (a page of the chat loaded late) doesn't.
+     * Whether [new] replaces [old]: a later look at GitHub does (a closed PR
+     * can be opened again), and so does a merged or closed one over an open
+     * one; an older copy (a page of the chat loaded late) doesn't, and nothing
+     * opens a merged one.
      */
     fun newer(old: Pr?, new: Pr): Boolean = when {
         old == null -> true
         old.open && !new.open && new.state.isNotBlank() -> true
-        !old.open && old.state.isNotBlank() && new.open -> false
+        old.state == "merged" && new.open -> false
+        !old.open && old.state.isNotBlank() && new.open -> new.checkedMs > old.checkedMs
         else -> new.checkedMs >= old.checkedMs
     }
 
