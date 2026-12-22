@@ -501,8 +501,19 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         }
     }
 
+    /** How long an answer can be taken back before it goes to the tower; 0: it goes at once (the screens as they were). */
+    var undoMs = 0L
+
+    /** An answer went in, or was taken: what the hand feels. */
+    var feel: (Feel) -> Unit = {}
+
     fun answer(d: Decision, index: Int) {
         if (d.sending || strayTap(d)) return
+        if (undoMs > 0 && d.kind != "merge") {
+            feel(Feel.Taken)
+            session.answerSoon(d, index, d.options.getOrNull(index)?.label ?: return, undoMs)
+            return
+        }
         sent = d.id to index
         if (d.kind == "merge") {
             // One option per PR, in the order to merge them.
@@ -523,6 +534,11 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     fun sendWords(d: Decision, text: String) {
         sent = null
+        if (undoMs > 0) {
+            feel(Feel.Taken)
+            session.answerSoon(d, null, text, undoMs)
+            return
+        }
         scope.launch { session.answerDecisionOther(d, text).onFailure { failed(it, d) } }
     }
 

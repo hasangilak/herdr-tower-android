@@ -251,7 +251,9 @@ fun Shell(
     val phase by voice.phase.collectAsStateWithLifecycle()
     val playing by session.player.nowPlaying.collectAsStateWithLifecycle()
     val connected = link is Link.Live
-    val waiting = decisions.count { it.yours }
+    // One answered a moment ago is off the count already, while it can still be taken back.
+    val heldAnswers by session.heldAnswers.collectAsStateWithLifecycle()
+    val waiting = decisions.count { d -> d.yours && heldAnswers.none { it.decision.id == d.id } }
     val orbPhase = LinkModel.orbPhase(connected, state?.phase, phase is VoiceController.Phase.Recording, phase is VoiceController.Phase.Sending, playing)
 
     // The orb: a tap mutes the whole tower (here and on the Mac), another lets it talk again.

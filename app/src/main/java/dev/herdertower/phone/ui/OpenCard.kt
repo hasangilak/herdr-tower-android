@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -114,63 +115,79 @@ fun OpenCard(
     // A short screen: a smaller headline and a reason of one line, so a line or two of what it is about still show above the answers.
     val short = room < SHORT
     val shape = RoundedCornerShape(22.dp)
-    Column(
-        modifier.fillMaxWidth().clip(shape).background(tc.card.copy(alpha = (tc.card.alpha * 1.7f).coerceAtMost(1f)))
-            .border(1.5.dp, tc.decisionInk.copy(alpha = 0.55f), shape),
-    ) {
-        Column(
-            Modifier.weight(1f, fill = false).padding(top = 6.dp).verticalScroll(words).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    // How far down the question reaches: that much always stays above the answers.
+    var asked by remember(d.id) { mutableIntStateOf(0) }
+    BoxWithConstraints(modifier) {
+        // On its side the phone has width and no height: the words left, the answers right, both always in view.
+        val sideways = maxWidth > 560.dp && room < 360.dp
+        val most = with(LocalDensity.current) { FaceModel.answersMost(maxHeight.value, room.value, asked.toDp().value, big) }.dp
+        val frame = Modifier.fillMaxWidth().clip(shape).background(tc.card.copy(alpha = (tc.card.alpha * 1.7f).coerceAtMost(1f)))
+            .border(1.5.dp, tc.decisionInk.copy(alpha = 0.55f), shape)
+        val says: @Composable (Modifier) -> Unit = { place ->
+            Column(
+                place.padding(top = 6.dp).verticalScroll(words).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        listOfNotNull(FaceModel.line(d, now, showSpace).ifEmpty { null }, if (d.back != null) "back from hold" else if (d.again != null) "asked again" else null).joinToString(" · "),
+                        Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    CardMenu(d, host, onQuestion, onSession)
+                }
                 Text(
-                    listOfNotNull(FaceModel.line(d, now, showSpace).ifEmpty { null }, if (d.back != null) "back from hold" else if (d.again != null) "asked again" else null).joinToString(" · "),
-                    Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    face.head, Modifier.onPlaced { asked = it.positionInParent().y.toInt() + it.size.height }.semantics { heading() }, style = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }, color = tc.text,
+                    fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
-                CardMenu(d, host, onQuestion, onSession)
-            }
-            Text(
-                face.head, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }, color = tc.text,
-                fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
-            )
-            if (d.kind == "merge") MergeFace(d, host, known) { aboutCut = it }
-            else if (face.summary.isNotEmpty()) Text(
-                face.summary,
-                if (face.code) Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.screen).padding(10.dp) else Modifier,
-                style = if (face.code) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
-                color = if (face.code) tc.screenText else tc.text, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { aboutCut = it.hasVisualOverflow },
-            )
-            d.error?.let { Notice("It didn't go in: $it", Icons.Filled.ErrorOutline) }
-            if (open) Column(Modifier.onPlaced { detailsAt = it.positionInParent().y.toInt() }.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                HorizontalDivider(color = tc.edge)
-                CardDetails(d, face, headCut, aboutCut)
+                if (d.kind == "merge") MergeFace(d, host, known) { aboutCut = it }
+                else if (face.summary.isNotEmpty()) Text(
+                    face.summary,
+                    if (face.code) Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.screen).padding(10.dp) else Modifier,
+                    style = if (face.code) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
+                    color = if (face.code) tc.screenText else tc.text, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { aboutCut = it.hasVisualOverflow },
+                )
+                d.error?.let { Notice("It didn't go in: $it", Icons.Filled.ErrorOutline) }
+                if (open) Column(Modifier.onPlaced { detailsAt = it.positionInParent().y.toInt() }.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HorizontalDivider(color = tc.edge)
+                    CardDetails(d, face, headCut, aboutCut)
+                }
             }
         }
-        if (!answers) return@Column
-        // More of the words below: a line says so, where they go under the answers.
-        HorizontalDivider(color = if (words.canScrollForward || words.canScrollBackward) tc.edge else Color.Transparent)
-        Column(
-            Modifier.heightIn(max = room * if (big) 0.5f else 0.72f).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (short) 0.dp else 4.dp),
-            verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 8.dp),
-        ) {
-            when {
-                d.state == "answering" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Carrying out your answer…", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+        val taps: @Composable (Modifier) -> Unit = { place ->
+            Column(
+                place.verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (short) 0.dp else 4.dp),
+                verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 8.dp),
+            ) {
+                when {
+                    d.state == "answering" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Carrying out your answer…", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                    }
+                    !d.open && !d.sending -> DoneLine(d)
+                    chain?.running == true -> ChainBox(chain, onStop = { host.stopChain(chain.id) })
+                    else -> {
+                        chain?.let { ChainBox(it, onStop = null) }
+                        answersOf(d, host, known, blocked, onQuestion).forEach { a -> AnswerButton(a, short, Modifier.alpha(if (d.sending && !a.busy) 0.35f else 1f)) }
+                    }
                 }
-                !d.open && !d.sending -> DoneLine(d)
-                chain?.running == true -> ChainBox(chain, onStop = { host.stopChain(chain.id) })
-                else -> {
-                    chain?.let { ChainBox(it, onStop = null) }
-                    answersOf(d, host, known, blocked, onQuestion).forEach { a -> AnswerButton(a, short, Modifier.alpha(if (d.sending && !a.busy) 0.35f else 1f)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val more = moreWords(d, host, onQuestion)
+                    if (more != null && d.open) TextButton(onClick = more.second, modifier = Modifier.heightIn(min = 48.dp)) { Text(more.first, color = tc.text, fontWeight = FontWeight.Medium) }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (open) "Less ▴" else "Details ▾", color = tc.muted) }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val more = moreWords(d, host, onQuestion)
-                if (more != null && d.open) TextButton(onClick = more.second, modifier = Modifier.heightIn(min = 48.dp)) { Text(more.first, color = tc.text, fontWeight = FontWeight.Medium) }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (open) "Less ▴" else "Details ▾", color = tc.muted) }
+        }
+        if (sideways && answers) Row(frame) {
+            says(Modifier.weight(1f))
+            taps(Modifier.weight(1f))
+        } else Column(frame) {
+            says(Modifier.weight(1f, fill = false))
+            if (answers) {
+                // More of the words below: a line says so, where they go under the answers.
+                HorizontalDivider(color = if (words.canScrollForward || words.canScrollBackward) tc.edge else Color.Transparent)
+                taps(Modifier.heightIn(max = most))
             }
         }
     }

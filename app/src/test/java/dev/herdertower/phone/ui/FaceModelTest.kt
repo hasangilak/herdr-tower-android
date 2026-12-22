@@ -5,6 +5,7 @@ import dev.herdertower.phone.api.DecisionOption
 import dev.herdertower.phone.api.DecisionPr
 import dev.herdertower.phone.api.DecisionSession
 import dev.herdertower.phone.api.Scores
+import dev.herdertower.phone.data.TowerSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,5 +84,36 @@ class FaceModelTest {
     @Test fun everyReasonIsKeptThePicksFirst() {
         val d = Decision(kind = "choice", options = listOf(DecisionOption("A"), DecisionOption("B", pick = true, why = "it reads at small sizes"), DecisionOption("C", why = "it is cheaper")))
         assertEquals(listOf("B" to "it reads at small sizes", "C" to "it is cheaper"), FaceModel.reasons(d))
+    }
+
+    @Test fun aReplyIsOneLineOfPlainWords() {
+        assertEquals("Three things wait for you.", FaceModel.replyLine("**Three things wait for you.**\n\n- one\n- two"))
+        assertEquals("Yes. The shelf plan is ready.", FaceModel.replyLine("Yes.\nThe shelf plan is ready."))
+        assertEquals("the first of a list", FaceModel.replyLine("- the first of a list\n- the second"))
+        assertEquals("Sent a picture", FaceModel.replyLine("  "))
+    }
+
+    @Test fun theAnswerLineNeverSaysAnsweredTooEarly() {
+        val d = Decision(id = "d", kind = "choice", title = "Which colour?")
+        val h = TowerSession.HeldAnswer(d, "Green\n and blue", 0, fromMs = 1_000, forMs = 4_000)
+        assertEquals("Green and blue", AnswerLineModel.held(h))
+        assertEquals("Sending: Green and blue", AnswerLineModel.held(h.copy(going = true)))
+        assertEquals(1f, AnswerLineModel.left(h, 1_000), 0f)
+        assertEquals(.5f, AnswerLineModel.left(h, 3_000), 0f)
+        assertEquals(0f, AnswerLineModel.left(h, 9_000), 0f)
+        val a = TowerSession.AnsweredHere(d, "Green", 9)
+        assertEquals("Answered: Green", AnswerLineModel.done(a, DecisionModel.Went.In))
+        assertEquals("On its way: Green", AnswerLineModel.done(a, DecisionModel.Went.OnItsWay))
+        assertEquals("Not sent. It was dismissed already.", AnswerLineModel.done(a.copy(over = "It was dismissed already."), DecisionModel.Went.In))
+    }
+
+    @Test fun theQuestionAlwaysStaysAboveItsAnswers() {
+        // Room for everything: the answers' share of the screen.
+        assertEquals(504f, FaceModel.answersMost(card = 690f, room = 700f, asked = 90f, big = false), 0.1f)
+        // 22 Dec: at 200% letters with Undo above it, the card showed two answers and no question.
+        assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 140f, big = true), 0.1f)
+        // A question higher than the card scrolls; the first answer is there all the same.
+        assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 400f, big = true), 0.1f)
+        assertEquals(56f, FaceModel.answersMost(card = 100f, room = 420f, asked = 400f, big = true), 0.1f)
     }
 }

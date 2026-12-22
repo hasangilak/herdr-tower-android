@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +83,14 @@ fun OpenQueue(
     val missions by session.missions.collectAsStateWithLifecycle()
     val link by session.link.collectAsStateWithLifecycle()
     val host = rememberDecisionHost(session)
+    val feel = rememberFeel()
+    val context = LocalContext.current
+    LaunchedEffect(host, feel) {
+        host.feel = feel
+        // Whoever asked Android for more time to act gets it here too.
+        val most = context.getSystemService(AccessibilityManager::class.java)
+        host.undoMs = most?.getRecommendedTimeoutMillis(TowerSession.UNDO_MS.toInt(), AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT)?.toLong() ?: TowerSession.UNDO_MS
+    }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(open) {
         if (open != null) {
@@ -94,7 +104,10 @@ fun OpenQueue(
     var leftAt by rememberSaveable { mutableLongStateOf(0L) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { leftAt = System.currentTimeMillis() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        leftAt = System.currentTimeMillis()
+        session.sendHeld()
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         if (leftAt > 0 && System.currentTimeMillis() - leftAt > AWAY_MS) {
             showing = null
@@ -106,10 +119,21 @@ fun OpenQueue(
     }
     val now = rememberNow(decisions.isNotEmpty())
     val reach = link is Link.Live
-    val waiting = decisions.filter { it.yours }
+    // An answer that can still be taken back, or is on its way: its card is off the queue already.
+    val held by session.heldAnswers.collectAsStateWithLifecycle()
+    val rules by session.ruleOffers.collectAsStateWithLifecycle()
+    val waiting = decisions.filter { d -> d.yours && held.none { it.decision.id == d.id } }
+    // One that didn't go in comes back to the front, and says why.
+    val wrong = waiting.lastOrNull { it.error != null }?.id
+    LaunchedEffect(wrong) {
+        if (wrong != null) {
+            picked = wrong
+            feel(Feel.Wrong)
+        }
+    }
     val answered by session.answeredHere.collectAsStateWithLifecycle()
     val done = answered?.takeIf { it.atMs >= cameAt }
-    val busy = decisions.filter { (it.state == "answering" || it.state == "answered") && it.id != done?.decision?.id }
+    val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } }
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val rest = waiting.filter { it.id != focus?.id }
     LaunchedEffect(focus?.id, picked) {
@@ -131,9 +155,16 @@ fun OpenQueue(
                 item(key = "now") {
                     Column(Modifier.fillParentMaxHeight(((view - peek - if (peek > 0.dp) 16.dp else 8.dp) / view).coerceIn(0.1f, 1f)), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
                         ConnectionNotice(link, session, onRepair)
-                        ReplySlot(session, onChat, Modifier.heightIn(max = view * 0.45f))
-                        RuleOffers(session)
-                        if (done != null) AnsweredRow(done, DecisionModel.went(done, decisions), onOpen = { picked = done.decision.id })
+                        val last = held.lastOrNull()
+                        // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
+                        val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
+                        if (!tight || last == null) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f))
+                        if (last != null) HeldLine(last) {
+                            session.takeBack()?.let {
+                                feel(Feel.Back)
+                                picked = it.id
+                            }
+                        } else if (done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
                         if (focus != null) key(focus.id) {
                             OpenCard(focus, now, host, onQuestion, onSession, room = view, modifier = Modifier.weight(1f, fill = false), answers = !typing || view > 300.dp)
@@ -215,7 +246,7 @@ private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modif
         OrbGlyph(Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
         Text(
-            x.reply?.let { DescriptionModel.plain(ChatModel.shots(it).first.replace(Regex("\\s+"), " ")) } ?: "On it: ${x.asked.orEmpty()}",
+            x.reply?.let(FaceModel::replyLine) ?: "On it: ${x.asked.orEmpty()}",
             style = MaterialTheme.typography.bodyMedium, color = if (x.reply == null) tc.muted else tc.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

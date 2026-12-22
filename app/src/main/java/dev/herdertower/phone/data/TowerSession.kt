@@ -372,6 +372,7 @@ class TowerSession(
             if (_offline.value) tryAgain() else if (away != null) checkKeptStream(away)
         } else {
             if (!_foreground.value) return
+            sendHeld()
             awaySince = now
             keepJob?.cancel()
             _kept.value = true
@@ -1327,7 +1328,69 @@ class TowerSession(
     // Make it a rule: an answer given here, as a standing rule
 
     /** A decision answered from this phone: what was chosen or typed, and when the tower took it. */
-    data class AnsweredHere(val decision: Decision, val answer: String, val atMs: Long)
+    data class AnsweredHere(
+        val decision: Decision, val answer: String, val atMs: Long,
+        /** It never went in: the decision was closed first, on another screen or in its session. In words. */
+        val over: String? = null,
+    )
+
+    /**
+     * An answer given here that the tower doesn't have yet. For a few seconds
+     * it can be taken back; then it is on its way ([going]). [index]: the
+     * option's place when it was tapped (its words decide); null: the user's
+     * own words.
+     */
+    data class HeldAnswer(val decision: Decision, val answer: String, val index: Int?, val fromMs: Long, val forMs: Long, val going: Boolean = false)
+
+    private val _heldAnswers = MutableStateFlow<List<HeldAnswer>>(emptyList())
+    /** Answers waiting to be sent or on their way, the last one given last: their cards are off the queue already. */
+    val heldAnswers: StateFlow<List<HeldAnswer>> = _heldAnswers.asStateFlow()
+    private var heldJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Answers [d] in [undoMs], unless it is taken back before. It goes at
+     * once when another answer is given or the app leaves the screen: an
+     * answer is never lost to a changed screen, and never sent twice. If the
+     * app is killed first nothing was sent, and the card is still there.
+     */
+    fun answerSoon(d: Decision, index: Int?, answer: String, undoMs: Long = UNDO_MS) {
+        if (_heldAnswers.value.any { it.decision.id == d.id }) return
+        sendHeld()
+        _heldAnswers.value += HeldAnswer(d, answer, index, System.currentTimeMillis(), undoMs)
+        heldJob = scope.launch {
+            delay(undoMs)
+            sendHeld()
+        }
+    }
+
+    /** The answer that waits, taken back: nothing was sent. Null when it is too late. */
+    fun takeBack(): Decision? {
+        val h = _heldAnswers.value.lastOrNull { !it.going } ?: return null
+        heldJob?.cancel()
+        _heldAnswers.value -= h
+        return h.decision
+    }
+
+    /** What waits is sent now. */
+    fun sendHeld() {
+        val h = _heldAnswers.value.lastOrNull { !it.going } ?: return
+        heldJob?.cancel()
+        _heldAnswers.value = _heldAnswers.value.map { if (it === h) it.copy(going = true) else it }
+        scope.launch {
+            val r = if (h.index == null) answerDecisionOther(h.decision, h.answer) else {
+                // By its words: the tower may have sorted its answers anew since.
+                val d = queue.firstOrNull { it.id == h.decision.id } ?: h.decision
+                val at = if (d.options.getOrNull(h.index)?.label == h.answer) h.index else d.options.indexOfFirst { it.label == h.answer }
+                if (at >= 0) answerDecision(d, at) else {
+                    decisionErrors[d.id] = "its answers changed meanwhile. Look again."
+                    showDecisions()
+                    Result.failure(IllegalStateException("changed"))
+                }
+            }
+            (r.exceptionOrNull() as? DecisionOver)?.let { _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis(), over = it.message) }
+            _heldAnswers.value = _heldAnswers.value.filterNot { it.decision.id == h.decision.id }
+        }
+    }
 
     /** An answer that can become a rule: [text] is what the tower would be asked; [answer] the words given. */
     data class RuleOffer(val id: String, val space: String, val title: String, val text: String, val answer: String?)
@@ -2239,6 +2302,8 @@ class TowerSession(
         _prsSupported.value = false
         decisionHold.clear()
         decisionErrors.clear()
+        heldJob?.cancel()
+        _heldAnswers.value = emptyList()
         queue = emptyList()
         _decisions.value = emptyList()
         _decisionsSupported.value = null
@@ -2314,6 +2379,8 @@ class TowerSession(
         private val RELOAD_WAITS_MS = longArrayOf(2_000, 5_000, -1)
         /** How long an answer sent from here shows as answered while the tower still says open. */
         private const val ANSWERED_HOLD_MS = 5_000L
+        /** How long an answer can be taken back before it is sent. */
+        const val UNDO_MS = 4_000L
         /** How often an action is asked about while it runs, and for how long at most. */
         private const val ACTION_POLL_MS = 2_000L
         /** A Bonjour search: how long it listens, and how often at most. */

@@ -1,0 +1,128 @@
+package dev.herdertower.phone.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.herdertower.phone.data.TowerSession
+import kotlinx.coroutines.launch
+
+/** What the line above the open card says of the last answer. Nothing is called answered before the tower has it. */
+object AnswerLineModel {
+    fun held(h: TowerSession.HeldAnswer): String = (if (h.going) "Sending: " else "") + words(h.answer)
+
+    fun done(a: TowerSession.AnsweredHere, went: DecisionModel.Went): String = when {
+        a.over != null -> "Not sent. ${a.over}"
+        went == DecisionModel.Went.OnItsWay -> "On its way: ${words(a.answer)}"
+        else -> "Answered: ${words(a.answer)}"
+    }
+
+    /** How much of the time to take it back is left, 1 to 0. */
+    fun left(h: TowerSession.HeldAnswer, now: Long): Float = if (h.forMs <= 0) 0f else (1f - (now - h.fromMs).toFloat() / h.forMs).coerceIn(0f, 1f)
+
+    private fun words(s: String) = s.trim().replace(Regex("\\s+"), " ")
+}
+
+/** The answer just given, while it can be taken back: a ring that runs out, and Undo. */
+@Composable
+fun HeldLine(h: TowerSession.HeldAnswer, onUndo: () -> Unit) = Line(
+    lead = {
+        val left = remember(h.decision.id, h.fromMs) { Animatable(AnswerLineModel.left(h, System.currentTimeMillis())) }
+        LaunchedEffect(h.decision.id, h.fromMs) { left.animateTo(0f, tween((left.value * h.forMs).toInt(), easing = LinearEasing)) }
+        if (h.going) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
+        else CircularProgressIndicator({ left.value }, Modifier.size(18.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = tc.text, trackColor = tc.edge)
+    },
+    text = AnswerLineModel.held(h), about = FaceModel.face(h.decision).head,
+) { if (!h.going) TextButton(onClick = onUndo, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo", color = tc.text, fontWeight = FontWeight.SemiBold) } }
+
+/** The last answer the tower took, and "Make it a rule" when it can be one. */
+@Composable
+fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: TowerSession.RuleOffer?, session: TowerSession) {
+    var asking by remember(a.decision.id) { mutableStateOf(false) }
+    Line(
+        lead = {
+            when {
+                a.over != null -> Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text)
+                went == DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
+                else -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+            }
+        },
+        text = AnswerLineModel.done(a, went), about = FaceModel.face(a.decision).head,
+    ) { if (rule != null) TextButton(onClick = { asking = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Make it a rule", color = tc.text) } }
+    if (asking && rule != null) RuleDialog(rule, session) { asking = false }
+}
+
+@Composable
+private fun RuleDialog(o: TowerSession.RuleOffer, session: TowerSession, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val snack = LocalSnack.current
+    var sending by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Make it a rule?") },
+        text = { Text(o.text.removePrefix("Make this a rule: ").replaceFirstChar { it.uppercase() }) },
+        confirmButton = {
+            TextButton(enabled = !sending, onClick = {
+                sending = true
+                scope.launch {
+                    session.makeRule(o)
+                        .onSuccess { snack("Asked the tower: it shows as a behavior change when it's added.") }
+                        .onFailure { snack("Couldn't make it a rule: ${TowerSession.describe(it)}") }
+                    onClose()
+                }
+            }) { Text(if (sending) "Sending…" else "Make it a rule") }
+        },
+        dismissButton = { TextButton(onClick = { session.dropRule(o); onClose() }) { Text("No") } },
+    )
+}
+
+@Composable
+private fun Line(lead: @Composable () -> Unit, text: String, about: String, action: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).heightIn(min = 52.dp).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { lead() }
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (LocalDensity.current.fontScale <= 1.3f) Text(about, style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        action()
+    }
+}

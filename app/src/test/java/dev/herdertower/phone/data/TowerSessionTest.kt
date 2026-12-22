@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import dev.herdertower.phone.api.DecisionsApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -1075,6 +1077,96 @@ class TowerSessionTest {
         assertTrue(s.decisions.value.first { it.id == "d2" }.open)
     }
 
+    /** A queue of [ids]; every answer that reaches the tower is counted in [calls]. [refuse]: ids whose answer it refuses. */
+    private suspend fun queueOf(vararg ids: String, refuse: Map<String, MockResponse> = emptyMap()): TowerSession {
+        val closed = CopyOnWriteArrayList<String>()
+        extra = { r ->
+            val id = r.url.encodedPath.removePrefix("/v1/decisions/").removeSuffix("/answer")
+            when {
+                r.url.encodedPath == "/v1/decisions" && r.method == "GET" -> json("""{"decisions":[${ids.filter { it !in closed }.joinToString(",") { decision(it) }}]}""")
+                r.url.encodedPath.endsWith("/answer") -> refuse[id] ?: run { closed += id; json("""{"ok":true,"id":"$id","state":"answered"}""") }
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == ids.size }
+        return s
+    }
+
+    private fun sentAnswers() = calls.filter { it.startsWith("POST /v1/decisions/") }
+
+    private fun TowerSession.soon(id: String, index: Int = 0, ms: Long = 60_000) =
+        decisions.value.first { it.id == id }.let { answerSoon(it, index, it.options[index].label, ms) }
+
+    @Test fun anAnswerTakenBackIsNeverSent() = runBlocking {
+        val s = queueOf("d1")
+        withContext(Dispatchers.Main) { s.soon("d1", ms = 300) }
+        assertEquals("d1", s.heldAnswers.value.single().decision.id)
+        assertEquals("d1", withContext(Dispatchers.Main) { s.takeBack() }!!.id)
+        assertTrue(s.heldAnswers.value.isEmpty())
+        delay(600)
+        assertEquals("its time ran out after it was taken back", emptyList<String>(), sentAnswers())
+        assertTrue(s.decisions.value.single().open)
+        assertEquals("nothing left to take back", null, withContext(Dispatchers.Main) { s.takeBack() })
+    }
+
+    @Test fun anAnswerLeftAloneIsSentOnceWhenItsTimeIsUp() = runBlocking {
+        val s = queueOf("d1")
+        withContext(Dispatchers.Main) {
+            s.soon("d1", ms = 250)
+            // A second tap on the same card changes nothing.
+            s.soon("d1", index = 1, ms = 250)
+        }
+        assertEquals("nothing goes before", emptyList<String>(), sentAnswers())
+        assertEquals("and nothing is called answered", null, s.answeredHere.value)
+        until(what = "sent") { s.answeredHere.value != null && s.heldAnswers.value.isEmpty() }
+        assertEquals(1, sentAnswers().size)
+        withContext(Dispatchers.Main) { s.sendHeld() }
+        delay(200)
+        assertEquals(1, sentAnswers().size)
+    }
+
+    @Test fun leavingTheAppOrTheNextAnswerSendsTheOneThatWaits() = runBlocking {
+        val s = queueOf("d1", "d2")
+        withContext(Dispatchers.Main) { s.soon("d1"); s.soon("d2") }
+        until(what = "the first one sent") { sentAnswers().size == 1 }
+        assertTrue(sentAnswers().single().contains("/d1/"))
+        assertEquals("only the last one can be taken back", "d2", s.heldAnswers.value.last { !it.going }.decision.id)
+        withContext(Dispatchers.Main) { s.setForeground(false) }
+        until(what = "the second one sent") { sentAnswers().size == 2 }
+        until(what = "nothing waits") { s.heldAnswers.value.isEmpty() }
+    }
+
+    @Test fun anAnswerThatDidntGoInBringsItsCardBackWithWhy() = runBlocking {
+        val s = queueOf("d1", "d2", refuse = mapOf("d1" to json("""{"error":{"code":"changed","message":"the dialog moved on"}}""", 409)))
+        withContext(Dispatchers.Main) { s.soon("d1"); s.sendHeld() }
+        until(what = "refused") { s.heldAnswers.value.isEmpty() }
+        val d = s.decisions.value.first { it.id == "d1" }
+        assertTrue(d.open)
+        assertEquals("the dialog moved on", d.error)
+        assertEquals(null, s.answeredHere.value)
+    }
+
+    @Test fun anAnswerGoesByItsWordsNotByItsPlace() = runBlocking {
+        val s = queueOf("d1")
+        val d = s.decisions.value.single()
+        // Tapped while the answers stood the other way round.
+        withContext(Dispatchers.Main) { s.answerSoon(d.copy(options = d.options.reversed()), 0, d.options.last().label, 60_000); s.sendHeld() }
+        until(what = "sent") { sentAnswers().size == 1 }
+        assertTrue(sentAnswers().single(), sentAnswers().single().contains(DecisionsApi.choiceBody(d.options.lastIndex)))
+        until(what = "done") { s.heldAnswers.value.isEmpty() }
+    }
+
+    @Test fun anAnswerThatIsNoLongerThereIsNotSent() = runBlocking {
+        val s = queueOf("d1")
+        val d = s.decisions.value.single()
+        withContext(Dispatchers.Main) { s.answerSoon(d, 0, "An answer it never had", 60_000); s.sendHeld() }
+        until(what = "given up") { s.heldAnswers.value.isEmpty() }
+        assertEquals(emptyList<String>(), sentAnswers())
+        assertTrue(s.decisions.value.single().error!!.contains("changed"))
+    }
+
     @Test fun aRefusedAnswerStaysOpenAndSaysWhy() = runBlocking {
         extra = { r ->
             when {
@@ -1111,11 +1203,15 @@ class TowerSessionTest {
     /** 14 Nov: a space whose only decision was on hold still showed a 1; held is never counted, only listed under On hold. */
     @Test fun aDecisionOnHoldIsListedApartAndCountedNowhere() = runBlocking {
         val held = decision("d2").removeSuffix("}") + ""","hold":{"reason":"wait for the ingest filters","by":"mac","since_ms":2000,"until_prs":["o/app#829"]}}"""
+        val d1Held = decision("d1").removeSuffix("}") + ""","hold":{"reason":"after the launch","by":"phone:d_test","since_ms":3000}}"""
+        val d2Back = decision("d2").removeSuffix("}") + ""","back":{"why":"you let it go from hold","at_ms":4000}}"""
+        // The tower keeps what it was told: a list read late says the same as the answers did.
+        var list = """{"count":1,"decisions":[${decision("d1")}],"on_hold":[$held]}"""
         extra = { r ->
             when {
-                r.url.encodedPath == "/v1/decisions" -> json("""{"count":1,"decisions":[${decision("d1")}],"on_hold":[$held]}""")
-                r.url.encodedPath == "/v1/decisions/d1/hold" -> json("""{"decision":${decision("d1").removeSuffix("}")},"hold":{"reason":"after the launch","by":"phone:d_test","since_ms":3000}}}""")
-                r.url.encodedPath == "/v1/decisions/d2/unhold" -> json("""{"decision":${decision("d2").removeSuffix("}")},"back":{"why":"you let it go from hold","at_ms":4000}}}""")
+                r.url.encodedPath == "/v1/decisions" -> json(list)
+                r.url.encodedPath == "/v1/decisions/d1/hold" -> { list = """{"count":0,"decisions":[],"on_hold":[$d1Held,$held]}"""; json("""{"decision":$d1Held}""") }
+                r.url.encodedPath == "/v1/decisions/d2/unhold" -> { list = """{"count":1,"decisions":[$d2Back],"on_hold":[$d1Held]}"""; json("""{"decision":$d2Back}""") }
                 else -> null
             }
         }

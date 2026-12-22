@@ -46,6 +46,25 @@ object FaceModel {
     private val COMMIT = Regex("""^\s*(feat|fix|chore|refactor|docs|test|tests|perf|ci|build|style|revert|release)(\([^)]*\))?!?:\s*""", RegexOption.IGNORE_CASE)
 
     /** A PR's title as a sentence: without its ticket's code and without "feat(checkout):". */
+    /**
+     * The most height (dp) the answers may take of a card that has [card]:
+     * most of the screen's [room], but the question itself, [asked] high,
+     * always stays above them. Nobody answers what they can't see.
+     */
+    fun answersMost(card: Float, room: Float, asked: Float, big: Boolean): Float {
+        val share = room * if (big) 0.5f else 0.72f
+        // The card's own edge and the question; a very long one in large letters scrolls.
+        val question = (asked + 14f).coerceAtMost(card * 0.62f)
+        return share.coerceAtMost(card - question).coerceAtLeast(56f)
+    }
+
+    /** A reply on one line: its first line in plain words, with the next one when it only says "Yes." */
+    fun replyLine(reply: String): String {
+        val lines = ChatModel.shots(reply).first.lines().map(DescriptionModel::plain).filter { it.isNotBlank() }
+        val first = lines.firstOrNull() ?: return "Sent a picture"
+        return if (first.length < 12 && lines.size > 1) "$first ${lines[1]}" else first
+    }
+
     fun plainTitle(raw: String): String {
         val t = raw.trim().replaceFirst(TICKET, "").replaceFirst(COMMIT, "").replaceFirst(TICKET, "").trim()
         return t.ifEmpty { raw.trim() }.replaceFirstChar { it.uppercase() }
