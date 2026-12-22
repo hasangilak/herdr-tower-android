@@ -393,6 +393,9 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertTrue("a newer one shows again", ReplyModel.shows(x.copy(at = 2600), closedAt = 2500, now = 3000))
         assertFalse("old: it's in the conversation", ReplyModel.shows(x, closedAt = 0, now = 2000 + ReplyModel.FRESH_MS + 1))
         assertFalse(ReplyModel.shows(null, 0, 0))
+        assertTrue("nothing went wrong", ReplyModel.first(x, wrongAt = 0))
+        assertTrue("it came after an answer that didn't go in", ReplyModel.first(x, wrongAt = 1999))
+        assertFalse("the answer that didn't go in is newer", ReplyModel.first(x, wrongAt = 2001))
     }
 
     // The talk button

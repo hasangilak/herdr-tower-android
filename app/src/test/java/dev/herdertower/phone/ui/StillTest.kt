@@ -91,6 +91,18 @@ class StillTest {
         assertEquals(not(NotSent.Moved), s.tapped())
     }
 
+    @Test fun aSlowScrollIsNoMoveEither() {
+        for (step in listOf(1.4f, 2.9f, 3.4f, 6.5f)) {
+            val s = answer(y = 2_000)
+            now += 3_000
+            var y = 2_000f
+            // The list is laid out some milliseconds after the scroll is told.
+            repeat(30) { stage.scrolled(-step, now); y -= step; now += 4; s.stands(50, Math.round(y), 120, 120); now += 12 }
+            now += 200
+            assertEquals("$step px a frame", true, s.tapped() is Press.Counts)
+        }
+    }
+
     @Test fun aReplyThatComesInDuringAScrollIsAMove() {
         val s = answer(y = 2_000)
         now += 3_000
@@ -122,6 +134,14 @@ class StillTest {
         s.stands(50, 1_000, 120, 59)
         assertEquals(not(NotSent.Cut), s.tapped())
         s.stands(50, 1_000, 120, 60)
+        assertEquals(true, s.tapped() is Press.Counts)
+    }
+
+    @Test fun aTallAnswerCountsOnceAFingerFindsRoomOnIt() {
+        val s = Still(stage, finger = 96) { now }.apply { shows("a", "Yes", true); stands(50, 1_000, 400, 95) }
+        now += 5_000
+        assertEquals(not(NotSent.Cut), s.tapped())
+        s.stands(50, 1_000, 400, 96)
         assertEquals(true, s.tapped() is Press.Counts)
     }
 
