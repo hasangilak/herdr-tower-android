@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -370,7 +371,7 @@ private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modif
     val now = rememberNow(x != null)
     if (x == null || !ReplyModel.shows(x, closedAt, now) || !ReplyModel.first(x, wrongAt)) return otherwise()
     if (open == x.askedAt && open != 0L || x.act != null) {
-        Box(modifier.clip(RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState())) { ReplyCard(session, space = null, onChat = onChat, onClosed = { closedAt = System.currentTimeMillis() }) }
+        Box(modifier.clip(RoundedCornerShape(22.dp)).nestedScroll(TextScroll).verticalScroll(rememberScrollState())) { ReplyCard(session, space = null, onChat = onChat, onClosed = { closedAt = System.currentTimeMillis() }) }
         return
     }
     Row(

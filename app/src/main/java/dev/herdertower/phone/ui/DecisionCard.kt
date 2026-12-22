@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -1021,7 +1022,7 @@ internal fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolea
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            detail, Modifier.then(if (open && !whole) Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()) else Modifier),
+            detail, Modifier.then(if (open && !whole) Modifier.heightIn(max = 320.dp).nestedScroll(TextScroll).verticalScroll(rememberScrollState()) else Modifier),
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.codeText,
             maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) more = it.hasVisualOverflow },

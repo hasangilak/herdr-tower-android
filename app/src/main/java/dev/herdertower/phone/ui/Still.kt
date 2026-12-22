@@ -69,14 +69,14 @@ sealed interface Press {
  * no movement: they see where it goes. It excuses as much as it scrolled, so
  * a reply that comes in above during a scroll still counts as one.
  */
-class Still(private val stage: Stage = Stage, /** So much of a tall answer in view is enough to aim at (px). */ private val finger: Int = Int.MAX_VALUE, private val clock: () -> Long = SystemClock::uptimeMillis) {
+class Still(private val stage: Stage = Stage, /** So much of a tall answer in view is enough to aim at (px). */ private val finger: Int = Int.MAX_VALUE, /** It stands in a text that scrolls by itself. */ private val inText: Boolean = false, private val clock: () -> Long = SystemClock::uptimeMillis) {
     private var card: Any? = null
     private var says: Any? = null
     private var on: Boolean? = null
     private var x = 0
     private var y = 0
     private var placed = false
-    private var placedAt = clock()
+    private var told = stage.told
     private var whole = true
     private var since = clock()
     private var why = NotSent.Came
@@ -106,9 +106,8 @@ class Still(private val stage: Stage = Stage, /** So much of a tall answer in vi
     fun stands(x: Int, y: Int, height: Int, inView: Int) {
         // With large letters, or beside the keyboard, a long answer can be taller than what there is to see: half of it would never be in view.
         whole = height <= 0 || inView * 2 >= height || inView >= finger
-        val now = clock()
-        val own = stage.scrolledSince(placedAt, now)
-        placedAt = now
+        val own = stage.scrolledSince(told, clock(), inText)
+        told = stage.told
         if (placed && abs(x - this.x) <= SLOP && abs(y - this.y) <= SLOP) {
             // A small step of the user's own scroll goes along, or the next one would be measured from before it.
             if (own.start < own.endInclusive && (y - this.y).toFloat() in (own.start - 1)..(own.endInclusive + 1)) this.y = y
@@ -159,22 +158,34 @@ open class Stage {
     /** Since when nothing covers the answers: a menu or dialog closed, the app came to the front. */
     var clearAt = -STILL_MS
         private set
-    /** The last steps of the user's scroll: when, and how far (down is more than 0). */
-    private val steps = ArrayDeque<Pair<Long, Float>>()
+    /** A step of the user's scroll: how far (down is more than 0) lists took it, and how much of that a text took that scrolls by itself. */
+    private class Step(val n: Int, val at: Long, var all: Float, var text: Float = 0f)
+    private val steps = ArrayDeque<Step>()
+    /** The number of the last step: each excuses a move once. */
+    var told = 0
+        private set
 
     fun cleared(now: Long = SystemClock.uptimeMillis()) {
         clearAt = now
     }
 
-    /** The user's finger (or its fling) scrolls by [dy]. */
+    /** The user's finger (or its fling) scrolls by [dy]. Told before a list takes it: one may be laid out at once. */
     fun scrolled(dy: Float, now: Long = SystemClock.uptimeMillis()) {
-        while (steps.isNotEmpty() && now - steps.first().first >= SCROLL_MS) steps.removeFirst()
-        steps.addLast(now to dy)
+        while (steps.isNotEmpty() && now - steps.first().at >= SCROLL_MS) steps.removeFirst()
+        steps.addLast(Step(++told, now, dy))
     }
 
-    /** How far up and down that can have moved an answer since [from]: at the end of a list, or in another one, it moves less. */
-    fun scrolledSince(from: Long, now: Long): ClosedFloatingPointRange<Float> {
-        val by = steps.filter { (at, _) -> at >= from && now - at < SCROLL_MS }.map { it.second }
+    /** What the lists took of the last step, and [text] of that a text the answers don't stand in: what nobody took (at the end) moved nothing. */
+    fun took(all: Float, text: Float) {
+        steps.lastOrNull()?.let {
+            it.all = all
+            it.text = text
+        }
+    }
+
+    /** How far up and down that can have moved an answer since step [n]; [inText]: one that stands in the text. */
+    fun scrolledSince(n: Int, now: Long, inText: Boolean = false): ClosedFloatingPointRange<Float> {
+        val by = steps.filter { it.n > n && now - it.at < SCROLL_MS }.map { if (inText) it.all else it.all - it.text }
         return by.filter { it < 0 }.sum()..by.filter { it > 0 }.sum()
     }
 
@@ -188,9 +199,29 @@ open class Stage {
 object OwnScroll : NestedScrollConnection {
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         Stage.scrolled(available.y)
+        TextScroll.took = 0f // one in a sheet of its own is never asked for it
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        Stage.took(consumed.y, TextScroll.took)
+        TextScroll.took = 0f
         return Offset.Zero
     }
 }
+
+/** On a text that scrolls by itself beside or above the answers: what it takes doesn't move them. */
+object TextScroll : NestedScrollConnection {
+    internal var took = 0f
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        took = consumed.y
+        return Offset.Zero
+    }
+}
+
+/** Whether this stands in such a text and goes along with it (what a PR's session can do, on a card for several). */
+val LocalInText = compositionLocalOf { false }
 
 /** What the card around it asks now: with another question, an answer that looks the same is another one. */
 val LocalAsks = compositionLocalOf<Any?> { null }
@@ -201,7 +232,8 @@ val LocalNotSent = compositionLocalOf<((String) -> Unit)?> { null }
 @Composable
 fun rememberStill(says: Any?, on: Boolean = true): Still {
     val finger = with(LocalDensity.current) { 48.dp.roundToPx() }
-    val still = remember(finger) { Still(finger = finger) }
+    val inText = LocalInText.current
+    val still = remember(finger) { Still(finger = finger, inText = inText) }
     val asks = LocalAsks.current
     SideEffect { still.shows(asks, says, on) }
     return still

@@ -182,4 +182,46 @@ class StillTest {
         now += 1_000
         assertEquals(Press.Counts(2_000), s.press())
     }
+
+    /** The text of a card scrolls and the answers stand below it: when they move then, the scroll didn't do it. */
+    @Test fun aTextThatScrollsAboveTheAnswersExcusesNothing() {
+        val s = answer()
+        now += 5_000
+        repeat(3) { stage.scrolled(-80f, now); stage.took(-80f, text = -80f); now += 16 }
+        s.stands(50, 853, 120, 120)
+        now += 200
+        assertEquals(not(NotSent.Moved), s.tapped())
+    }
+
+    /** At the top of the list the finger pulls on, and a reply comes in above. */
+    @Test fun whatNoListTookExcusesNothing() {
+        val s = answer()
+        now += 5_000
+        repeat(3) { stage.scrolled(80f, now); stage.took(0f, text = 0f); now += 16 }
+        s.stands(50, 1_147, 120, 120)
+        now += 200
+        assertEquals(not(NotSent.Moved), s.tapped())
+    }
+
+    /** A list that is laid out while it takes the step, before it has said how much. */
+    @Test fun eachStepExcusesOnce() {
+        val s = answer()
+        now += 5_000
+        stage.scrolled(-80f, now)
+        s.stands(50, 920, 120, 120)
+        stage.took(-80f, text = 0f)
+        now += 5
+        s.stands(50, 840, 120, 120)
+        now += 200
+        assertEquals(not(NotSent.Moved), s.tapped())
+    }
+
+    /** An answer in the text itself (what a PR's session can do) goes along with it. */
+    @Test fun anAnswerInTheTextGoesAlongWithIt() {
+        val s = Still(stage, inText = true) { now }.apply { shows("a", "Resolve", true); stands(50, 1_000, 120, 120) }
+        now += 5_000
+        for (y in 960 downTo 600 step 40) { stage.scrolled(-40f, now); stage.took(-40f, text = -40f); now += 4; s.stands(50, y, 120, 120); now += 12 }
+        now += 100
+        assertEquals(true, s.tapped() is Press.Counts)
+    }
 }

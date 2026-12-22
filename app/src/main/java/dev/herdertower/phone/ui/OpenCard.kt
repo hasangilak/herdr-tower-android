@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -195,7 +196,7 @@ private fun FaceOf(
             .border(1.5.dp, tc.decisionInk.copy(alpha = 0.55f), shape)
         val says: @Composable (Modifier) -> Unit = { place ->
             Column(
-                place.padding(top = 6.dp).verticalScroll(words).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+                place.padding(top = 6.dp).nestedScroll(TextScroll).verticalScroll(words).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -213,7 +214,7 @@ private fun FaceOf(
                     maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
-                if (d.kind == "merge") MergeFace(d, host, known) { aboutCut = it }
+                if (d.kind == "merge") CompositionLocalProvider(LocalInText provides true) { MergeFace(d, host, known) { aboutCut = it } }
                 else if (face.summary.isNotEmpty()) Text(
                     face.summary,
                     if (face.code) Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.code).padding(10.dp) else Modifier,

@@ -55,6 +55,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -293,7 +294,7 @@ private fun TabPage(
     Text(tab.question.ifBlank { q.title }, style = MaterialTheme.typography.headlineSmall, color = tc.text)
     if (q.detail.isNotBlank()) {
         Text(
-            q.detail, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.codeOnGround).padding(12.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+            q.detail, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.codeOnGround).padding(12.dp).heightIn(max = 220.dp).nestedScroll(TextScroll).verticalScroll(rememberScrollState()),
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.codeText,
         )
     }
