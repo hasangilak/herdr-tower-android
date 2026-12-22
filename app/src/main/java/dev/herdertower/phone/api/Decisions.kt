@@ -154,6 +154,9 @@ data class Decision(
     /** [again] says what became of a question of the user's on it: it asks what it asked before. */
     val againIsTheirQuestion: Boolean get() = again?.atMs?.let { at -> askedBack.any { it.atMs == at || it.answeredMs == at } } == true
 
+    /** A question of the user's on it that nobody got: the tower stopped trying to hand it on, and [again] says so. No answer comes by itself. */
+    val unheard: Boolean get() = again?.atMs != null && !againIsTheirQuestion && askedBack.any { !it.answered }
+
     /** The answer to a question of the user's, when that is the last thing that happened to it. */
     val news: AskedBack? get() = again?.atMs?.let { at -> askedBack.filter { it.answered && it.answeredMs == at }.maxByOrNull { it.n } }
 

@@ -244,12 +244,34 @@ class FaceModelTest {
         val w = WaitingAnswer("q", "d", "t5", "shop", "Shop", "T", "Yes,\n open it.")
         assertEquals("Your answer goes in when shop's turn ends", AnswerLineModel.waits(w))
         assertEquals("Your answer goes in when t5's turn ends", AnswerLineModel.waits(w.copy(name = "")))
+        assertEquals("Goes in after shop's turn", AnswerLineModel.waitsShort(w))
         assertEquals("“Yes, open it.”", AnswerLineModel.says(w))
         assertNull(AnswerLineModel.back(TakenBack(takenBack = listOf("t5"))) { it })
         assertEquals("Taken back, but shop had it already.", AnswerLineModel.back(TakenBack(takenBack = listOf("t6"), wentIn = listOf("t5"))) { "shop" })
         assertEquals("Too late: your answer went in at 10:31.", AnswerLineModel.notBack(TowerSession.WentIn(5)) { "10:31" })
         assertEquals("Too late: your answer went in already.", AnswerLineModel.notBack(TowerSession.WentIn(null)))
         assertEquals("Too late: this is over already.", AnswerLineModel.notBack(dev.herdertower.phone.api.TowerApiException(404, "no_decision", "no")))
+    }
+
+    /** Typed on A, then B answered, which sends A, then B's Undo tapped twice: the second tap finds A's Undo in the same place, and that isn't meant. */
+    @Test fun aSecondTapOnUndoDoesNotTakeTheAnswerBeforeBackToo() {
+        val a = TowerSession.AnsweredHere(Decision(id = "a"), "is it tested?", atMs = 1_000)
+        assertEquals("its own Undo stood there until it was sent", 1_000L, AnswerLineModel.sameUndo("a", a))
+        assertEquals("another answer's Undo stood there", 0L, AnswerLineModel.sameUndo("b", a))
+        assertEquals("none did", 0L, AnswerLineModel.sameUndo(null, a))
+    }
+
+    @Test fun aQuestionNobodyGotIsNotSaidToBeAnswered() {
+        val q = AskedBack(1, "is it tested?", 10)
+        val a = TowerSession.AnsweredHere(Decision(id = "d"), "is it tested?", 1, asked = true)
+        fun says(q: AskedBack, at: Long, large: Boolean = false) = AnswerLineModel.asked(Decision(id = "d", askedBack = listOf(q), again = DecisionBack("why", at)), a, large)
+        assertEquals("Asked: is it tested?", says(q, 10))
+        assertEquals("Your question reached nobody", says(q, 40))
+        assertEquals("Nobody got it", says(q, 40, large = true))
+        val told = q.copy(answer = "Yes.", answeredMs = 20)
+        assertEquals("Your question is answered", says(told, 20))
+        assertFalse("answered, and something else happened since", Decision(askedBack = listOf(told), again = DecisionBack("taken back", 40)).unheard)
+        assertFalse("nothing asked", Decision(again = DecisionBack("asked again", 40)).unheard)
     }
 
     /** A card from further down is answered and asks something back: it waits its turn, the card that is open by then stays. */
