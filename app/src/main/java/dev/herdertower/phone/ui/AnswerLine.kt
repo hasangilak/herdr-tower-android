@@ -205,8 +205,13 @@ fun WaitsRow(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit) = R
     UndoWaiting(w, host, onBack)
 }
 
-/** Whose answer had its Undo above the card last, while it was held here. */
-class UndoStood { var of: String? = null }
+/** Whose answer had its Undo above the card last. Not one that is only on its way: it has no Undo any more. */
+class UndoStood {
+    var of: String? = null
+        private set
+
+    fun stands(h: TowerSession.HeldAnswer) { if (!h.going) of = h.decision.id }
+}
 
 /** So long after an answer was sent, its Undo is still the one that stood there before. */
 private const val SAME_UNDO_MS = 1_500L
