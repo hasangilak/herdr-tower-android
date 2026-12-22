@@ -196,6 +196,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
                 scope.launch { session.dismissQuestion(q.id).onSuccess { onClose() }.onFailure { snack(TowerSession.describe(it)) } }
             }, Modifier.align(Alignment.CenterEnd)) { Text("Dismiss", color = tc.muted) }
         }
+        LinkLine(LocalLinkSays.current)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

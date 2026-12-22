@@ -74,6 +74,8 @@ object RecordModel {
                 "screenshot" -> e.caption ?: e.text
                 // What was asked, what was answered, why, and its risk and confidence.
                 "answered" -> dev.herdertower.phone.api.ScoringApi.recordLine(e.text)
+                // "Which one? -> Green": the answer on a line of its own.
+                "decision", "raise" -> ChatModel.preview(e.text).let { t -> t.lastIndexOf(" -> ").let { at -> if (at < 0) t else t.take(at).trimEnd() + "\n→ " + t.drop(at + 4).trimStart() } }
                 else -> ChatModel.preview(e.text)
             }.trim()
             if (text.isEmpty() && e.kind != "screenshot") return@mapNotNull null
@@ -156,7 +158,7 @@ fun RecordScreen(session: TowerSession, onSession: (String) -> Unit, onShot: (St
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = tc.faint)
                 }
             }
-            if (rows.isEmpty()) item(key = "none") { EmptyBox("Nothing in the record yet.", Modifier.padding(top = 8.dp)) }
+            if (rows.isEmpty()) item(key = "none") { NothingHere("Nothing in the record yet.", "The record shows here", Modifier.padding(top = 8.dp)) }
             var day = ""
             val keys = LazyKeys()
             rows.forEach { r ->

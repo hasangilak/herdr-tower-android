@@ -33,4 +33,19 @@ class LinkModelTest {
         assertEquals(true, here.scan)
         assertEquals(false, LinkModel.connectionNotice(Link.Retrying(10, "The tower closed the connection.", 1))!!.scan)
     }
+
+    @Test fun aLostConnectionIsOneLineWithTheTimeOfWhatIsShown() {
+        val at = { _: Long -> "02:10" }
+        assertNull("all is well", LinkModel.line(Link.Live(false), 5, at))
+        assertNull("a first try isn't a loss", LinkModel.line(Link.Connecting(0), 0, at))
+        // Trying, waiting to try and given up read the same: the line doesn't blink.
+        listOf(Link.Connecting(2, "No answer."), Link.Retrying(5, "No answer.", 2), Link.Offline("No answer.", 1)).forEach {
+            assertEquals("Can't reach the Mac. Showing 02:10", LinkModel.line(it, 5, at))
+        }
+        val off = dev.herdertower.phone.data.RouteWords.NO_NETWORK
+        assertEquals("This phone has no network. Showing 02:10", LinkModel.line(Link.Retrying(5, off, 2), 5, at))
+        assertEquals("nothing to pair", false, LinkModel.connectionNotice(Link.Retrying(5, off, 2))!!.scan)
+        assertEquals("nothing was seen yet", "Can't reach the Mac.", LinkModel.line(Link.Retrying(5, "No answer.", 2), 0, at))
+        assertEquals("This phone has to be paired again. Showing 02:10", LinkModel.line(Link.Revoked("gone"), 5, at))
+    }
 }

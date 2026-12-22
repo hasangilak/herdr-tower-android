@@ -23,6 +23,8 @@ interface PhoneNet {
     fun tailscaleInstalled(): Boolean?
     /** On a Wi-Fi (or wired) network now, the kind the Mac's LAN is on. */
     fun onWifi(): Boolean? = null
+    /** Any network at all; null when unknown. */
+    fun online(): Boolean? = null
     /** Android 17+ keeps this app off the local network until "local network" access is allowed. */
     fun localNetworkBlocked(): Boolean = false
     /** The ranges (`10.10.30`) of the Wi-Fi or wired networks the phone is on now: which of the Mac's networks it is on. */
@@ -71,6 +73,8 @@ class SystemPhoneNet(private val context: Context) : PhoneNet {
         caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     }.getOrNull()
 
+    override fun online(): Boolean? = runCatching { context.getSystemService(ConnectivityManager::class.java)?.let { it.activeNetwork != null } }.getOrNull()
+
     @Suppress("DEPRECATION") // every network, not only the default one: with a VPN up, the default is the VPN
     override fun onWifi(): Boolean? = runCatching {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
@@ -110,6 +114,9 @@ object RouteWords {
     /** No address of the tower answers here: the words, and the card's button opens the scanner. */
     const val OTHER_NETWORK = "Can't reach the tower on this network. Pair again here (scan the QR in Settings → Phone on the Mac), or turn on Tailscale on both."
 
+    /** Nothing to pair or to turn on at the Mac: the phone itself is off every network. */
+    const val NO_NETWORK = "This phone has no network. Turn on Wi-Fi or mobile data; it connects again by itself."
+
     /**
      * No address answered. [tailnet]: the pairing has a Tailscale address
      * (or MagicDNS name) to try; [vpnOn] and [tailscaleInstalled] are the
@@ -123,7 +130,9 @@ object RouteWords {
         localNetworkBlocked: Boolean = false,
         /** How the LAN address failed this time, if it was tried. */
         lan: RouteTry? = null,
+        online: Boolean? = null,
     ): String = when {
+        online == false -> NO_NETWORK
         localNetworkBlocked ->
             "Android keeps this app off the local network, so the Mac can't be reached on Wi-Fi. Tap Allow for local network access" +
                 (if (tailnet) ", or turn Tailscale on." else ".")

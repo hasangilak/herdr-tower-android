@@ -121,6 +121,9 @@ fun OpenQueue(
     val reach = link is Link.Live
     // An answer that can still be taken back, or is on its way: its card is off the queue already.
     val held by session.heldAnswers.collectAsStateWithLifecycle()
+    // Before the tower's first word an empty queue means nothing.
+    val quiet by session.decisionsSupported.collectAsStateWithLifecycle()
+    val read = quiet != null
     val rules by session.ruleOffers.collectAsStateWithLifecycle()
     val waiting = decisions.filter { d -> d.yours && held.none { it.decision.id == d.id } }
     // One that didn't go in comes back to the front, and says why.
@@ -145,7 +148,7 @@ fun OpenQueue(
     }
 
     Column(Modifier.fillMaxSize()) {
-        SlimBar(FaceModel.title(waiting.size), waiting.isNotEmpty(), listOfNotNull(MissionsApi.working(missions).takeIf { it > 0 }?.let { "$it working" }, if (reach) null else "Mac out of reach").joinToString(" · "))
+        SlimBar(if (read || waiting.isNotEmpty()) FaceModel.title(waiting.size) else "Your queue", waiting.isNotEmpty(), MissionsApi.working(missions).takeIf { it > 0 }?.let { "$it working" }.orEmpty())
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val view = maxHeight
             val typing = WindowInsets.isImeVisible
@@ -154,7 +157,8 @@ fun OpenQueue(
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "now") {
                     Column(Modifier.fillParentMaxHeight(((view - peek - if (peek > 0.dp) 16.dp else 8.dp) / view).coerceIn(0.1f, 1f)), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
-                        ConnectionNotice(link, session, onRepair)
+                        // A lost connection is a line at the top; only what the user has to do something about stands here.
+                        if (LinkModel.connectionNotice(link)?.action == NoticeAction.Repair || rememberLocalNetwork { }.needed) ConnectionNotice(link, session, onRepair)
                         val last = held.lastOrNull()
                         // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
                         val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
@@ -170,7 +174,7 @@ fun OpenQueue(
                             OpenCard(focus, now, host, onQuestion, onSession, room = view, modifier = Modifier.weight(1f, fill = false), answers = !typing || view > 300.dp)
                         } else {
                             Text(
-                                if (reach || decisions.isNotEmpty()) "Nothing needs you." else "Nothing needs you, as far as the phone knows: the Mac is out of reach.",
+                                if (read) "The next one shows here." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
                                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
                             )
                         }

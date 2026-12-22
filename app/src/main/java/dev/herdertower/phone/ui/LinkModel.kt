@@ -47,6 +47,21 @@ object LinkModel {
     }
 
     /**
+     * The same on one line at the top of every screen: that the Mac can't be
+     * reached and when what is shown is from ([heardAt], 0: nothing yet). The
+     * rest ([connectionNotice]) is a tap away. Null while all is well.
+     */
+    fun line(link: Link, heardAt: Long, clock: (Long) -> String = { dayClock(it) }): String? {
+        val notice = connectionNotice(link) ?: return null
+        val what = when {
+            notice.action == NoticeAction.Repair -> "This phone has to be paired again."
+            offGrid(link) -> "This phone has no network."
+            else -> "Can't reach the Mac."
+        }
+        return if (heardAt > 0) "$what Showing ${clock(heardAt)}" else what
+    }
+
+    /**
      * The calm card while the phone has stopped trying: "The Mac is offline.
      * The phone stopped trying at 18:05, so it doesn't wake or drain the
      * battery; it tries again when you open the app, or tap Connect."
@@ -54,6 +69,14 @@ object LinkModel {
     fun offlineWords(link: Link.Offline, clock: (Long) -> String = { dayClock(it) }): String =
         "The Mac is offline. The phone stopped trying" + (if (link.sinceMs > 0) " (no answer since ${clock(link.sinceMs)})" else "") +
             ", so it doesn't wake or drain the battery; it tries again when you open the app, or tap Connect."
+
+    /** The phone itself is off every network: nothing about the Mac. */
+    fun offGrid(link: Link): Boolean = when (link) {
+        is Link.Retrying -> link.reason
+        is Link.Connecting -> link.failing
+        is Link.Offline -> link.reason
+        else -> null
+    } == dev.herdertower.phone.data.RouteWords.NO_NETWORK
 
     private fun otherNetwork(reason: String) = reason.startsWith(dev.herdertower.phone.data.RouteWords.OTHER_NETWORK)
 }

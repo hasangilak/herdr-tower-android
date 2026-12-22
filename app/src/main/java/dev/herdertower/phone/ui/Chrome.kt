@@ -109,6 +109,7 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
         }
         if (settings) HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
     }
+    LinkLine(LocalLinkSays.current)
 }
 
 /**
@@ -131,6 +132,8 @@ fun SlimBar(title: String, amber: Boolean, rest: String) {
         }
         HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
     }
+    // The pairing gone has its own card on the queue.
+    LinkLine(LocalLinkSays.current?.takeIf { !it.repair })
 }
 
 /** The four tabs; the queue's carries how many decisions wait, in amber. */
@@ -255,6 +258,15 @@ fun Tag(text: String, color: Color = tc.decisionInk, modifier: Modifier = Modifi
         style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }
+
+/**
+ * [EmptyBox] for a list the Mac fills: [text] when it says there is nothing.
+ * Out of reach the phone can't know that, and says so instead: [what] shows
+ * when the Mac is back.
+ */
+@Composable
+fun NothingHere(text: String, what: String, modifier: Modifier = Modifier) =
+    EmptyBox(if (LocalReach.current) text else "$what when the Mac can be reached again.", modifier)
 
 /** A quiet box with a dashed edge: "Nothing needs you." */
 @Composable

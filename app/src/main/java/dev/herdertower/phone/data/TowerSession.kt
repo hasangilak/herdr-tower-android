@@ -232,6 +232,9 @@ class TowerSession(
     private var awaySince: Long? = null
     /** When the stream last brought anything (a ping at least, every 10 s): a kept stream silent for longer is dead. */
     @Volatile private var lastHeardMs = 0L
+
+    /** When the tower last said anything: what is on screen is from then. 0: not since the app started. */
+    fun heardAtMs(): Long = lastHeardMs
     /** The next stream opens quietly: the app was live when it went (or its kept stream dropped in the background). */
     private var quietNext = false
     /** The last clip heard (or seen) here, to ask for what was missed after a gap. */
@@ -538,6 +541,7 @@ class TowerSession(
         onWifi = net.onWifi(),
         localNetworkBlocked = net.localNetworkBlocked(),
         lan = _routeTries.value.firstOrNull { !it.host.tailscale && it.outcome != RouteOutcome.Answered },
+        online = net.online(),
     )
 
     /** Tries one address: hello over a short connect, the pinned certificate checked as everywhere. */
