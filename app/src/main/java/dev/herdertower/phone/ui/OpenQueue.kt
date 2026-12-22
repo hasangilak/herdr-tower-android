@@ -101,8 +101,8 @@ fun OpenQueue(
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        // (An answer that waits is sent when the app leaves the screen, by the session: a turned phone stops this one too, and isn't leaving.)
         leftAt = System.currentTimeMillis()
-        session.sendHeld()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         if (leftAt > 0 && System.currentTimeMillis() - leftAt > AWAY_MS) {
@@ -126,7 +126,8 @@ fun OpenQueue(
     val wrong = waiting.lastOrNull { it.error != null }?.id
     LaunchedEffect(wrong) {
         if (wrong != null) {
-            picked = wrong
+            // Unless a notification just opened another one.
+            if (open == null) picked = wrong
             feel(Feel.Wrong)
         }
     }
@@ -138,8 +139,10 @@ fun OpenQueue(
     LaunchedEffect(focus?.id, picked) {
         val before = showing
         showing = focus?.id
-        if (focus == null || before == null || before == focus.id) return@LaunchedEffect
+        if (focus == null || before == focus.id) return@LaunchedEffect
+        // Also one that comes into an empty queue: its answers stand exactly where the last ones stood.
         host.tookPlace(focus.id)
+        if (before == null) return@LaunchedEffect
         if (picked == focus.id) list.animateScrollToItem(0) else if (list.canScrollBackward) list.scrollToItem(0)
     }
 
@@ -149,7 +152,8 @@ fun OpenQueue(
             val view = maxHeight
             val typing = WindowInsets.isImeVisible
             // The next ones show their label under the card where there is room for it: the count at the top says it anyway.
-            val peek = if (rest.isEmpty() || view < 460.dp) 0.dp else 26.dp
+            // Kept free also while none waits: the answers must not move when one comes or goes.
+            val peek = if (view < 460.dp) 0.dp else 26.dp
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "now") {
                     Column(Modifier.fillParentMaxHeight(((view - peek - if (peek > 0.dp) 16.dp else 8.dp) / view).coerceIn(0.1f, 1f)), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
@@ -162,7 +166,8 @@ fun OpenQueue(
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
                                 feel(Feel.Back)
-                                picked = it.id
+                                picked = it.decision.id
+                                if (it.typed) host.words = it.decision
                             }
                         } else if (done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
@@ -248,7 +253,7 @@ fun SpaceCards(
     LaunchedEffect(focus?.id) {
         val before = showing
         showing = focus?.id
-        if (focus != null && before != null && before != focus.id) host.tookPlace(focus.id)
+        if (focus != null && before != focus.id) host.tookPlace(focus.id)
     }
     if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room), showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
     // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
@@ -256,7 +261,8 @@ fun SpaceCards(
     if (last != null) HeldLine(last) {
         session.takeBack()?.let {
             feel(Feel.Back)
-            picked = it.id
+            picked = it.decision.id
+            if (it.typed) host.words = it.decision
         }
     } else if (done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
     if (rest.isNotEmpty()) SectionLabel("${rest.size} more waiting")
