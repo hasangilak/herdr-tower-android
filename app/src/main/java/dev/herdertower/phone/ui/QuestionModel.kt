@@ -6,6 +6,7 @@ import dev.herdertower.phone.api.Question
 import dev.herdertower.phone.api.QuestionTab
 import dev.herdertower.phone.api.Recommendation
 import dev.herdertower.phone.api.TabAnswer
+import dev.herdertower.phone.data.TowerSession
 
 /**
  * What the user has picked so far for one question: options (one, or
@@ -99,7 +100,7 @@ object QuestionModel {
     fun statusWords(q: Question): String? = when (q.status) {
         "answering" -> "Typing your answers into ${q.who}…"
         "queued" -> "Your answer goes in when ${q.who} stops working."
-        "failed" -> "Couldn't answer: ${q.error ?: "it stopped"}. Try again, or answer in the terminal."
+        "failed" -> if (q.error == TowerSession.UNSURE) "${q.error} If the question stays open, it didn't: try again." else "Couldn't answer: ${q.error ?: "it stopped"}. Try again, or answer in the terminal."
         "answered" -> "Answered."
         else -> null
     }

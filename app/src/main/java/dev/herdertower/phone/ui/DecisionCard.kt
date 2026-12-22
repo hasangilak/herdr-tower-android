@@ -426,8 +426,8 @@ object DecisionModel {
         return if (words.isEmpty()) head else "$head: $words"
     }
 
-    /** [before], and why; the tower's own "Not sent: …" is the whole sentence already. */
-    fun said(before: String, why: String): String = if (why.startsWith("Not sent")) why else "$before: $why"
+    /** [before], and why; the tower's own "Not sent: …" is the whole sentence already, and so is that nobody knows. */
+    fun said(before: String, why: String): String = if (why.startsWith("Not sent") || why == TowerSession.UNSURE) why else "$before: $why"
 
     /** Why an answer didn't go in, on its card. */
     fun notIn(why: String): String = said("It didn't go in", why)
@@ -534,7 +534,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         scope.launch {
             session.answerQuestion(q.id, listOf(dev.herdertower.phone.api.TabAnswer(0, choice)), shownMs)
                 .onSuccess { snack("Answered: $label") }
-                .onFailure { snack(DecisionModel.said("Couldn't answer", TowerSession.describe(it))) }
+                .onFailure { snack(DecisionModel.said("Couldn't answer", TowerSession.why(it))) }
         }
     }
 
@@ -656,7 +656,8 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             session.answerSoon(d, null, text, undoMs, shownMs = shownMs)
             return true
         }
-        scope.launch { session.answerDecisionOther(d, text, shownMs).onSuccess { session.wordsWentIn(d.id) }.onFailure { session.wordsUnsent(d, text, it); failed(it, d) } }
+        // (Not known yet whether they are in: the card says so, or their own line once it is gone. A bar would still say it when they are.)
+        scope.launch { session.answerWords(d, text, shownMs).onFailure { if (TowerSession.neverWentIn(it)) failed(it, d) } }
         return true
     }
 
@@ -666,7 +667,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     private fun failed(e: Throwable, d: Decision) {
         // Its card says why, where the answer was tapped: not twice.
         if (e !is DecisionOver && session.decisions.value.any { it.id == d.id && it.error != null }) return
-        snack(if (e is DecisionOver) e.message.orEmpty() else DecisionModel.said("Couldn't answer", TowerSession.describe(e)))
+        snack(if (e is DecisionOver) e.message.orEmpty() else DecisionModel.said("Couldn't answer", TowerSession.why(e)))
     }
 
     /** Answers being taken back now, by their card (or question). */
@@ -1057,7 +1058,7 @@ private fun CardOf(
                     if (small.isNotEmpty()) FlowRow(if (small.any(::going)) Modifier else back(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         small.forEach { i ->
                             val still = rememberStill(d.options[i].label, current)
-                            PillButton(d.options[i].label, Modifier.still(still), enabled = current, onClick = still.tap(sends(d.options[i].label) { host.answer(d, i, it) }))
+                            PillButton(d.options[i].label, Modifier.still(still), enabled = current, whole = true, onClick = still.tap(sends(d.options[i].label) { host.answer(d, i, it) }))
                         }
                     }
                     // Under the Merge button: more for its PRs, in the user's words, and what was asked already.

@@ -1,6 +1,7 @@
 package dev.herdertower.phone.ui
 
 import dev.herdertower.phone.api.Decision
+import dev.herdertower.phone.data.Fate
 
 /**
  * What the user's own words answer, while they are being typed. The question
@@ -68,14 +69,20 @@ class TypedFor(opened: Decision, atMs: Long, private var listed: Boolean = false
         fun notice(ask: Ask, refused: Boolean, copied: Boolean = false): String = when {
             ask.gone -> gone(refused, copied)
             ask.turn == Turn.Text -> if (refused) "Nothing sent: this has changed. Look at the card." else "This has changed. Look at the card."
-            ask.turn == Turn.Again -> if (refused) "Nothing sent: it is asked again." else "It is asked again:"
-            else -> if (refused) CHANGED_REFUSED else CHANGED
+            else -> changed(ask.turn == Turn.Again, refused)
         }
 
         fun gone(refused: Boolean, copied: Boolean): String =
             if (copied) "Copied. This has left your queue." else if (refused) "Nothing sent: this has left your queue." else "This has left your queue. You can copy your words."
 
-        const val CHANGED = "The question has changed:"
-        const val CHANGED_REFUSED = "Nothing sent: the question has changed."
+        /** Above a question that is another one now, or the same asked once more ([again]). */
+        fun changed(again: Boolean, refused: Boolean): String = when {
+            again -> if (refused) "Nothing sent: it is asked again." else "It is asked again:"
+            else -> if (refused) "Nothing sent: the question has changed." else "The question has changed:"
+        }
+
+        /** Above the words left on the page of a question set that is over. */
+        fun over(fate: Fate, refused: Boolean, copied: Boolean): String =
+            if (fate == Fate.Unknown && !copied && !refused) "The connection broke and this has left your queue, so your answer may be in. You can copy your words." else gone(refused, copied)
     }
 }

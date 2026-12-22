@@ -181,6 +181,37 @@ class StillTest {
         assertEquals(not(NotSent.Came), s.tapped())
     }
 
+    /**
+     * The line of a lost connection takes its room at the top. On a small phone the open card goes 49 dp down with it and up
+     * again when it goes: then the second answer stands where a finger aims at the first. While the line is there no answer
+     * can be tapped ([LinkModelTest]); this is a press after it, whichever the screen shows first, the move or the answers
+     * that can be tapped again, and at any moment.
+     */
+    @Test fun whenTheLineOfALostConnectionGoesNoPressIsForTheAnswerThatCameUnderTheFinger() {
+        for (moveFirst in listOf(true, false)) for (gap in listOf(0L, 16, 100)) {
+            val first = answer(says = "First", y = 1_098)
+            val second = answer(says = "Second", y = 1_210)
+            listOf(first, second).forEach { it.shows("a", if (it === first) "First" else "Second", false) }
+            now += 5_000
+            // A finger is down on the first one's middle, 1158, when the line goes; that is the second one's place from now on.
+            first.down()
+            val move = { first.stands(50, 1_000, 120, 120); second.stands(50, 1_112, 120, 120) }
+            val on = { first.shows("a", "First", true); second.shows("a", "Second", true) }
+            if (moveFirst) move() else on()
+            now += gap
+            if (moveFirst) on() else move()
+            val gone = now
+            first.lifted()
+            assertEquals("down before, up after", true, first.press() is Press.Not)
+            for (ms in 0 until STILL_MS step 10) {
+                now = gone + ms
+                assertEquals("$ms ms after it went", true, second.tapped() is Press.Not)
+            }
+            now = gone + STILL_MS
+            assertEquals("it has stood there for that long: it is the one they see", true, second.tapped() is Press.Counts)
+        }
+    }
+
     @Test fun theTowersOwnNotSentIsSaidOnce() {
         assertEquals("Not sent: the card had only just come up. Please look and tap again.", DecisionModel.notIn(NotSent.Came.words))
         assertEquals("It didn't go in: the dialog moved on", DecisionModel.notIn("the dialog moved on"))

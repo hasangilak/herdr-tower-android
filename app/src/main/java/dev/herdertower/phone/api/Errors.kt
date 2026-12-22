@@ -32,4 +32,4 @@ open class TowerApiException(
 class UnauthorizedException(code: String, message: String) : TowerApiException(401, code, message)
 
 /** The tower couldn't be reached (no route, refused, timed out). */
-class UnreachableException(message: String, cause: Throwable?) : IOException(message, cause)
+class UnreachableException(message: String, cause: Throwable?, /** No connection came up at all: nothing of what was sent can have arrived. */ val neverSent: Boolean = false) : IOException(message, cause)

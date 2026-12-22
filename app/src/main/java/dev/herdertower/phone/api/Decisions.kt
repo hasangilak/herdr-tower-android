@@ -637,6 +637,35 @@ object DecisionsApi {
         return all.removePrefix(lead).trim()
     }
 
+    /**
+     * Whether [d] has [words], sent from here with no reply, as its answer:
+     * true when it has them, or got them as a question of the user's; false
+     * when it is open, was put away, or somebody else answered something
+     * else; null when that can't be told. (The answer to a question set
+     * names nobody, and has the words of all its questions.)
+     */
+    fun took(d: Decision, words: String): Boolean? {
+        val all = words.split("\n\n").filter(String::isNotBlank)
+        val set = d.questionId != null
+        return when {
+            all.isEmpty() -> null
+            d.askedBack.any { a -> all.all { within(a.words, it) } } -> true
+            d.state == "open" || d.state == "dismissed" -> false
+            if (set) all.all { within(d.answer, it) } else spaced(d.answer) == spaced(words) -> true
+            set || d.by.isBlank() || d.by.startsWith("phone") -> null
+            else -> false
+        }
+    }
+
+    private fun spaced(text: String): String = text.trim().replace(Regex("\\s+"), " ")
+
+    /** Whether [text] has [words] in it, from one end of a word to the other. */
+    private fun within(text: String, words: String): Boolean {
+        val (t, w) = spaced(text) to spaced(words)
+        return generateSequence(t.indexOf(w)) { t.indexOf(w, it + 1) }.takeWhile { it >= 0 }
+            .any { i -> (i == 0 || !t[i - 1].isLetterOrDigit()) && t.getOrNull(i + w.length)?.isLetterOrDigit() != true }
+    }
+
     /** "It was answered already, on another screen or in its session." */
     fun closedWords(state: String): String = when (state) {
         "dismissed" -> "It was dismissed already."
