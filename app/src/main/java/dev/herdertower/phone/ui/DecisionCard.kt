@@ -379,6 +379,14 @@ object DecisionModel {
         return list.sortedBy { at[it.id] ?: Int.MAX_VALUE }
     }
 
+    /**
+     * The card the user [picked] stays theirs until another one took its place
+     * ([stood] there before, [now] it is another, or none): when it comes back
+     * later (it was answered and asks something, say), it doesn't push the
+     * one that is open then out of its place.
+     */
+    fun stillPicked(picked: String?, stood: String?, now: String?): String? = if (picked != null && stood == picked && now != picked) null else picked
+
     /** What became of the last answer given here. */
     enum class Went { Reading, Asked, OnItsWay, In, Failed }
 
@@ -387,8 +395,10 @@ object DecisionModel {
      * answered decision off it, keeps one whose answer it is still typing
      * into the session, and opens it again when that failed.
      */
-    fun went(a: TowerSession.AnsweredHere, list: List<Decision>): Went = if (a.asked) Went.Asked else when (list.firstOrNull { it.id == a.decision.id }?.state) {
-        "answering" -> if (a.reading) Went.Reading else Went.OnItsWay
+    fun went(a: TowerSession.AnsweredHere, list: List<Decision>): Went = if (a.asked) Went.Asked else if (a.lost) Went.Failed
+    // (Its card can be on hold meanwhile, and off the queue: that doesn't make it answered.)
+    else if (a.reading) Went.Reading else when (list.firstOrNull { it.id == a.decision.id }?.state) {
+        "answering" -> Went.OnItsWay
         "open", DecisionsApi.SENDING -> Went.Failed
         else -> Went.In
     }
@@ -635,7 +645,8 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             session.takeBack(w).onSuccess { r ->
                 feel(Feel.Back)
                 val partly = AnswerLineModel.back(r) { a -> r.decision?.sessions?.firstOrNull { it.address == a }?.label ?: a }
-                if (r.decision != null && android.os.SystemClock.uptimeMillis() - from < 1_000) onBack(r.decision.id) else if (partly == null) snack("Taken back. Its card waits in your queue again.")
+                if (r.decision?.held == false && android.os.SystemClock.uptimeMillis() - from < 1_000) onBack(r.decision.id)
+                else if (partly == null) snack(if (r.decision?.held == true) "Taken back. Its card is on hold." else "Taken back. Its card waits in your queue again.")
                 partly?.let(snack)
             }.onFailure { snack(AnswerLineModel.notBack(it)) }
             takingBack = takingBack - w.target

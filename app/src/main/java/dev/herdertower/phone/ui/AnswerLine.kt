@@ -56,6 +56,7 @@ object AnswerLineModel {
         a.over != null -> "Not sent. ${a.over}"
         went == DecisionModel.Went.Reading -> "Reading: ${words(a.answer)}"
         went == DecisionModel.Went.Asked -> "Asked: ${words(a.answer)}"
+        went == DecisionModel.Went.Failed -> "Didn't go in: ${words(a.answer)}"
         went == DecisionModel.Went.OnItsWay -> "On its way: ${words(a.answer)}"
         else -> "Answered: ${words(a.answer)}"
     }
@@ -100,7 +101,7 @@ fun HeldLine(h: TowerSession.HeldAnswer, onUndo: () -> Unit) = Line(
 fun WrongLine(d: dev.herdertower.phone.api.Decision, onOpen: () -> Unit) = Line(
     lead = { Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text) },
     text = "An answer didn't go in", about = FaceModel.face(d).head,
-) { TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Open its card" }) { Text("Open", color = tc.text, fontWeight = FontWeight.SemiBold) } }
+) { LineButton("Open", d.id, "Open its card", onOpen) }
 
 /** What the user asked on a card that isn't open now ([d]): that it was taken for a question, then that its answer is there. */
 @Composable
@@ -108,7 +109,7 @@ fun AskedLine(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHer
     lead = { Icon(if (d.news != null) Icons.Filled.Info else Icons.Filled.Check, null, Modifier.size(18.dp), tint = if (d.news != null) tc.live else tc.ok) },
     // With very large letters only a few words fit beside "Open".
     text = if (d.news != null) (if (LocalDensity.current.fontScale > 1.3f) "Answer ready" else "Your question is answered") else AnswerLineModel.done(a, DecisionModel.Went.Asked), about = if (d.news != null) FaceModel.face(d).head else "The answer comes on its card",
-) { TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Open its card" }) { Text("Open", color = tc.text, fontWeight = FontWeight.SemiBold) } }
+) { LineButton("Open", d.id, "Open its card", onOpen) }
 
 /**
  * The last answer the tower took, and "Make it a rule" when it can be one.
@@ -130,13 +131,13 @@ fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: Tower
     Line(
         lead = {
             when {
-                a.over != null -> Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text)
+                a.over != null || went == DecisionModel.Went.Failed -> Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text)
                 went == DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
                 else -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             }
         },
-        text = AnswerLineModel.done(a, went), about = FaceModel.face(a.decision).head,
-    ) { if (rule != null) TextButton(onClick = { asking = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Make it a rule", color = tc.text) } }
+        text = AnswerLineModel.done(a, went), about = if (a.lost && a.onHold) "Its card was put on hold meanwhile" else FaceModel.face(a.decision).head,
+    ) { if (rule != null) LineButton("Make it a rule", rule.id) { asking = true } }
     if (asking && rule != null) RuleDialog(rule, session) { asking = false }
 }
 
@@ -157,6 +158,17 @@ fun WaitsRow(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit) = R
 /** It can wait for an hour: nothing turns that long. */
 @Composable
 private fun WaitsIcon() = Icon(Icons.Filled.Schedule, null, Modifier.size(18.dp), tint = tc.live)
+
+/** The button of a line that can say something else by itself (Undo goes, Open comes): a tap counts only for what stood there already. [of]: what it is about. */
+@Composable
+private fun LineButton(label: String, of: String, name: String = label, onClick: () -> Unit) {
+    val still = rememberStill(label to of)
+    val snack = LocalSnack.current
+    TextButton(
+        onClick = { if (still.press() is Press.Not) snack("This line had only just changed. Please tap $label again.") else onClick() },
+        modifier = Modifier.heightIn(min = 48.dp).still(still).semantics { contentDescription = name },
+    ) { Text(label, color = tc.text, fontWeight = FontWeight.SemiBold) }
+}
 
 /** [row]: it can take another one's place by itself, so a tap counts only for the one that stood there. Above the card it is always the last answer's. */
 @Composable

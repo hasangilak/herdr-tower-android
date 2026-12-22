@@ -236,4 +236,17 @@ class FaceModelTest {
         assertEquals("Too late: your answer went in already.", AnswerLineModel.notBack(TowerSession.WentIn(null)))
         assertEquals("Too late: this is over already.", AnswerLineModel.notBack(dev.herdertower.phone.api.TowerApiException(404, "no_decision", "no")))
     }
+
+    /** A card from further down is answered and asks something back: it waits its turn, the card that is open by then stays. */
+    @Test fun aPickedCardThatComesBackDoesNotTakeThePlace() {
+        val (a, b) = listOf("a", "b").map { Decision(id = it, kind = "question", title = it) }
+        var picked: String? = "b"
+        assertEquals("b", DecisionModel.focus(listOf(a, b), picked, "b").first?.id)
+        picked = DecisionModel.stillPicked(picked, stood = "b", now = "a")
+        assertNull(picked)
+        assertEquals("a", DecisionModel.focus(listOf(a, b), picked, "a").first?.id)
+        assertNull("the queue was empty in between", DecisionModel.stillPicked("b", stood = "b", now = null))
+        assertEquals("opened from its notification before it is on the list", "b", DecisionModel.stillPicked("b", stood = "a", now = "a"))
+        assertEquals("b", DecisionModel.stillPicked("b", stood = "b", now = "b"))
+    }
 }

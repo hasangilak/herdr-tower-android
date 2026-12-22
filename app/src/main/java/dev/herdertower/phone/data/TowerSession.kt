@@ -1052,9 +1052,10 @@ class TowerSession(
         heldQueue = (heldQueue.filterNot { h -> list.any { it.id == h.id && !it.held } } + list.filter { it.held }).distinctBy { it.id }
         queue = list.filterNot { it.held }
         (queue + heldQueue).forEach(::backAgain)
-        _answeredHere.value?.takeIf { (it.reading || it.asked || it.lost) && (queue + heldQueue).none { d -> d.id == it.decision.id } }?.let {
+        // Words that were read, and their card is off every list: they were its answer.
+        _answeredHere.value?.takeIf { (it.reading || it.asked || it.lost) && !listed(it.decision.id) }?.let {
             typedAnswers.remove(it.decision.id)
-            if (it.asked || it.lost) _answeredHere.value = null
+            _answeredHere.value = if (it.reading) it.copy(reading = false) else null
         }
         showDecisions()
         decisionNotices.follow(held(queue), background = !_foreground.value)
@@ -1062,6 +1063,8 @@ class TowerSession(
         if (!_foreground.value && noticesShowing()) onNoticeShowing?.invoke()
         deriveMissions()
     }
+
+    private fun listed(id: String) = queue.any { it.id == id } || heldQueue.any { it.id == id }
 
     /**
      * [d] is open again after an answer from here, and says why itself: the
@@ -1079,7 +1082,7 @@ class TowerSession(
         // An answer that came to nothing is said too, unless they took it back themselves.
         _answeredHere.value = when {
             asked -> a.copy(reading = false, asked = true, again = d.again)
-            a.reading && d.id !in takingBack -> a.copy(reading = false, lost = true, again = d.again)
+            a.reading && d.id !in takingBack -> a.copy(reading = false, lost = true, onHold = d.held, again = d.again)
             else -> null
         }
         doneHere -= d.id
@@ -1301,7 +1304,7 @@ class TowerSession(
         decisionErrors.remove(id)
         showDecisions()
         return act { call(it) }.map { r ->
-            if (d != null) _answeredHere.value = AnsweredHere(d, words.orEmpty(), System.currentTimeMillis(), reading = r.reading, again = before)
+            if (d != null) _answeredHere.value = AnsweredHere(d, words.orEmpty(), System.currentTimeMillis(), reading = r.reading && (listed(id) || !current()), again = before)
             // A question's answer may still be going in ("answering"): the decisions event says when it's over.
             // Words that are read are neither in nor back: the card says which, however long that takes.
             mark(id, r.state.ifBlank { "answered" }, System.currentTimeMillis() + if (r.reading) READING_MS else ANSWERED_HOLD_MS)
@@ -1482,6 +1485,8 @@ class TowerSession(
         val asked: Boolean = false,
         /** They didn't go in, and the card is open again: it says why (it was put on hold meanwhile). */
         val lost: Boolean = false,
+        /** Its card is on hold now, not in the queue. */
+        val onHold: Boolean = false,
         /** What the card said of how it came back when this was sent. */
         val again: dev.herdertower.phone.api.DecisionBack? = decision.again,
     )

@@ -119,6 +119,11 @@ fun QueueScreen(
         if (picked == focus.id && before != focus.id) list.animateScrollToItem(1)
         else if (before != null && before != focus.id && list.canScrollBackward) list.scrollToItem(1)
     }
+    var stood by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(focus?.id) {
+        picked = DecisionModel.stillPicked(picked, stood, focus?.id)
+        stood = focus?.id
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar("Your queue", line, strong = need)

@@ -1095,12 +1095,89 @@ class TowerSessionTest {
         assertTrue(s.decisions.value.first().open)
         val a = s.answeredHere.value!!
         assertTrue(a.lost)
+        assertFalse(a.onHold)
         assertEquals("As before says it in its row", "Didn't go in: Ship it", dev.herdertower.phone.ui.DecisionModel.wentLine(a, dev.herdertower.phone.ui.DecisionModel.went(a, s.decisions.value)))
         assertEquals("there to send again", "Ship it", s.typedAnswers["d1"])
         s.backSeen(s.decisions.value[1])
         assertTrue("another card in view says nothing of it", s.answeredHere.value!!.lost)
         s.backSeen(s.decisions.value.first())
         assertNull(s.answeredHere.value)
+    }
+
+    /** As herdr-tower does it: the hold takes the card off the queue at once, and only when the words are read it says that they didn't go in. */
+    @Test fun aCardPutOnHoldWhileItsWordsAreReadIsNotCalledAnswered() = runBlocking {
+        val held = decision("d1").dropLast(1) + ""","hold":{"reason":"wait for Monday","by":"mac","since_ms":5}"""
+        val says = ""","again":{"why":"Your answer \"Ship it\" didn't go in: this was put on hold meanwhile. Typed","at_ms":1}"""
+        fun list(card: String) = """{"count":1,"decisions":[${decision("d2")}],"on_hold":[$card]}"""
+        val go = java.util.concurrent.CountDownLatch(1)
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(if (go.count == 0L) list("$held$says}") else cards(decision("d1"), decision("d2")))
+                "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answering","reading":true}""")
+                else -> null
+            }
+        }
+        answers = listOf({ stream(hello(), "event: decisions\ndata: ${cards(decision("d1"), decision("d2"))}\n\n", later = "event: decisions\ndata: ${list("$held}")}\n\n", laterMs = 1500) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        s.answerDecisionOther(s.decisions.value.first(), "Ship it", 900).getOrThrow()
+        until(what = "on hold") { s.onHold.value.size == 1 }
+        fun line() = s.answeredHere.value!!.let { dev.herdertower.phone.ui.AnswerLineModel.done(it, dev.herdertower.phone.ui.DecisionModel.went(it, s.decisions.value)) }
+        assertEquals("still read", "Reading: Ship it", line())
+        go.countDown()
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "it says why") { s.onHold.value.single().again != null }
+        assertEquals("Didn't go in: Ship it", line())
+        assertTrue(s.answeredHere.value!!.onHold)
+    }
+
+    /** A card is open for a moment, with nothing new on it, before it closes on the words that were read: it doesn't come back for that moment. */
+    @Test fun wordsThatSettleItAreAnAnswer() = runBlocking {
+        val gone = java.util.concurrent.atomic.AtomicBoolean()
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(if (gone.get()) cards(decision("d2")) else cards(decision("d1"), decision("d2")))
+                "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answering","reading":true}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        s.answerDecisionOther(s.decisions.value.first(), "Yes, why not?", 900).getOrThrow()
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        delay(300)
+        assertFalse("open at the tower for a moment", s.decisions.value.first { it.id == "d1" }.open)
+        gone.set(true)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "settled") { s.decisions.value.size == 1 }
+        val a = s.answeredHere.value!!
+        assertEquals("Answered: Yes, why not?", dev.herdertower.phone.ui.AnswerLineModel.done(a, dev.herdertower.phone.ui.DecisionModel.went(a, s.decisions.value)))
+        assertTrue("by the user, so no note about it", s.overHere(a.decision))
+    }
+
+    /** Neither closed nor out of reach takes anything away from what waits: only the tower's word does. */
+    @Test fun anUndoThatDoesNotGetThroughChangesNothing() = runBlocking {
+        val state = "event: state\ndata: {\"phase\":\"idle\",\"answers_waiting\":[{\"question\":\"q1\",\"decision\":\"d1\",\"session\":\"t5\",\"name\":\"shop\",\"space\":\"sandbox\",\"title\":\"T\",\"answer\":\"Yes\",\"own\":false,\"at_ms\":7}]}\n\n"
+        var status = 404
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(cards(decision("d1", state = "answering")))
+                "/v1/decisions/d1/take-back" -> json("""{"error":{"code":"${if (status == 404) "no_decision" else "busy"}","message":"no"}}""", status)
+                else -> null
+            }
+        }
+        answers = listOf({ stream(hello(), state, later = state, laterMs = 60_000) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "what waits") { s.answersWaiting.value.size == 1 }
+        val w = s.answersWaiting.value.single()
+        assertEquals("Too late: this is over already.", dev.herdertower.phone.ui.AnswerLineModel.notBack(s.takeBack(w).exceptionOrNull()!!))
+        status = 503
+        assertTrue(s.takeBack(w).isFailure)
+        assertEquals(listOf(w), s.answersWaiting.value)
+        assertTrue(s.typedAnswers.isEmpty())
     }
 
     /** The news of an Undo can come before its reply: the user knows, nothing failed. */

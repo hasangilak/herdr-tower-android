@@ -163,6 +163,11 @@ fun OpenQueue(
         if (before == null) return@LaunchedEffect
         if (picked == focus.id) list.animateScrollToItem(0) else if (list.canScrollBackward) list.scrollToItem(0)
     }
+    var stood by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(focus?.id) {
+        picked = DecisionModel.stillPicked(picked, stood, focus?.id)
+        stood = focus?.id
+    }
 
     Column(Modifier.fillMaxSize()) {
         // The line under the bar says since when; for the moment before it, and beside the card for a lost pairing, the bar does.
@@ -301,7 +306,10 @@ fun SpaceCards(
     }
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val rest = waiting.filter { it.id != focus?.id }
-    LaunchedEffect(focus?.id) { showing = focus?.id }
+    LaunchedEffect(focus?.id) {
+        picked = DecisionModel.stillPicked(picked, showing, focus?.id)
+        showing = focus?.id
+    }
     if (focus != null) LaunchedEffect(focus.id, focus.news != null, done) { session.backSeen(focus) }
     val place = remember(space) { Place() }
     val gone = place.now(session, waiting, focus, picked)
