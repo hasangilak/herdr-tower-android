@@ -206,7 +206,7 @@ private const val AWAY_MS = 5 * 60_000L
 /** One that waits: what is asked, where from and since when. A tap opens it. */
 @Composable
 private fun WaitingRow(d: Decision, now: Long, onClick: () -> Unit) {
-    val head = remember(d) { FaceModel.face(d).head }
+    val head = remember(d) { FaceModel.row(d) }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).clickable(role = Role.Button, onClickLabel = "Open it", onClick = onClick)
             .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 11.dp),

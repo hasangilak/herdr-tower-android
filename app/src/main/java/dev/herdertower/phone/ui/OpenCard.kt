@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -210,8 +211,13 @@ private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, b
             goes.size == 1 -> goes.first().let { p ->
                 add(Answer("Merge" + if (d.prs.size > 1) " #${p.number}" else "" + if (p.base.isBlank()) "" else " into ${p.base}", pick = true, why = FaceModel.checks(p)) { host.answer(d, d.prs.indexOf(p)) })
             }
-            // None goes in: what each waits for is on its line above.
-            d.prs.size == 1 -> add(Answer(DecisionModel.leftOutLabel(d, 0, known), enabled = false) {})
+            // None goes in: what each waits for is on its line above. What its session can do about it is the answer then.
+            d.prs.size == 1 -> {
+                val pr = known[d.prs.first().key]
+                val offer = pr?.let { PrModel.resolveOffer(it, host.resolveOn.value, host.resolves[it.id]) }
+                add(Answer(DecisionModel.leftOutLabel(d, 0, known), enabled = false) {})
+                if (pr != null && offer != null) add(Answer(offer, pick = true, why = "Its session does it. It is yours to merge after.", busy = host.resolves[pr.id] is ResolveStep.Asking) { host.resolve(pr) })
+            }
         }
         return@buildList
     }
@@ -285,8 +291,18 @@ private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, o
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(f.head, style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (out) DecisionModel.leftOutLabel(d, i, known) else FaceModel.prLine(p), style = MaterialTheme.typography.bodySmall, color = if (out) tc.decisionInk else tc.muted)
+            Text(if (out) FaceModel.heldBack(p, DecisionModel.leftOutLabel(d, i, known), known[p.key]) else FaceModel.prLine(p), style = MaterialTheme.typography.bodySmall, color = if (out) tc.decisionInk else tc.muted)
             Minds(p)
+            // Held back by something its session can do: asked for right here.
+            if (out) known[p.key]?.let { pr ->
+                val on by host.resolveOn.collectAsStateWithLifecycle()
+                PrModel.resolveOffer(pr, on, host.resolves[pr.id])?.let { offer ->
+                    val asking = host.resolves[pr.id] is ResolveStep.Asking
+                    TextButton(onClick = { host.resolve(pr) }, enabled = !asking, modifier = Modifier.heightIn(min = 48.dp).offset(x = (-12).dp)) {
+                        Text(if (asking) "Asking its session…" else offer, color = tc.text, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
     }
     d.notes.lastOrNull()?.let { Text(DecisionModel.noteLine(d, it), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }

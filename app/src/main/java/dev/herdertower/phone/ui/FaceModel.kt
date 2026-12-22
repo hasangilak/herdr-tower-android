@@ -2,6 +2,7 @@ package dev.herdertower.phone.ui
 
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionPr
+import dev.herdertower.phone.api.Pr
 import dev.herdertower.phone.api.DecisionsApi
 
 /**
@@ -46,6 +47,26 @@ object FaceModel {
     private val COMMIT = Regex("""^\s*(feat|fix|chore|refactor|docs|test|tests|perf|ci|build|style|revert|release)(\([^)]*\))?!?:\s*""", RegexOption.IGNORE_CASE)
 
     /** A PR's title as a sentence: without its ticket's code and without "feat(checkout):". */
+    /** Why [p] isn't in the merge, under its name: the card's own words for it ([label]) without the number that stands above, else what GitHub says of it ([pr]). */
+    fun heldBack(p: DecisionPr, label: String, pr: Pr?): String {
+        val into = p.base.ifBlank { "its base" }
+        val why = label.substringAfter("isn't in this merge: ", "").ifBlank {
+            when {
+                pr?.state == "merged" -> return "Merged into $into"
+                pr != null && PrModel.trouble(pr) == "behind" -> "it is behind $into"
+                pr?.mergeable == "conflicting" -> "it has conflicts with $into"
+                pr?.checks?.state == "failing" -> "its checks fail"
+                else -> "it isn't ready"
+            }
+        }
+        return "Not in this merge: ${why.trimEnd('.')}"
+    }
+
+    /** One that waits, in the list: what is asked; for a merge what its PR does ("Merge 2: …" what the first of two does). */
+    fun row(d: Decision): String =
+        if (d.kind != "merge" || d.prs.isEmpty()) face(d).head
+        else "Merge${if (d.prs.size > 1) " ${d.prs.size}" else ""}: ${pr(d.prs.first()).head}"
+
     /**
      * The most height (dp) the answers may take of a card that has [card]:
      * most of the screen's [room], but the question itself, [asked] high,

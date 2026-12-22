@@ -6,6 +6,7 @@ import dev.herdertower.phone.api.DecisionPr
 import dev.herdertower.phone.api.DecisionSession
 import dev.herdertower.phone.api.Scores
 import dev.herdertower.phone.data.TowerSession
+import dev.herdertower.phone.api.Pr
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -115,5 +116,17 @@ class FaceModelTest {
         // A question higher than the card scrolls; the first answer is there all the same.
         assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 400f, big = true), 0.1f)
         assertEquals(56f, FaceModel.answersMost(card = 100f, room = 420f, asked = 400f, big = true), 0.1f)
+    }
+
+    @Test fun aHeldBackPrSaysWhyAndAWaitingRowSaysWhat() {
+        val p = DecisionPr(repo = "example/shop", number = 12, title = "feat(shop): sort the shelf by colour", base = "dev")
+        assertEquals("Not in this merge: it's a draft", FaceModel.heldBack(p, "#12 isn't in this merge: it's a draft", null))
+        assertEquals("Not in this merge: it has conflicts with dev", FaceModel.heldBack(p, "Merge #12 into dev", Pr(number = 12, mergeable = "conflicting")))
+        assertEquals("Merged into dev", FaceModel.heldBack(p, "Merge #12 into dev", Pr(number = 12, state = "merged")))
+        assertEquals("Not in this merge: it isn't ready", FaceModel.heldBack(p, "Merge #12 into dev", null))
+        val two = Decision(id = "m", kind = "merge", title = "Merge 2 PRs", prs = listOf(p, p.copy(number = 13, title = "fix: the label printer")))
+        assertEquals("Merge 2: Sort the shelf by colour", FaceModel.row(two))
+        assertEquals("Merge: Sort the shelf by colour", FaceModel.row(two.copy(prs = listOf(p))))
+        assertEquals("Which colour?", FaceModel.row(Decision(id = "q", kind = "question", title = "Which colour?")))
     }
 }

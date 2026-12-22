@@ -431,6 +431,11 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals("sandbox › tower", RecordModel.where(rows[0]))
         assertEquals("Where to start? → the small fix", rows[1].text)
         assertEquals("shot1.png", rows[2].shot)
+        // A decision's answer stands on a line of its own; an arrow in the question stays.
+        fun said(t: String) = RecordModel.rows(listOf(HistoryEntry(kind = "decision", at = 5, text = t))) { null }.single().text
+        assertEquals("Which colour?\n→ Green", said("Which colour? -> Green"))
+        assertEquals("Move a -> b?\n→ Yes", said("Move a -> b? -> Yes"))
+        assertEquals("Which colour?", said("Which colour?"))
         assertEquals("The Ingest walk on dev", rows[2].text)
         // Who wrote whom: the names the tower gives, else the session's name from its address.
         assertEquals("sandbox › mediaroom → eyzflow", RecordModel.where(rows[3]))

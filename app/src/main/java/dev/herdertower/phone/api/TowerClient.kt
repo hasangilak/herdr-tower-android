@@ -618,7 +618,7 @@ class TowerClient(
             return when (e) {
                 is TowerApiException, is UnreachableException, is SSLMismatch -> e
                 is SocketTimeoutException -> UnreachableException("The tower didn't answer in time.", e)
-                is ConnectException, is NoRouteToHostException -> UnreachableException("Can't reach the tower. Is the Mac on this network and “tower phone enable” on?", e)
+                is ConnectException, is NoRouteToHostException -> UnreachableException("The Mac is out of reach.", e)
                 is UnknownHostException -> UnreachableException("Unknown address.", e)
                 is SSLException -> UnreachableException("Secure connection failed: ${e.message}", e)
                 else -> UnreachableException(e.message ?: "Connection failed.", e)

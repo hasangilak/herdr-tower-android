@@ -390,6 +390,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     /** The PRs as the phone knows them now (what a merge card's rows say beyond the decision). */
     val prs get() = session.prs
+    val resolveOn get() = session.resolveSupported
 
     /** The tower's state: its running "Merge all" chains. */
     val state get() = session.state
@@ -498,6 +499,29 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             session.unholdDecision(d)
                 .onSuccess { snack("Back on your queue.") }
                 .onFailure { snack(if (it is DecisionOver) it.message.orEmpty() else "Couldn't take it off hold: ${TowerSession.describe(it)}") }
+        }
+    }
+
+    /** "Resolve conflicts" asked from a card, by PR: being asked, asked, or why it couldn't be. */
+    val resolves = androidx.compose.runtime.mutableStateMapOf<String, ResolveStep>()
+
+    /** Asks the PR's session to resolve its conflicts, or to bring it up to date: never to merge. */
+    fun resolve(pr: Pr) {
+        val ref = pr.ref ?: return
+        if (resolves[pr.id] is ResolveStep.Asking) return
+        resolves[pr.id] = ResolveStep.Asking
+        feel(Feel.Taken)
+        scope.launch {
+            session.resolveConflicts(ref)
+                .onSuccess { r ->
+                    // The card's own line says who is on it now.
+                    resolves[pr.id] = ResolveStep.Asked(PrModel.resolvedLine(r, pr))
+                }
+                .onFailure {
+                    resolves[pr.id] = ResolveStep.Failed(PrModel.resolveFailed(it))
+                    feel(Feel.Wrong)
+                    snack(PrModel.resolveFailed(it))
+                }
         }
     }
 
