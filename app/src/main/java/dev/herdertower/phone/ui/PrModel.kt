@@ -259,7 +259,7 @@ sealed interface MergeStep {
      */
     data class Override(val confirm: MergeConfirm, val at: Long, val asked: Long = at) : MergeStep
 
-    data class Merging(val confirm: MergeConfirm, val override: Boolean) : MergeStep
+    data class Merging(val confirm: MergeConfirm, val override: Boolean, /** How long the button had stood still when it was pressed. */ val shownMs: Long? = null) : MergeStep
 
     data class Merged(val pr: Pr?) : MergeStep
 
@@ -275,7 +275,7 @@ sealed interface MergeStep {
          * comes up right where Merge was: the second tap of a double tap was
          * the second yes, and merged a PR with failing checks into production.
          */
-        const val SETTLE_MS = 600L
+        const val SETTLE_MS = STILL_MS
 
         /** Whether a button that came up at [since] is too new to be meant (a clock set back doesn't lock it). */
         private fun tooSoon(since: Long, now: Long) = now - since in 0 until SETTLE_MS
@@ -293,18 +293,18 @@ sealed interface MergeStep {
         )
 
         /** Merge tapped on [s]: the second yes when checks fail, else merging; an old look is renewed first. */
-        fun mergeTapped(s: Ready, now: Long): MergeStep = when {
+        fun mergeTapped(s: Ready, now: Long, shownMs: Long? = null): MergeStep = when {
             s.blocked != null || tooSoon(s.at, now) -> s
             now - s.at > TOKEN_MS -> Looking(s.confirm, "That look was over two minutes old: looked again. Check it, then merge.")
             s.confirm.needsOverride != null -> Override(s.confirm, s.at, asked = now)
-            else -> Merging(s.confirm, false)
+            else -> Merging(s.confirm, false, shownMs)
         }
 
         /** The second yes: a tap of its own, never the end of the tap that asked for it. */
-        fun overrideTapped(s: Override, now: Long): MergeStep = when {
+        fun overrideTapped(s: Override, now: Long, shownMs: Long? = null): MergeStep = when {
             tooSoon(s.asked, now) -> s
             now - s.at > TOKEN_MS -> Looking(s.confirm, "That look was over two minutes old: looked again. Check it, then merge.")
-            else -> Merging(s.confirm, true)
+            else -> Merging(s.confirm, true, shownMs)
         }
 
         /**

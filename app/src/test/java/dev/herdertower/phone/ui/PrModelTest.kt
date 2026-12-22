@@ -121,8 +121,8 @@ class PrModelTest {
         // The look came in under the finger: that tap was meant for something else.
         assertEquals(ready, MergeStep.mergeTapped(ready, now = 1_100))
         val second = MergeStep.mergeTapped(ready, now = 5_000) as MergeStep.Override
-        listOf(5_000L, 5_050L, 5_300L, 5_599L).forEach { assertEquals(second, MergeStep.overrideTapped(second, now = it)) }
-        assertEquals(MergeStep.Merging(ready.confirm, override = true), MergeStep.overrideTapped(second, now = 5_600))
+        listOf(5_000L, 5_050L, 5_300L, 5_699L).forEach { assertEquals(second, MergeStep.overrideTapped(second, now = it)) }
+        assertEquals(MergeStep.Merging(ready.confirm, override = true), MergeStep.overrideTapped(second, now = 5_700))
         // The phone's clock was set back meanwhile: the button still works.
         assertEquals(MergeStep.Merging(ready.confirm, override = true), MergeStep.overrideTapped(second, now = 2_000))
     }

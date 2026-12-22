@@ -45,7 +45,7 @@ val LocalLinkSays = compositionLocalOf<LinkSays?> { null }
 /** Whether the queue is the tower's as it is now ([TowerSession.queueCurrent]): answers can be tapped. */
 val LocalCurrent = compositionLocalOf { true }
 
-/** The lost connection, on one thin line under the bar, and when what is shown is from. (Answers it moves take no tap for a moment: [DecisionHost.tookPlace].) */
+/** The lost connection, on one thin line under the bar, and when what is shown is from. (Answers it moves take no tap for a moment: [Still].) */
 @Composable
 fun LinkLine(says: LinkSays?, modifier: Modifier = Modifier) {
     if (says == null) return

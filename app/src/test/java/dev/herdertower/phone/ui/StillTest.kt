@@ -1,0 +1,165 @@
+package dev.herdertower.phone.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** A press counts only for the answer that was under the finger when it came down, once that had stood still. */
+class StillTest {
+    private var now = 10_000L
+    private val stage = Stage()
+    private fun answer(card: String = "a", says: String = "Yes", y: Int = 1_000) = Still(stage) { now }.apply { shows(card, says, true); stands(50, y, 120, 120) }
+    private fun Still.tapped(after: Long = 60): Press { down(); now += after; lifted(); return press() }
+    private fun not(why: NotSent) = Press.Not(why)
+
+    @Test fun theNextCardTakesNoPressUntilItHasStoodStill() {
+        val s = answer()
+        now += STILL_MS - 1
+        assertEquals(not(NotSent.Came), s.tapped(after = 0))
+        now += 1
+        assertEquals("the time is the one when the finger came down", Press.Counts(STILL_MS), s.tapped(after = 400))
+    }
+
+    @Test fun aFingerThatWasDownTooEarlyDoesNotCountByWaiting() {
+        val s = answer()
+        now += 300
+        assertEquals(not(NotSent.Came), s.tapped(after = 2_000))
+    }
+
+    @Test fun whateverMovesItStartsTheTimeAgain() {
+        val s = answer()
+        now += 5_000
+        s.stands(50, 1_290, 120, 120) // a reply came in above it
+        now += 200
+        assertEquals(not(NotSent.Moved), s.tapped())
+        now += STILL_MS
+        assertEquals(true, s.tapped() is Press.Counts)
+    }
+
+    @Test fun movedBetweenDownAndUpSendsNothing() {
+        val s = answer()
+        now += 5_000
+        s.down()
+        now += 100
+        s.stands(50, 1_100, 120, 120)
+        now += 100
+        s.lifted()
+        assertEquals(not(NotSent.Moved), s.press())
+    }
+
+    @Test fun anotherCardOrOtherWordsInTheSamePlaceAreAnotherAnswer() {
+        val s = answer()
+        now += 5_000
+        s.shows("b", "Yes", true)
+        now += 100
+        assertEquals("the same word on another card", not(NotSent.Changed), s.tapped())
+        now += 5_000
+        s.down()
+        s.shows("b", "No", true)
+        s.lifted()
+        assertEquals(not(NotSent.Changed), s.press())
+    }
+
+    @Test fun whatStaysAsItIsKeepsItsTime() {
+        val s = answer()
+        repeat(20) { now += 100; s.shows("a", "Yes", true); s.stands(51, 1_002, 120, 120) } // the clock's text, a rounding
+        assertEquals(Press.Counts(2_000), s.tapped())
+    }
+
+    @Test fun aCardThatIsStillFindingItsPlaceOnlyJustCameUp() {
+        val s = answer()
+        now += 200
+        s.stands(50, 1_080, 120, 120)
+        now += 600
+        assertEquals("the time starts with its last move", not(NotSent.Came), s.tapped())
+    }
+
+    @Test fun smallStepsAddUpToAMove() {
+        val s = answer()
+        now += 5_000
+        for (i in 1..4) { now += 16; s.stands(50, 1_000 + 2 * i, 120, 120) }
+        assertEquals(not(NotSent.Moved), s.tapped())
+    }
+
+    @Test fun theUsersOwnScrollIsNoMove() {
+        val s = answer(y = 2_600)
+        now += 3_000
+        for (y in 2_500 downTo 1_600 step 100) { stage.scrolled(-100f, now); s.stands(50, y, 120, 120); now += 16 }
+        assertEquals(true, s.tapped() is Press.Counts)
+        // What comes in above it after that is one.
+        now += 200
+        s.stands(50, 1_900, 120, 120)
+        assertEquals(not(NotSent.Moved), s.tapped())
+    }
+
+    @Test fun aReplyThatComesInDuringAScrollIsAMove() {
+        val s = answer(y = 2_000)
+        now += 3_000
+        stage.scrolled(-40f, now)
+        s.stands(50, 1_960, 120, 120)
+        now += 16
+        stage.scrolled(-40f, now)
+        s.stands(50, 2_210, 120, 120) // 40 up by the finger, 290 down by the reply
+        now += 100
+        assertEquals(not(NotSent.Moved), s.tapped())
+        now += STILL_MS
+        // The other way than the finger goes: not by it either.
+        stage.scrolled(-300f, now)
+        s.stands(50, 2_260, 120, 120)
+        assertEquals(not(NotSent.Moved), s.tapped())
+    }
+
+    @Test fun aListAtItsEndMovesLessThanTheFinger() {
+        val s = answer()
+        now += 3_000
+        stage.scrolled(-200f, now)
+        s.stands(50, 930, 120, 120)
+        assertEquals(true, s.tapped() is Press.Counts)
+    }
+
+    @Test fun halfOfItMustBeInView() {
+        val s = answer()
+        now += 5_000
+        s.stands(50, 1_000, 120, 59)
+        assertEquals(not(NotSent.Cut), s.tapped())
+        s.stands(50, 1_000, 120, 60)
+        assertEquals(true, s.tapped() is Press.Counts)
+    }
+
+    @Test fun aMenuThatClosedOrTheAppThatCameBackStartsItAgain() {
+        val s = answer()
+        now += 5_000
+        stage.cleared(now)
+        now += 300
+        assertEquals(not(NotSent.Came), s.tapped())
+        now += STILL_MS
+        assertEquals(true, s.tapped() is Press.Counts)
+    }
+
+    @Test fun answersThatCanBeTappedAgainAreLikeNewOnes() {
+        val s = answer()
+        now += 5_000
+        s.shows("a", "Yes", false)
+        now += 5_000
+        s.shows("a", "Yes", true)
+        now += 100
+        assertEquals(not(NotSent.Came), s.tapped())
+    }
+
+    @Test fun theTowersOwnNotSentIsSaidOnce() {
+        assertEquals("Not sent: the card had only just come up. Please look and tap again.", DecisionModel.notIn(NotSent.Came.words))
+        assertEquals("It didn't go in: the dialog moved on", DecisionModel.notIn("the dialog moved on"))
+        assertEquals("Couldn't answer: no such question", DecisionModel.said("Couldn't answer", "no such question"))
+    }
+
+    @Test fun aPressWithoutAFingerCountsFromItsOwnMoment() {
+        val s = answer()
+        now += 100
+        assertEquals("TalkBack, a keyboard", not(NotSent.Came), s.press())
+        now += 900
+        assertEquals(Press.Counts(1_000), s.press())
+        // A finger that slid off long ago is not this press.
+        s.down(); s.lifted()
+        now += 1_000
+        assertEquals(Press.Counts(2_000), s.press())
+    }
+}

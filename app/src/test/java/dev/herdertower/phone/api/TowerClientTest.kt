@@ -355,7 +355,7 @@ class TowerClientTest {
         client().answerQuestion("q1", listOf(TabAnswer(0, Choice.Pick(1)), TabAnswer(1, Choice.Several(listOf(0, 2), "CSV"))))
         val req = taken()
         assertEquals("/v1/questions/q1/answer", req.url.encodedPath)
-        assertEquals("""{"answers":[{"tab":0,"choice":1},{"tab":1,"choice":{"options":[0,2],"other":"CSV"}}],"submit":true}""", req.body!!.utf8())
+        assertEquals("""{"answers":[{"tab":0,"choice":1},{"tab":1,"choice":{"options":[0,2],"other":"CSV"}}],"submit":true,"shown":"q1"}""", req.body!!.utf8())
     }
 
     @Test fun aTypedAnswerWithFilesIsMultipart() = runBlocking {
@@ -529,6 +529,9 @@ class TowerClientTest {
         server.enqueue(json("""{"merged":true}"""))
         client().merge(ref, "t2", override = true)
         assertEquals("""{"token":"t2","override":true}""", taken().body!!.utf8())
+        server.enqueue(json("""{"merged":true}"""))
+        client().merge(ref, "t3", shownMs = 900)
+        assertEquals("""{"token":"t3","shown_ms":900}""", taken().body!!.utf8())
     }
 
     @Test fun aRefusedMergeSaysWhy() = runBlocking {

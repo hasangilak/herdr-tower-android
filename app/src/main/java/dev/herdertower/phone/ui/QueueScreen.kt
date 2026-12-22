@@ -112,8 +112,6 @@ fun QueueScreen(
         val before = showing
         showing = focus?.id
         if (focus == null) return@LaunchedEffect
-        // Also one that comes into an empty queue: it stands where the one just answered stood.
-        if (before != focus.id) host.tookPlace(focus.id)
         // A decision opened from further down (or from its notification) is brought into view; the one after an answer is read from its top.
         // (0 is the notices and the reply above them: a long one would leave the card off the screen.)
         if (picked == focus.id && before != focus.id) list.animateScrollToItem(1)
