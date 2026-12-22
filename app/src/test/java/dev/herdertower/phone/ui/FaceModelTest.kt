@@ -259,6 +259,15 @@ class FaceModelTest {
         assertEquals("its own Undo stood there until it was sent", 1_000L, AnswerLineModel.sameUndo("a", a))
         assertEquals("another answer's Undo stood there", 0L, AnswerLineModel.sameUndo("b", a))
         assertEquals("none did", 0L, AnswerLineModel.sameUndo(null, a))
+        // As it goes: A's Undo, B's Undo, then A's own line for a moment, on its way and without one.
+        fun held(id: String, going: Boolean = false) = TowerSession.HeldAnswer(Decision(id = id), "Yes", 0, fromMs = 0, forMs = 4_000, going = going)
+        val undo = UndoStood()
+        undo.stands(held("a"))
+        undo.stands(held("a", going = true))
+        assertEquals("its own time ran out", 1_000L, AnswerLineModel.sameUndo(undo.of, a))
+        undo.stands(held("b"))
+        undo.stands(held("a", going = true))
+        assertEquals("B's was the last Undo there", 0L, AnswerLineModel.sameUndo(undo.of, a))
     }
 
     @Test fun aQuestionNobodyGotIsNotSaidToBeAnswered() {
