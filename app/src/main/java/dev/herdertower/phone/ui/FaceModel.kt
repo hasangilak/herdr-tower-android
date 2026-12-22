@@ -1,0 +1,101 @@
+package dev.herdertower.phone.ui
+
+import dev.herdertower.phone.api.Decision
+import dev.herdertower.phone.api.DecisionPr
+import dev.herdertower.phone.api.DecisionsApi
+
+/**
+ * What the open card says on its face, the same for every kind of decision:
+ * where it comes from and since when, what is asked, and what it is about.
+ * Nothing here has to be decoded: no confidence, no codes, no names for kinds.
+ * Those, and everything whole, are in its Details.
+ */
+object FaceModel {
+    /** [head]: what is asked, or what a PR does. [summary]: what it is about ([code]: the command itself, as nothing says what it does). */
+    data class Face(val head: String, val summary: String = "", val code: Boolean = false)
+
+    /** "tool-library · 12 min". */
+    fun line(d: Decision, now: Long, withSpace: Boolean = true): String =
+        listOf(if (withSpace) d.space.trim() else "", DecisionsApi.waited(d, now)).filter { it.isNotEmpty() }.joinToString(" · ")
+
+    fun face(d: Decision): Face {
+        if (d.kind == "merge" && d.prs.isNotEmpty()) return if (d.prs.size == 1) pr(d.prs.first()) else Face("${d.prs.size} pull requests to merge")
+        val head = DecisionModel.headline(d).trim()
+        if (d.summary.isNotBlank()) return Face(head, d.summary.trim())
+        val code = DecisionModel.verbatim(d)
+        val about = (if (code) d.full.trim().ifEmpty { null } else null) ?: DecisionModel.detail(d).orEmpty()
+        return Face(head, if (code) about else DescriptionModel.opening(about).ifEmpty { about }, code && about.isNotEmpty())
+    }
+
+    /** A PR by what it does: the first sentence of its description, then the rest; its title, cleaned, when nobody described it. */
+    fun pr(p: DecisionPr): Face {
+        val about = when (val a = DescriptionModel.about(p)) {
+            is DescriptionModel.About.Summary -> a.text
+            is DescriptionModel.About.Opening -> a.text
+            else -> p.summary.trim()
+        }
+        if (about.isEmpty()) return Face(plainTitle(p.title).ifEmpty { "Pull request #${p.number}" })
+        val (first, rest) = firstSentence(about)
+        return Face(first, rest)
+    }
+
+    /** "#318 into dev": under a PR's headline. */
+    fun prLine(p: DecisionPr): String = "#${p.number}" + if (p.base.isBlank()) "" else " into ${p.base}"
+
+    private val TICKET = Regex("""^\s*\[?[A-Z][A-Z0-9]{1,9}-\d+]?\s*[:·-]?\s*""")
+    private val COMMIT = Regex("""^\s*(feat|fix|chore|refactor|docs|test|tests|perf|ci|build|style|revert|release)(\([^)]*\))?!?:\s*""", RegexOption.IGNORE_CASE)
+
+    /** A PR's title as a sentence: without its ticket's code and without "feat(checkout):". */
+    fun plainTitle(raw: String): String {
+        val t = raw.trim().replaceFirst(TICKET, "").replaceFirst(COMMIT, "").replaceFirst(TICKET, "").trim()
+        return t.ifEmpty { raw.trim() }.replaceFirstChar { it.uppercase() }
+    }
+
+    private val END = Regex("""[.!?](?=\s+["“(]?[A-Z0-9])""")
+
+    /** The first sentence of [s] (without its full stop) and what follows. */
+    fun firstSentence(s: String): Pair<String, String> {
+        val at = END.find(s)?.range?.first ?: return s.trim().removeSuffix(".") to ""
+        return s.take(at + 1).trim().removeSuffix(".") to s.drop(at + 1).trim()
+    }
+
+    /** Why it is the user's, in a sentence: "It came to you because high risk always does." */
+    fun why(d: Decision): String? {
+        val decided = d.scores?.takeIf { it.decided == "escalate" }?.decidedWhy?.trim()?.trimEnd('.').orEmpty()
+        return when {
+            decided.isNotEmpty() -> "It came to you because $decided."
+            // A name for its kind says nothing ("a choice"); a reason does ("it reads production data").
+            d.why.isNotBlank() && d.why.trim().lowercase() !in KINDS -> sentence(d.why)
+            else -> null
+        }
+    }
+
+    /** "High risk: it reads production data." */
+    fun risk(d: Decision): String? {
+        val s = d.scores ?: return null
+        val why = s.riskWhy.trim().trimEnd('.')
+        return "${s.risk.replaceFirstChar { it.uppercase() }} risk" + if (why.isEmpty()) "." else ": $why."
+    }
+
+    /** Each answer with what the tower says for it, whole, in the order they stand: the face has the pick's alone, and may cut it. */
+    fun reasons(d: Decision): List<Pair<String, String>> =
+        DecisionModel.answerOrder(d).mapNotNull { d.options.getOrNull(it) }.filter { it.why.isNotBlank() }.map { it.label.trim() to it.why.trim() }
+
+    /** "shop, docs and api": who asks. */
+    fun who(d: Decision): String? = d.sessions.map { it.label }.filter { it.isNotBlank() }.distinct().takeIf { it.isNotEmpty() }?.let { names ->
+        if (names.size == 1) names.first() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+    }
+
+    private val KINDS = setOf("a choice", "choice", "question", "a question", "merge", "waiting", "permission", "raised", "blocked", "failed")
+
+    private fun sentence(s: String) = s.trim().trimEnd('.').replaceFirstChar { it.uppercase() } + "."
+
+    /** What stands under the merge button of a PR: "Checks pass", else what the tower notes of it. */
+    fun checks(p: DecisionPr): String = DecisionModel.checks(p)?.first?.replaceFirstChar { it.uppercase() }.orEmpty()
+
+    /** A PR that breaks something for others, in a line; what and where is in its Details. */
+    fun breaks(n: Int): String = if (n == 1) "Breaks something other code uses" else "Breaks $n things other code uses"
+
+    /** "3 need you", "1 needs you", "Nothing needs you": the queue's title says it itself. */
+    fun title(open: Int): String = if (open == 0) "Nothing needs you" else "$open need${if (open == 1) "s" else ""} you"
+}

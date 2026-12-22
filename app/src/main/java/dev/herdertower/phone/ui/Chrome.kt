@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -107,6 +108,28 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
             Dot(if (reach) tc.working else tc.idle, size = 10.dp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).border(2.dp, tc.bgTop, CircleShape))
         }
         if (settings) HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
+    }
+}
+
+/**
+ * The queue's top in one line, so the card has the room: what needs the user
+ * ([amber]), then the rest in a quieter voice; Stop, the orb and Settings as
+ * on every screen.
+ */
+@Composable
+fun SlimBar(title: String, amber: Boolean, rest: String) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 6.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.weight(1f).padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = if (amber) tc.decisionInk else tc.text, fontWeight = FontWeight.SemiBold)
+            if (rest.isNotEmpty()) Text(rest, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+        }
+        StopSlot()
+        val reach = LocalReach.current
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            MuteOrb(30.dp, status = if (reach) "Tower, Mac in reach. " else "Tower, Mac out of reach. ")
+            Dot(if (reach) tc.working else tc.idle, size = 10.dp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).border(2.dp, tc.bgTop, CircleShape))
+        }
+        HeaderButton(Icons.Filled.Settings, "Settings", onClick = LocalOpenSettings.current)
     }
 }
 

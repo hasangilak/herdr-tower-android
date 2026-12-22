@@ -477,6 +477,9 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     private fun strayTap(d: Decision) = (newId == null || d.id == newId) && android.os.SystemClock.uptimeMillis() - newAt < DecisionModel.TOOK_PLACE_MS
 
+    /** The merge card whose "Ask for a change" is being typed. */
+    var asking by mutableStateOf<Decision?>(null)
+
     /** The decision whose Hold asks for the user's reason now. */
     var holding by mutableStateOf<Decision?>(null)
 
@@ -592,6 +595,27 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
                     }) { Text("Merge in order") }
                 },
                 dismissButton = { TextButton(onClick = { confirmingAll = null }) { Text("Cancel") } },
+            )
+        }
+        asking?.let { d ->
+            var text by remember(d.id) { mutableStateOf("") }
+            var going by remember(d.id) { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { asking = null },
+                title = { Text("Ask for a change") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("It goes to the session that wrote it. The card stays here for the merge.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = text.isNotBlank() && !going, onClick = {
+                        going = true
+                        askMore(d, text.trim(), null) { ok -> going = false; if (ok) asking = null }
+                    }) { Text(if (going) "Sending…" else "Send") }
+                },
+                dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } },
             )
         }
         holding?.let { d ->
@@ -839,7 +863,7 @@ fun SpaceHead(space: String, count: Int, modifier: Modifier = Modifier) {
  * diff whole from the start. [prose]: an older tower's message, as it reads.
  */
 @Composable
-private fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolean = false) {
+internal fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolean = false) {
     if (prose) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.text.copy(alpha = 0.05f)).padding(14.dp)) {
             MarkdownText(detail, tc.text, style = MaterialTheme.typography.bodyMedium, document = true)
@@ -866,7 +890,7 @@ private fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolean
 
 /** A "Merge all" the tower runs: where each PR stands, and Stop merging while it runs. */
 @Composable
-private fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Unit)?) {
+internal fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Unit)?) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.card).padding(12.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -896,7 +920,7 @@ private fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Uni
 }
 
 /** A merge whose answers are its PRs, one each (the tower's queue): no rows besides them. */
-private fun perPr(d: Decision): Boolean = d.kind == "merge" && d.options.size == d.prs.size && d.prs.isNotEmpty()
+internal fun perPr(d: Decision): Boolean = d.kind == "merge" && d.options.size == d.prs.size && d.prs.isNotEmpty()
 
 /** One of a merge's pull requests: its number, where it goes, its checks; Merge when each is merged by itself. */
 @Composable
@@ -938,7 +962,7 @@ private fun PrRow(pr: DecisionPr, merge: (() -> Unit)?, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun DoneLine(d: Decision) {
+internal fun DoneLine(d: Decision) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 40.dp)) {
         Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
         Spacer(Modifier.width(8.dp))

@@ -322,10 +322,16 @@ fun Shell(
                         label = "route",
                     ) { route ->
                         when (route) {
-                            Route.Queue -> QueueScreen(
-                                session, onQuestion = { go(Route.Question(it)) }, onSession = { go(Route.Session(it)) }, onChat = { go(Route.Chat()) }, onRepair = onRepair,
-                                open = focusDecision, onOpened = { focusDecision = null },
-                            )
+                            Route.Queue -> {
+                                val new by session.newLayout.collectAsStateWithLifecycle()
+                                if (new) OpenQueue(
+                                    session, onQuestion = { go(Route.Question(it)) }, onSession = { go(Route.Session(it)) }, onChat = { go(Route.Chat()) }, onRepair = onRepair,
+                                    open = focusDecision, onOpened = { focusDecision = null },
+                                ) else QueueScreen(
+                                    session, onQuestion = { go(Route.Question(it)) }, onSession = { go(Route.Session(it)) }, onChat = { go(Route.Chat()) }, onRepair = onRepair,
+                                    open = focusDecision, onOpened = { focusDecision = null },
+                                )
+                            }
                             Route.Spaces -> MissionsScreen(session, onSpace = { go(Route.Space(it)) }, onNew = { go(Route.NewSpace) }, onPlan = { go(Route.Plan) })
                             Route.Plan -> PlanScreen(session, onBack = { back() })
                             is Route.Space -> MissionScreen(

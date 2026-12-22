@@ -303,6 +303,15 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
                 }
             }
 
+            Section("Queue and cards") {
+                val new by session.newLayout.collectAsStateWithLifecycle()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Toggle("New", new) { session.setNewLayout(true) }
+                    Toggle("As before", !new) { session.setNewLayout(false) }
+                }
+                Words(if (new) "One card at a time, its answers at the bottom under your thumb." else "The queue and its cards as they were.")
+            }
+
             Section("Look") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("system" to "Auto", "dark" to "Dark", "light" to "Light").forEach { (t, label) -> Toggle(label, theme == t) { onTheme(t) } }

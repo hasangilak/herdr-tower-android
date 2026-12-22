@@ -216,6 +216,15 @@ class TowerSession(
      * open off screen for as long as it runs, and retries there like the voice.
      */
     private val _held = MutableStateFlow(false)
+    private val _newLayout = MutableStateFlow(settings.newLayout)
+    /** The new open card and queue; off: the screens as they were. */
+    val newLayout: StateFlow<Boolean> = _newLayout.asStateFlow()
+
+    fun setNewLayout(on: Boolean) {
+        settings.newLayout = on
+        _newLayout.value = on
+    }
+
     private val _stayConnected = MutableStateFlow(settings.stayConnected)
     /** Whether the connection is kept open in the background, by [LinkService] and its notification. */
     val stayConnected: StateFlow<Boolean> = _stayConnected.asStateFlow()

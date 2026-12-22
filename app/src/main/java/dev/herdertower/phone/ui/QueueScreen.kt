@@ -260,6 +260,8 @@ fun ReplyCard(
     session: TowerSession, space: String?, onChat: () -> Unit, modifier: Modifier = Modifier,
     /** The space is followed: its results reach the user as they land, whatever the tower's level. */
     followed: Boolean = false,
+    /** Closed by the user, for a caller that keeps that itself. */
+    onClosed: () -> Unit = {},
 ) {
     val mainThread by session.thread.collectAsStateWithLifecycle()
     val spaceChats by session.spaceChats.collectAsStateWithLifecycle()
@@ -305,7 +307,7 @@ fun ReplyCard(
                     }
                 }
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Close this reply") { closedAt = System.currentTimeMillis() }
+                    Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Close this reply") { closedAt = System.currentTimeMillis(); onClosed() }
                         .semantics { contentDescription = "Close this reply" },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Filled.Close, null, Modifier.size(18.dp), tint = tc.muted) }
