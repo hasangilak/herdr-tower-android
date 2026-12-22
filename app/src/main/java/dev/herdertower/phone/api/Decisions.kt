@@ -246,13 +246,17 @@ object DecisionsApi {
 
     /** `{"choice": 1}`. */
     /** `{"choice": 1, "label": "Not yet"}`: with the words that were read, so the tower refuses it when another answer has its place by now. */
-    fun choiceBody(index: Int, label: String = ""): String = buildJsonObject {
+    fun choiceBody(index: Int, label: String = "", shownMs: Long? = null): String = buildJsonObject {
         put("choice", index)
         if (label.isNotBlank()) put("label", label)
+        shownMs?.let { put("shown_ms", it) }
     }.toString()
 
     /** `{"other": "…"}`. */
-    fun otherBody(text: String): String = buildJsonObject { put("other", text) }.toString()
+    fun otherBody(text: String, shownMs: Long? = null): String = buildJsonObject {
+        put("other", text)
+        shownMs?.let { put("shown_ms", it) }
+    }.toString()
 
     /**
      * Words on a merge card, for its PRs: `{"other": "…"}`, or with [pr]

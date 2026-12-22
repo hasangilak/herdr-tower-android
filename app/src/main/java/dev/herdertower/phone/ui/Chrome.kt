@@ -192,7 +192,8 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
  * ([busy]) it turns, where it was tapped.
  */
 @Composable
-fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, busy: Boolean = false, onClick: (Long) -> Unit) {
+    val still = rememberStill(label to why, enabled)
     val shape = if (why.isBlank()) CircleShape else RoundedCornerShape(20.dp)
     val fg = when {
         !enabled -> tc.faint
@@ -200,9 +201,9 @@ fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, wh
         else -> tc.text
     }
     Row(
-        modifier.fillMaxWidth().heightIn(min = 54.dp).clip(shape)
+        modifier.still(still).fillMaxWidth().heightIn(min = 54.dp).clip(shape)
             .then(if (primary && enabled) Modifier.background(tc.decision) else Modifier.border(1.dp, tc.edge, shape))
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = still.tap(onClick))
             .semantics { if (!enabled) disabled() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

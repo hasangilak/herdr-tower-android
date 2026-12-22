@@ -113,6 +113,8 @@ class FaceModelTest {
         assertEquals(504f, FaceModel.answersMost(card = 690f, room = 700f, asked = 90f, big = false), 0.1f)
         // 22 Dec: at 200% letters with Undo above it, the card showed two answers and no question.
         assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 140f, big = true), 0.1f)
+        // 22 Dec: Undo came and went above the card, and its answers moved under the finger by its height.
+        assertEquals("with the line and without it", FaceModel.answersMost(card = 240f, room = 320f, asked = 130f, big = true, least = 240f), FaceModel.answersMost(card = 312f, room = 320f, asked = 130f, big = true, least = 240f), 0.1f)
         // A question higher than the card scrolls; the first answer is there all the same.
         assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 400f, big = true), 0.1f)
         assertEquals(56f, FaceModel.answersMost(card = 100f, room = 420f, asked = 400f, big = true), 0.1f)

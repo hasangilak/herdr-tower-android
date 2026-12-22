@@ -59,6 +59,12 @@ import dev.herdertower.phone.tower
 import dev.herdertower.phone.orb.OrbGlyph
 import kotlinx.coroutines.launch
 
+/** A line above the open card with its gap, also in large letters. */
+private val LINE = 72.dp
+
+/** Kept free under the list. */
+private val UNDER = 8.dp
+
 /**
  * The queue as one card at a time: the open decision stands on the bottom
  * edge, its answers under the thumb, and what else there is to say (the
@@ -130,8 +136,8 @@ fun OpenQueue(
     val wrong = waiting.lastOrNull { it.error != null }?.id
     LaunchedEffect(wrong) {
         if (wrong != null) {
-            // Unless a notification just opened another one.
-            if (open == null) picked = wrong
+            // The card that is open stays: a line above it says so then. (A notification may just have opened another one, too.)
+            if (open == null && (showing == null || showing == wrong)) picked = wrong
             feel(Feel.Wrong)
         }
     }
@@ -139,13 +145,12 @@ fun OpenQueue(
     val done = answered?.takeIf { it.atMs >= cameAt }
     val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } }
     val focus = DecisionModel.focus(waiting, picked, showing).first
+    val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
     val rest = waiting.filter { it.id != focus?.id }
     LaunchedEffect(focus?.id, picked) {
         val before = showing
         showing = focus?.id
         if (focus == null || before == focus.id) return@LaunchedEffect
-        // Also one that comes into an empty queue: its answers stand exactly where the last ones stood.
-        host.tookPlace(focus.id)
         if (before == null) return@LaunchedEffect
         if (picked == focus.id) list.animateScrollToItem(0) else if (list.canScrollBackward) list.scrollToItem(0)
     }
@@ -160,9 +165,11 @@ fun OpenQueue(
             // The next ones show their label under the card where there is room for it: the count at the top says it anyway.
             // Kept free also while none waits: the answers must not move when one comes or goes.
             val peek = if (view < 460.dp) 0.dp else 26.dp
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = UNDER), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "now") {
-                    Column(Modifier.fillParentMaxHeight(((view - peek - if (peek > 0.dp) 16.dp else 8.dp) / view).coerceIn(0.1f, 1f)), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
+                    val whole = view - peek - if (peek > 0.dp) 16.dp else 8.dp
+                    val share = (whole / view).coerceIn(0.1f, 1f)
+                    Column(Modifier.fillParentMaxHeight(share), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
                         // A lost connection is a line at the top; only what the user has to do something about stands here.
                         if (LinkModel.connectionNotice(link)?.action == NoticeAction.Repair || rememberLocalNetwork { }.needed) ConnectionNotice(link, session, onRepair)
                         val last = held.lastOrNull()
@@ -175,17 +182,21 @@ fun OpenQueue(
                             val snack = LocalSnack.current
                             LaunchedEffect(done) { snack(AnswerLineModel.done(done, DecisionModel.went(done, decisions))) }
                         }
-                        if (!tight || last == null) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f))
+                        val went: @Composable () -> Unit = {
+                            if (!tiny && done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+                        }
+                        if (!tight || last == null && missed == null) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), otherwise = { if (tight) went() })
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
                                 feel(Feel.Back)
                                 picked = it.decision.id
                                 if (it.typed) host.words = it.decision
                             }
-                        } else if (!tiny && done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+                        } else if (missed != null) WrongLine(missed) { picked = missed.id }
+                        else if (!tight) went()
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
                         if (focus != null) key(focus.id) {
-                            OpenCard(focus, now, host, onQuestion, onSession, room = view, modifier = Modifier.weight(1f, fill = false), answers = (!typing || view > 300.dp) && !(tiny && last != null))
+                            OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.weight(1f, fill = false), answers = (!typing || view > 300.dp) && !(tiny && last != null))
                         } else {
                             Text(
                                 if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
@@ -246,12 +257,12 @@ private fun rememberExchange(session: TowerSession): ReplyModel.Exchange? {
 
 /** The tower's last reply in one line; a tap opens it where it is, above the card. */
 @Composable
-private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier) {
+private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
     var open by rememberSaveable { mutableLongStateOf(0L) }
     var closedAt by rememberSaveable { mutableLongStateOf(0L) }
     val x = rememberExchange(session)
     val now = rememberNow(x != null)
-    if (x == null || !ReplyModel.shows(x, closedAt, now)) return
+    if (x == null || !ReplyModel.shows(x, closedAt, now)) return otherwise()
     if (open == x.askedAt && open != 0L || x.act != null) {
         Box(modifier.clip(RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState())) { ReplyCard(session, space = null, onChat = onChat, onClosed = { closedAt = System.currentTimeMillis() }) }
         return

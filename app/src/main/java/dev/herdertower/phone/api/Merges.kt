@@ -48,7 +48,7 @@ data class MergeStepState(val step: String = "queued", val why: String? = null)
 data class MergeChainResponse(val merge: MergeChain = MergeChain())
 
 @Serializable
-data class MergeAllRequest(val prs: List<String>)
+data class MergeAllRequest(val prs: List<String>, @SerialName("shown_ms") val shownMs: Long? = null)
 
 object MergesApi {
     /** The state's `merges`, read on its own: a chain the app can't read is left out, never breaks the state. */

@@ -1,5 +1,8 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -234,6 +237,9 @@ fun Shell(
     }
     BackHandler(enabled = Route.pop(stack) != null) { back() }
 
+    // Back in front: what stands here now is not what the finger saw before.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { Stage.cleared() }
+
     // From a decision's notification: the queue, with that card open.
     var focusDecision by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(openDecision) {
@@ -312,7 +318,7 @@ fun Shell(
         LocalOpenSettings provides { go(Route.Settings) }, LocalReach provides connected, LocalLinkSays provides rememberLinkSays(session, onRepair), LocalCurrent provides session.queueCurrent.collectAsStateWithLifecycle().value, LocalValidation provides validation, LocalImpact provides impact,
     ) {
         Backdrop(orbPhase, needsYou = connected && waiting > 0) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().nestedScroll(OwnScroll)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     AnimatedContent(
                         targetState = top,

@@ -86,10 +86,14 @@ object FaceModel {
     /**
      * The most height (dp) the answers may take of a card that has [card]:
      * most of the screen's [room], but the question itself, [asked] high,
-     * always stays above them. Nobody answers what they can't see.
+     * always stays above them. Nobody answers what they can't see. [least]:
+     * what the card has when its lines (Undo, a reply) stand above it. The
+     * answers never take more than fits then: a line that comes or goes takes
+     * its room from the words, and no answer moves by it.
      */
-    fun answersMost(card: Float, room: Float, asked: Float, big: Boolean): Float {
+    fun answersMost(card: Float, room: Float, asked: Float, big: Boolean, least: Float = card): Float {
         val share = room * if (big) 0.5f else 0.72f
+        val card = card.coerceAtMost(least)
         // The card's own edge and the question; a very long one in large letters scrolls.
         val question = (asked + 14f).coerceAtMost(card * 0.62f)
         return share.coerceAtMost(card - question).coerceAtLeast(56f)

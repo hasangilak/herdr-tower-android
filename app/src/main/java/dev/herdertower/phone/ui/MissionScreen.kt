@@ -162,8 +162,6 @@ fun MissionScreen(
     val decisions = DecisionModel.steady(listed, order)
     val ids = decisions.map { it.id }
     LaunchedEffect(ids) {
-        // One went: the next one is where it was.
-        if (order.any { it !in ids }) host.tookPlace(null)
         order = ids
     }
     // The last answer given in this view.

@@ -151,7 +151,7 @@ data class TabAnswer(val tab: Int, val choice: Choice, val files: List<FilePart>
 
 object QuestionsApi {
     /** The JSON body of an answer: `{"answers":[{"tab","choice"}],"submit":true}`. */
-    fun body(answers: List<TabAnswer>, submit: Boolean = true): String = buildJsonObject {
+    fun body(answers: List<TabAnswer>, submit: Boolean = true, shown: String? = null, shownMs: Long? = null): String = buildJsonObject {
         put("answers", buildJsonArray {
             answers.sortedBy { it.tab }.forEach { a ->
                 add(buildJsonObject {
@@ -161,6 +161,9 @@ object QuestionsApi {
             }
         })
         put("submit", submit)
+        // The set that was on the screen, and how long the answer pressed had stood still there.
+        shown?.let { put("shown", it) }
+        shownMs?.let { put("shown_ms", it) }
     }.toString()
 
     /** A question from a `question` event's data: the set itself, or null for `closed`. */

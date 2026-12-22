@@ -1170,23 +1170,23 @@ class TowerSession(
         }
 
     /** Answers [d] with its option [index]; the tower carries it out. A merge goes through its PR's own two steps instead. */
-    suspend fun answerDecision(d: Decision, index: Int): Result<Unit> {
+    suspend fun answerDecision(d: Decision, index: Int, shownMs: Long? = null): Result<Unit> {
         val option = d.options.getOrNull(index) ?: return Result.failure(IllegalArgumentException("That answer isn't there any more."))
         if (d.kind == "merge" && !d.legacy) return Result.failure(IllegalStateException("A merge is done from its pull request: open the app to see what merging would do."))
         DecisionsApi.legacyQuestionId(d.id)?.let { qid ->
             val q = _questions.value.firstOrNull { it.id == qid } ?: act { it.question(qid) }.getOrElse { return Result.failure(it) }
             val choice = DecisionsApi.legacyChoice(q, option.label) ?: return Result.failure(IllegalStateException("The question changed: open it to answer."))
-            return answerQuestion(qid, listOf(TabAnswer(0, choice)))
+            return answerQuestion(qid, listOf(TabAnswer(0, choice)), shownMs)
         }
-        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index, option.label)) }
+        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index, option.label, shownMs)) }
     }
 
     /** Answers [d] in the user's own words. */
-    suspend fun answerDecisionOther(d: Decision, text: String): Result<Unit> {
+    suspend fun answerDecisionOther(d: Decision, text: String, shownMs: Long? = null): Result<Unit> {
         DecisionsApi.legacyQuestionId(d.id)?.let { qid ->
-            return answerQuestion(qid, listOf(TabAnswer(0, dev.herdertower.phone.api.Choice.Own(text))))
+            return answerQuestion(qid, listOf(TabAnswer(0, dev.herdertower.phone.api.Choice.Own(text))), shownMs)
         }
-        return sendDecision(d.id, d, text) { it.answerDecision(d.id, DecisionsApi.otherBody(text)) }
+        return sendDecision(d.id, d, text) { it.answerDecision(d.id, DecisionsApi.otherBody(text, shownMs)) }
     }
 
     /**
@@ -1276,30 +1276,30 @@ class TowerSession(
     }
 
     /** [label], as a notification offered it, for [d] as it is now: only if that is still one of its answers, and none that needs a look first. */
-    private suspend fun answerSeen(d: Decision, label: String): Result<Unit> {
+    private suspend fun answerSeen(d: Decision, label: String, shownMs: Long?): Result<Unit> {
         if (!d.live) return Result.failure(DecisionOver(DecisionsApi.closedWords(d.state)))
         val i = DecisionsApi.optionNamed(d, label)
         if (i == null || DecisionsApi.needsLook(d)) return Result.failure(IllegalStateException("the question changed. Open it to answer."))
-        return answerDecision(d, i)
+        return answerDecision(d, i, shownMs)
     }
 
     /** Decisions whose notification's answer is on its way: a second tap on it sends nothing. */
     private val fromNotice = mutableSetOf<String>()
 
-    /** An answer tapped on a decision's notification (the app may not be on screen, or even running). */
-    suspend fun answerFromNotice(id: String, label: String) {
+    /** An answer tapped on a decision's notification (the app may not be on screen, or even running), [shownMs] after that was put up or last changed. */
+    suspend fun answerFromNotice(id: String, label: String, shownMs: Long? = null) {
         if (!fromNotice.add(id)) return
         try {
-            answerNotice(id, label)
+            answerNotice(id, label, shownMs)
         } finally {
             fromNotice -= id
         }
     }
 
-    private suspend fun answerNotice(id: String, label: String) {
+    private suspend fun answerNotice(id: String, label: String, shownMs: Long?) {
         // As it is on the tower now: the phone's own copy can be minutes old with the app away, and the question another one by then.
         val now = DecisionsApi.legacyQuestionId(id)?.let { qid -> act { it.question(qid) }.map { DecisionsApi.ofQuestion(it, "") } } ?: act { it.decision(id) }
-        val result = now.fold({ answerSeen(it, label) }, { Result.failure(it) })
+        val result = now.fold({ answerSeen(it, label, shownMs) }, { Result.failure(it) })
         // Over already (answered elsewhere): nothing left to say on it.
         result.onSuccess { decisionNotices.answered(id) }.onFailure { if (it is DecisionOver) decisionNotices.answered(id) else noticeFailed(id, describe(it)) }
     }
@@ -1419,6 +1419,8 @@ class TowerSession(
     data class HeldAnswer(
         val decision: Decision, val answer: String, val index: Int?, val fromMs: Long, val forMs: Long, val going: Boolean = false,
         val set: SetAnswer? = null,
+        /** How long the answer had stood still when it was pressed: kept from then, it is sent seconds later. */
+        val shownMs: Long? = null,
     ) {
         /** The user typed it: it is kept for them when it doesn't go in, or is taken back. */
         val typed: Boolean get() = index == null && set == null
@@ -1441,10 +1443,10 @@ class TowerSession(
      * answer is never lost to a changed screen, and never sent twice. If the
      * app is killed first nothing was sent, and the card is still there.
      */
-    fun answerSoon(d: Decision, index: Int?, answer: String, undoMs: Long = UNDO_MS, set: SetAnswer? = null) {
+    fun answerSoon(d: Decision, index: Int?, answer: String, undoMs: Long = UNDO_MS, set: SetAnswer? = null, shownMs: Long? = null) {
         if (_heldAnswers.value.any { it.decision.id == d.id }) return
         sendHeld()
-        val h = HeldAnswer(d, answer, index, System.currentTimeMillis(), undoMs, set = set)
+        val h = HeldAnswer(d, answer, index, System.currentTimeMillis(), undoMs, set = set, shownMs = shownMs)
         if (h.typed) typedAnswers[d.id] = answer
         _heldAnswers.value += h
         heldJob = scope.launch {
@@ -1492,8 +1494,8 @@ class TowerSession(
                     d.again?.atMs != h.decision.again?.atMs -> notSent("it was answered meanwhile and is asked again. Look again.")
                     h.set == null && !DecisionsApi.sameQuestion(h.decision, d) -> notSent("it changed meanwhile. Look again.")
                     h.set != null -> sendSet(h, h.set, ::notSent)
-                    at == null -> answerDecisionOther(h.decision, h.answer)
-                    at >= 0 -> answerDecision(d, at)
+                    at == null -> answerDecisionOther(h.decision, h.answer, h.shownMs)
+                    at >= 0 -> answerDecision(d, at, h.shownMs)
                     else -> notSent("its answers changed meanwhile. Look again.")
                 }
             }, { if (it is DecisionOver) Result.failure(it) else notSent(notIn(it)) })
@@ -1508,7 +1510,7 @@ class TowerSession(
         fun asks(q: Question) = q.tabs.map { t -> t.question to t.options.map { it.label } }
         val q = (if (current()) _questions.value.firstOrNull { it.id == set.question.id } else act { it.question(set.question.id) }.getOrElse { return notSent(notIn(it)) }) ?: return Result.failure(DecisionOver(DecisionsApi.closedWords("answered")))
         if (asks(q) != asks(set.question)) return notSent("its questions changed meanwhile. Look again.")
-        return answerQuestion(q.id, set.answers).onSuccess {
+        return answerQuestion(q.id, set.answers, h.shownMs).onSuccess {
             _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis())
             // Its card closes on the tower once the session's dialog is gone.
             decisionHold[h.decision.id] = "answered" to System.currentTimeMillis() + ANSWERED_HOLD_MS
@@ -1566,7 +1568,7 @@ class TowerSession(
     val resolveSupported: StateFlow<Boolean> = _resolveSupported.asStateFlow()
 
     /** Hands a merge card's PRs ([keys], in order) to the tower, which merges them one after the other. */
-    suspend fun mergeAll(d: Decision, keys: List<String>): Result<dev.herdertower.phone.api.MergeChain> = act { it.mergeAll(d.id, keys) }
+    suspend fun mergeAll(d: Decision, keys: List<String>, shownMs: Long? = null): Result<dev.herdertower.phone.api.MergeChain> = act { it.mergeAll(d.id, keys, shownMs) }
 
     private val _scoringSupported = MutableStateFlow(false)
     /** Whether the tower scores its recommendations (risk, confidence) and lists what it answered for the user. */
@@ -1976,14 +1978,14 @@ class TowerSession(
         act { it.setQuestionPolicy(policy) }.onSuccess { _questionPolicy.value = it }
 
     /** Answers a question set; the tower types it into the session's dialog. */
-    suspend fun answerQuestion(id: String, answers: List<TabAnswer>): Result<Unit> = scope.async { answerQuestionNow(id, answers) }.await()
+    suspend fun answerQuestion(id: String, answers: List<TabAnswer>, shownMs: Long? = null): Result<Unit> = scope.async { answerQuestionNow(id, answers, shownMs) }.await()
 
-    private suspend fun answerQuestionNow(id: String, answers: List<TabAnswer>): Result<Unit> {
+    private suspend fun answerQuestionNow(id: String, answers: List<TabAnswer>, shownMs: Long?): Result<Unit> {
         localStatus[id] = "answering" to Long.MAX_VALUE
         _questions.value = _questions.value.map { if (it.id == id) it.copy(status = "answering", error = null) else it }
         // A tower without the queue: the question's card there follows.
         deriveDecisions()
-        return act { it.answerQuestion(id, answers) }.onSuccess {
+        return act { it.answerQuestion(id, answers, shownMs = shownMs) }.onSuccess {
             localStatus[id] = "answered" to System.currentTimeMillis() + ANSWERED_HOLD_MS
             _questions.value = _questions.value.map { if (it.id == id && it.status == "answering") it.copy(status = "answered") else it }
             deriveDecisions()
@@ -2061,8 +2063,8 @@ class TowerSession(
         }
 
     /** Step two: merges with the token from [confirmMerge]; [override] after the user's second yes to failing checks. */
-    suspend fun merge(ref: PrRef, token: String, override: Boolean = false): Result<MergeResult> =
-        act { it.merge(ref, token, override) }.onSuccess { r -> r.pr?.let { setPrs(listOf(it)) } }
+    suspend fun merge(ref: PrRef, token: String, override: Boolean = false, shownMs: Long? = null): Result<MergeResult> =
+        act { it.merge(ref, token, override, shownMs) }.onSuccess { r -> r.pr?.let { setPrs(listOf(it)) } }
 
     // Reading
 
