@@ -1056,7 +1056,7 @@ private fun CardOf(
                     if (small.isNotEmpty()) FlowRow(if (small.any(::going)) Modifier else back(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         small.forEach { i ->
                             val still = rememberStill(d.options[i].label, current)
-                            PillButton(d.options[i].label, Modifier.still(still), enabled = current, onClick = still.tap(sends(d.options[i].label) { host.answer(d, i, it) }))
+                            PillButton(d.options[i].label, Modifier.still(still), enabled = current, whole = true, onClick = still.tap(sends(d.options[i].label) { host.answer(d, i, it) }))
                         }
                     }
                     // Under the Merge button: more for its PRs, in the user's words, and what was asked already.
