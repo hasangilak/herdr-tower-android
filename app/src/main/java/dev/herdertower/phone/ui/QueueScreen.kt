@@ -136,7 +136,7 @@ fun QueueScreen(
                     RuleOffers(session)
                 }
             }
-            if (done != null && later.none { it.target == done.decision.id }) item(key = "done") { AnsweredRow(done, DecisionModel.went(done, decisions), told = done.asked && rest.any { it.id == done.decision.id && it.news != null }, onOpen = { picked = done.decision.id }) }
+            if (done != null && later.none { it.target == done.decision.id }) item(key = "done") { AnsweredRow(done, DecisionModel.went(done, decisions), told = done.asked && decisions.any { it.id == done.decision.id && it.news != null }, onOpen = if (rest.any { it.id == done.decision.id }) ({ picked = done.decision.id }) else null) }
             // By its own key: what was unfolded in one card isn't unfolded in the next.
             if (focus != null) item(key = "o" + focus.id) {
                 DecisionCard(focus, now, host, onQuestion, onSession, tag = tag)

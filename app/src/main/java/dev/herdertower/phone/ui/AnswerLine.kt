@@ -138,7 +138,7 @@ fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: Tower
             lead = { if (waits == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live) else WaitsIcon() },
             text = if (waits == null) AnswerLineModel.done(a, went) else (if (large) "Goes in later: " else "") + a.answer.trim().replace(Regex("\\s+"), " "),
             about = if (waits == null) FaceModel.face(a.decision).head else AnswerLineModel.waits(waits), aboutLines = 2,
-        ) { UndoWaiting(back, host, onBack) }
+        ) { UndoWaiting(back, host, onBack, since = a.atMs) }
     }
     var asking by remember(a.decision.id) { mutableStateOf(false) }
     Line(
@@ -165,8 +165,11 @@ fun WaitsRow(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit) = R
         Text(AnswerLineModel.waits(w), style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.Medium)
         Text(AnswerLineModel.says(w), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
-    UndoWaiting(w, host, onBack, row = true)
+    UndoWaiting(w, host, onBack)
 }
+
+/** So long after an answer was sent, its Undo is still the one that stood there before. */
+private const val SAME_UNDO_MS = 1_500L
 
 /** It can wait for an hour: nothing turns that long. */
 @Composable
@@ -183,14 +186,19 @@ private fun LineButton(label: String, of: String, name: String = label, onClick:
     ) { Text(label, color = tc.text, fontWeight = FontWeight.SemiBold) }
 }
 
-/** [row]: it can take another one's place by itself, so a tap counts only for the one that stood there. Above the card it is always the last answer's. */
+/**
+ * It can take another one's place by itself (another row's, a reply's of the
+ * tower's), so a tap counts only for the one that stood there. [since]: above
+ * the card, when its answer was sent. Just before that the same answer's Undo
+ * stood there already, so a tap in that moment means this one.
+ */
 @Composable
-private fun UndoWaiting(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit, row: Boolean = false) {
-    val still = rememberStill(w.target to w.atMs)
+private fun UndoWaiting(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit, since: Long = 0) {
+    val still = rememberStill(if (since > 0) w.target else w.target to w.atMs)
     val snack = LocalSnack.current
     val busy = w.target in host.takingBack
     TextButton(
-        onClick = { if (row && still.press() is Press.Not) snack("This line had only just moved here. Please tap Undo again.") else host.takeBack(w, onBack) }, enabled = !busy,
+        onClick = { if (still.press() is Press.Not && System.currentTimeMillis() - since > SAME_UNDO_MS) snack("This line had only just moved here. Please tap Undo again.") else host.takeBack(w, onBack) }, enabled = !busy,
         modifier = Modifier.heightIn(min = 48.dp).still(still).semantics { contentDescription = "Undo your answer ${AnswerLineModel.says(w)}" },
     ) { Text("Undo", color = if (busy) tc.muted else tc.text, fontWeight = FontWeight.SemiBold) }
 }

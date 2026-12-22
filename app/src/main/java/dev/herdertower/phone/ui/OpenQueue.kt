@@ -196,10 +196,12 @@ fun OpenQueue(
                             val snack = LocalSnack.current
                             LaunchedEffect(done) { snack(AnswerLineModel.done(done, DecisionModel.went(done, decisions))) }
                         }
+                        val asked = if (done?.asked == true) rest.firstOrNull { it.id == done.decision.id } else null
+                        // Whether the last answer has a line at all: not while its card is the open one.
+                        val says = !tiny && done != null && (asked != null || waiting.none { it.id == done.decision.id })
                         val went: @Composable () -> Unit = {
-                            val asked = if (done?.asked == true) rest.firstOrNull { it.id == done.decision.id } else null
-                            if (!tiny && done != null && asked != null) AskedLine(asked, done) { picked = asked.id }
-                            else if (!tiny && done != null && waiting.none { it.id == done.decision.id }) {
+                            if (says && asked != null) AskedLine(asked, done!!) { picked = asked.id }
+                            else if (says && done != null) {
                                 SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host) { picked = it }
                                 DisposableEffect(Unit) {
                                     saidAbove = true
@@ -207,7 +209,7 @@ fun OpenQueue(
                                 }
                             }
                         }
-                        val wantsAt = if (tiny || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, rest.firstOrNull { it.id == done.decision.id }?.news?.answeredMs)
+                        val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, asked?.news?.answeredMs)
                         val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
                         // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does.
                         val risky = LocalDensity.current.fontScale > 1.3f && focus?.let { FaceModel.warning(it, LocalImpact.current) } != null
