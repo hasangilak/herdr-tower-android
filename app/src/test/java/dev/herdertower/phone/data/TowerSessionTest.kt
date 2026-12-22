@@ -2407,6 +2407,8 @@ class TowerSessionTest {
         ready = false
         // Once one is refused, one from before has had its time to come in.
         until(15_000, "a read that is refused") { refused > 0 }
+        // (The stream it was read on keeps it current while it lasts, a refused read on the same one or not.)
+        until(15_000, "its stream is over") { !s.current() }
         val read = s.queueAt.value
         val before = streams.size
         until(15_000, "two more hellos") { streams.size >= before + 2 }
