@@ -143,6 +143,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     fun submit() {
         val a = answers ?: return
         scope.launch {
+            if (!session.current()) return@launch snack(DecisionModel.OLD)
             session.answerQuestion(q.id, a).onFailure { snack("Couldn't answer: ${TowerSession.describe(it)}") }
         }
     }

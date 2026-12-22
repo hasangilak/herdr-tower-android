@@ -98,7 +98,7 @@ class DecisionNoticesTest {
         // Asked again, in its line; and its answers as the card shows them, the pick first.
         assertEquals("Asked again: you answered “Allow once”", DecisionNotices.line(again))
         assertEquals("Nothing is blocked · asked 3×", DecisionNotices.line(d("d4", count = 3)))
-        val late = Decision(id = "d5", kind = "choice", scores = Scores(risk = "low"), options = listOf(DecisionOption("A"), DecisionOption("B", pick = true), DecisionOption("C")))
+        val late = Decision(id = "d5", kind = "choice", scores = Scores(risk = "low"), does = emptyList(), options = listOf(DecisionOption("A"), DecisionOption("B", pick = true), DecisionOption("C")))
         assertEquals(listOf(1 to "B", 0 to "A"), DecisionNotices.actions(late))
     }
 
@@ -184,7 +184,7 @@ class DecisionNoticesTest {
     }
 
     @Test fun theFirstTwoAnswersAreTheActions() {
-        val three = Decision(id = "d", scores = Scores(risk = "low"), options = listOf(DecisionOption("B, magnified view", pick = true), DecisionOption("A"), DecisionOption("C")))
+        val three = Decision(id = "d", scores = Scores(risk = "low"), does = emptyList(), options = listOf(DecisionOption("B, magnified view", pick = true), DecisionOption("A"), DecisionOption("C")))
         assertEquals(listOf(0 to "B, magnified view", 1 to "A"), DecisionNotices.actions(three))
         assertEquals(emptyList<Pair<Int, String>>(), DecisionNotices.actions(Decision(id = "d")))
         // A merge shows what merging would do first: only in the app.
@@ -197,14 +197,13 @@ class DecisionNoticesTest {
 
     /** What merges, deploys or deletes is answered from its card, wherever the card says it does. */
     @Test fun whatNeedsALookHasNoAnswersOnItsNotification() {
-        fun q(title: String, vararg options: String, kind: String = "question") = Decision(id = "d", kind = kind, title = title, scores = Scores(risk = "low"), options = options.map { DecisionOption(it) })
+        fun q(title: String, vararg options: String, kind: String = "question") = Decision(id = "d", kind = kind, title = title, scores = Scores(risk = "low"), does = emptyList(), options = options.map { DecisionOption(it) })
         val look = listOf(
             q("Put the new shelf map on production now?", "Yes", "Not yet"),
             q("The checks pass. Go ahead?", "Merge #12 into dev", "Wait", kind = "choice"),
             q("Which one first?", "Deploy the map", "Write the guide"),
             q("Allow this?", "Allow once", "No", kind = "permission").copy(detail = "rm -rf build/old-labels"),
             q("Allow this?", "Allow once", "No", kind = "permission").copy(summary = "Clears out last year's labels.", full = "rm -rf labels/2025"),
-            q("Tidy up the old labels?", "Yes", "No").copy(why = "it deletes or overwrites"),
             q("Go on?", "Yes", "No").copy(titleFull = "Go on, and then publish the price list?"),
             q("Take the bigger printer?", "Yes", "No").copy(options = listOf(DecisionOption("Yes", why = "It is charged by the month"), DecisionOption("No"))),
             q("Which printer?", "Small", "Big").copy(scores = Scores(risk = "high")),
@@ -213,6 +212,8 @@ class DecisionNoticesTest {
             q("Which printer?", "Small", "Big").copy(scores = null),
             q("Which printer?", "Small", "Big").copy(scores = Scores()),
             q("Which printer?", "Small", "Big").copy(scores = Scores(risk = "medium", riskWhy = "it can be changed later")),
+            // A tower from before `does`: nothing says what it can do.
+            q("Which printer?", "Small", "Big").copy(does = null),
             // The tower says what it does, also in a word this app doesn't know.
             q("Which printer?", "Small", "Big").copy(does = listOf("spend")),
             q("Which printer?", "Small", "Big").copy(does = listOf("emails")),
@@ -228,7 +229,9 @@ class DecisionNoticesTest {
             q("Which colour for the shelf labels?", "Green", "Blue"),
             q("Should the map open on the first shelf or the last one seen?", "The first", "The last one seen", kind = "choice"),
             q("Allow this?", "Allow once", "No", kind = "permission").copy(detail = "npm test"),
-            q("Which printer?", "Small", "Big").copy(does = emptyList()),
+            q("Which printer?", "Small", "Big"),
+            // Why it came to the user is no word on what it does: a rule says this of a question that only reads.
+            q("How many old labels are there?", "Count them", "Skip it").copy(why = "it deploys or releases"),
         )
         for (d in fine) assertEquals(d.toString(), 2, DecisionNotices.actions(d).size)
     }
@@ -253,7 +256,7 @@ class DecisionNoticesTest {
 
     /** An answer is found by its words: another one in its place is never sent for it. */
     @Test fun anAnswerIsFoundByItsWords() {
-        fun d(vararg labels: String) = Decision(id = "d", scores = Scores(risk = "low"), options = labels.map { DecisionOption(it) })
+        fun d(vararg labels: String) = Decision(id = "d", scores = Scores(risk = "low"), does = emptyList(), options = labels.map { DecisionOption(it) })
         val find = { d: Decision, l: String -> dev.herdertower.phone.api.DecisionsApi.optionNamed(d, l) }
         assertEquals(1, find(d("Blue", "Green"), "Green"))
         assertEquals(null, find(d("Blue", "Red"), "Green"))

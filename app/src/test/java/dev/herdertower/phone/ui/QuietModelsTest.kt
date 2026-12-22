@@ -137,6 +137,8 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals(null to "Nothing needs you · 2 working", DecisionModel.status(0, 2, reach = true))
         assertEquals(null to "Nothing needs you", DecisionModel.status(0, 0, reach = true))
         assertEquals("2 need you" to "Mac out of reach", DecisionModel.status(2, 0, reach = false))
+        assertEquals("an old empty queue says nothing about now", null to "Can't tell right now · Mac out of reach", DecisionModel.status(0, 0, reach = false))
+        assertEquals("connected, and not read yet", null to "Can't tell right now", DecisionModel.status(0, 0, reach = true, current = false))
     }
 
     @Test fun oneCardIsOpenTheFirstUnlessAnotherWasPicked() {

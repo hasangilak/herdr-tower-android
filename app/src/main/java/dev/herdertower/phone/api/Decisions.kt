@@ -286,14 +286,16 @@ object DecisionsApi {
     /**
      * Whether [d] is answered from its card only, never from a notification
      * that says a line of it. A notification answers just what the tower
-     * scored as low risk, doesn't say merges, deploys, deletes and the like
-     * ([Decision.does]), and has no word that sounds like it. A card without a
-     * score is common, and says nothing about its risk. A word too many costs
-     * a tap; one too few could cost more.
+     * scored as low risk, says does nothing that can't be taken back
+     * ([Decision.does], there and empty: a tower from before it says nothing),
+     * and has no word that sounds like it. A card without a score is common,
+     * and says nothing about its risk. A word too many costs a tap; one too
+     * few could cost more. Not from [Decision.why]: the rule behind it is
+     * careful, and says "it deploys" of a question that only reads.
      */
     fun needsLook(d: Decision): Boolean =
-        d.kind == "merge" || d.scores?.risk != "low" || !d.does.isNullOrEmpty() || severalQuestions(d) ||
-            sequenceOf(d.title, d.titleFull, d.why, d.summary, d.detail, d.full, d.scores?.riskWhy, d.scores?.floorWhy)
+        d.kind == "merge" || d.scores?.risk != "low" || d.does != emptyList<String>() || severalQuestions(d) ||
+            sequenceOf(d.title, d.titleFull, d.summary, d.detail, d.full, d.scores?.riskWhy, d.scores?.floorWhy)
                 .plus(d.options.asSequence().flatMap { sequenceOf(it.label, it.why) })
                 .filterNotNull().any(::saysSo)
 
@@ -497,6 +499,20 @@ object DecisionsApi {
     fun closedBy(e: Throwable): String? = (e as? TowerApiException)?.takeIf { it.status == 409 && it.code == "closed" }?.let { it.word("state") ?: "answered" }
 
     /** "It was answered already, on another screen or in its session." */
+    /**
+     * Whether [now] still asks what [seen] asked when its answer was tapped.
+     * The same id can ask something else a moment later: closed and asked
+     * again ([Decision.again]), another question, another command, or a risk
+     * that turned out high. What was only added since (the whole title, the
+     * message) changes nothing.
+     */
+    fun sameQuestion(seen: Decision, now: Decision): Boolean {
+        fun kept(a: String?, b: String?) = a.isNullOrBlank() || a.trim() == b?.trim()
+        val title = if (!seen.titleFull.isNullOrBlank() && !now.titleFull.isNullOrBlank()) kept(seen.titleFull, now.titleFull) else kept(seen.title, now.title)
+        return seen.kind == now.kind && seen.again?.atMs == now.again?.atMs && title && kept(seen.detail, now.detail) && kept(seen.full, now.full) &&
+            (now.scores?.high != true || seen.scores?.high == true)
+    }
+
     fun closedWords(state: String): String = when (state) {
         "dismissed" -> "It was dismissed already."
         "stopped" -> "It's over: its sessions moved on."

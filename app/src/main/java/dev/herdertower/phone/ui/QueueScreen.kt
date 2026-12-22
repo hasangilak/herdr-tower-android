@@ -99,13 +99,15 @@ fun QueueScreen(
     }
     val now = rememberNow(decisions.isNotEmpty())
     val reach = link is Link.Live
+    val current by session.queueCurrent.collectAsStateWithLifecycle()
+    val readAt by session.queueAt.collectAsStateWithLifecycle()
     val waiting = decisions.filter { it.yours }
     val answered by session.answeredHere.collectAsStateWithLifecycle()
     val done = answered?.takeIf { it.atMs >= cameAt }
     val busy = decisions.filter { (it.state == "answering" || it.state == "answered") && it.id != done?.decision?.id }
     val (focus, tag) = DecisionModel.focus(waiting, picked, showing)
     val rest = waiting.filter { it.id != focus?.id }
-    val (need, line) = DecisionModel.status(waiting.size, MissionsApi.working(missions), reach)
+    val (need, line) = DecisionModel.status(waiting.size, MissionsApi.working(missions), reach, current)
     LaunchedEffect(focus?.id, picked) {
         val before = showing
         showing = focus?.id
@@ -137,7 +139,7 @@ fun QueueScreen(
             // Answered elsewhere, or by the tower: under the open card, which they'd push down and pull up again.
             items(busy, key = { "b" + it.id }) { DecisionDone(it) }
             if (waiting.isEmpty() && busy.isEmpty()) item(key = "empty") {
-                EmptyBox(if (reach || decisions.isNotEmpty()) "Nothing needs you." else "Nothing needs you, as far as the phone knows: the Mac is out of reach.")
+                EmptyBox(if (current) "Nothing needs you." else if (readAt > 0) "Can't tell right now. Nothing waited at ${dayClock(readAt)}." else "Can't tell right now: your queue wasn't read yet.")
             }
             if (rest.isNotEmpty()) {
                 item(key = "more") { SectionLabel("${rest.size} more waiting") }

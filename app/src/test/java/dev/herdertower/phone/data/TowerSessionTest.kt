@@ -974,7 +974,7 @@ class TowerSessionTest {
     /** The answers changed while the notification was showing: the one tapped is sent, wherever it is now, or nothing is. */
     @Test fun anAnswerFromANotificationIsTheOneThatWasRead() = runBlocking {
         fun card(vararg labels: String, title: String = "Which colour?") =
-            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","scores":{"risk":"low"},"options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
+            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","scores":{"risk":"low"},"does":[],"options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
         var now = card("Blue", "Green")
         extra = { r ->
             when {
@@ -1006,7 +1006,7 @@ class TowerSessionTest {
     /** With the app away the phone's copy is minutes old: what counts is the card as the tower has it when the button is tapped. */
     @Test fun aNotificationsAnswerGoesByTheCardAsItIsNow() = runBlocking {
         fun card(title: String, vararg labels: String) =
-            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","scores":{"risk":"low"},"options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
+            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","scores":{"risk":"low"},"does":[],"options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
         val old = card("Waits for you: the shelf map is done", "Go ahead", "Not yet")
         var now = card("Waits for you: the shelf map is done", "Wait for the labels", "Print it now")
         val gate = java.util.concurrent.CountDownLatch(1)
@@ -1204,6 +1204,7 @@ class TowerSessionTest {
             when (r.url.encodedPath) {
                 "/v1/questions" -> json("""{"questions":[$now]}""")
                 "/v1/questions/q1", "/v1/questions/q1/answer" -> json(now)
+                "/v1/decisions/b1" -> json("""{"decision":{"id":"b1","kind":"blocked","state":"open"}}""")
                 "/v1/decisions" -> json("""{"decisions":[]}""")
                 else -> null
             }
@@ -1285,7 +1286,7 @@ class TowerSessionTest {
         // Tapped while the answers stood the other way round.
         withContext(Dispatchers.Main) { s.answerSoon(d.copy(options = d.options.reversed()), 0, d.options.last().label, 60_000); s.sendHeld() }
         until(what = "sent") { sentAnswers().size == 1 }
-        assertTrue(sentAnswers().single(), sentAnswers().single().contains(DecisionsApi.choiceBody(d.options.lastIndex)))
+        assertTrue(sentAnswers().single(), sentAnswers().single().contains(DecisionsApi.choiceBody(d.options.lastIndex, d.options.last().label)))
         until(what = "done") { s.heldAnswers.value.isEmpty() }
     }
 
@@ -1760,5 +1761,152 @@ class TowerSessionTest {
         // Long enough on the screen to have been read.
         withContext(Dispatchers.Main) { host.tookPlace("b1", now = -1_000); host.answerSet(blocked, s.questions.value.single(), "Yes") }
         until(what = "a tap of its own goes in") { calls.any { it.startsWith("POST /v1/questions/q1/answer") } }
+    }
+
+    /** The queue with d1, whose card can be read by itself too; [now]: how it is there by then. */
+    private suspend fun oneCard(now: () -> MockResponse?): TowerSession {
+        val s = queueOf("d1")
+        val before = extra
+        extra = { r -> if (r.url.encodedPath == "/v1/decisions/d1" && r.method == "GET") now() else before(r) }
+        return s
+    }
+
+    /** The connection is gone, as the session sees it. */
+    @Suppress("UNCHECKED_CAST")
+    private fun TowerSession.lose() {
+        (TowerSession::class.java.getDeclaredField("_link").also { it.isAccessible = true }.get(this) as kotlinx.coroutines.flow.MutableStateFlow<Link>).value = Link.Retrying(5, "No answer.", 2)
+        assertFalse(current())
+    }
+
+    @Test fun withoutAConnectionAHeldAnswerGoesOnlyToTheSameQuestion() = runBlocking {
+        for ((card, goes) in listOf(decision("d1") to true, decision("d1").replace("Allow d1", "Allow something else") to false, again(decision("d1")) to false, decision("d1", state = "answered") to false)) {
+            calls.clear()
+            val s = oneCard { onlyCard(card) }
+            withContext(Dispatchers.Main) { s.soon("d1"); s.lose(); s.setForeground(false) }
+            until(what = "sent or given up") { s.heldAnswers.value.isEmpty() }
+            assertEquals(card, if (goes) 1 else 0, sentAnswers().size)
+        }
+    }
+
+    @Test fun anAnswerThatCantBeComparedIsNotSent() = runBlocking {
+        val s = oneCard { json("""{"error":{"code":"starting","message":"the tower is still starting"}}""", 503) }
+        withContext(Dispatchers.Main) { s.soon("d1"); s.lose(); s.sendHeld() }
+        until(what = "given up") { s.heldAnswers.value.isEmpty() }
+        assertEquals(emptyList<String>(), sentAnswers())
+        assertTrue(s.decisions.value.single().error != null)
+    }
+
+    @Test fun theQueueIsCurrentOnlyOnceItWasRead() = runBlocking {
+        tower(stays = true)
+        ready = false
+        val s = session(voice = false)
+        assertFalse(s.current())
+        s.setForeground(true)
+        until(what = "the hello") { s.link.value is Link.Live }
+        delay(500)
+        assertFalse("connected, and the queue not read yet", s.current())
+        assertEquals(0L, s.queueAt.value)
+        ready = true
+        until(15_000, "read at a further try") { s.current() }
+        assertEquals("d1", s.decisions.value.single().id)
+        assertTrue(s.queueAt.value > 0)
+    }
+
+    @Test fun aHelloAloneDoesNotMakeTheQueueNew() = runBlocking {
+        tower(stays = false)
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 1 }
+        ready = false
+        delay(300) // a read that was on its way already
+        val read = System.currentTimeMillis()
+        val before = streams.size
+        until(15_000, "two more hellos, one of them well after") { streams.size >= before + 2 && System.currentTimeMillis() - read > 1_500 }
+        delay(300)
+        assertFalse(s.current())
+        assertTrue("says it is from ${s.queueAt.value - read} ms after it was read", s.queueAt.value in 1..read + 200)
+    }
+
+    @Test fun aQueueReadInTheBackgroundHasItsTimeButIsNotCurrent() = runBlocking {
+        extra = { r -> when (r.url.encodedPath) { "/v1/decisions" -> withD1; "/v1/hello" -> json("""{"api":1,"features":["quiet"]}"""); else -> null } }
+        val s = session(voice = false)
+        withContext(Dispatchers.Main) { s.checkInBackground(force = true) }
+        assertEquals(1, s.decisions.value.size)
+        assertTrue(s.queueAt.value > 0)
+        assertFalse(s.current())
+    }
+
+    @Test fun nothingIsAnsweredFromAnOldQueue() = runBlocking {
+        val s = queueOf("d1")
+        val said = CopyOnWriteArrayList<String>()
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) { said += it }
+        val d = s.decisions.value.single()
+        val pr = dev.herdertower.phone.api.Pr(key = "o/shop#842", repo = "o/shop", number = 842)
+        withContext(Dispatchers.Main) {
+            s.lose()
+            host.answer(d, 0)
+            assertFalse("the words stay in their field", host.sendWords(d, "Do it tomorrow"))
+            host.dismiss(d)
+            host.resolve(d, pr)
+        }
+        delay(300)
+        assertEquals(emptyList<String>(), calls.filter { it.startsWith("POST ") && ("/decisions/" in it || "/resolve" in it) })
+        assertEquals(4, said.count { it.startsWith("Not connected") })
+        assertTrue(s.heldAnswers.value.isEmpty())
+    }
+
+    @Test fun aSecondTapOnTheCardBeforeAsksNoSessionToResolve() = runBlocking {
+        val s = queueOf("d1")
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
+        val card = dev.herdertower.phone.api.Decision(id = "m1", kind = "merge")
+        val pr = dev.herdertower.phone.api.Pr(key = "o/shop#842", repo = "o/shop", number = 842)
+        withContext(Dispatchers.Main) { host.tookPlace("m1"); host.resolve(card, pr) }
+        assertTrue("nothing was asked", host.resolves.isEmpty())
+        withContext(Dispatchers.Main) { host.tookPlace("m1", now = -1_000); host.resolve(card, pr) }
+        assertFalse("a tap of its own does", host.resolves.isEmpty())
+    }
+
+    private fun onlyCard(d: String) = json("""{"decision":$d}""")
+    private fun again(d: String) = d.dropLast(1) + ""","again":{"at_ms":77}}"""
+
+    /** Whether the tower answers a read of the queue (with d1), or says that it is still starting. */
+    @Volatile private var ready = true
+    /** Each stream ends at once unless it [stays]. */
+    private fun tower(stays: Boolean) {
+        extra = { r -> if (r.url.encodedPath != "/v1/decisions") null else if (ready) withD1 else starting }
+        if (!stays) answers = listOf({ MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(hello() + state(false)).build() })
+    }
+    private val starting get() = json("""{"error":{"code":"starting","message":"the tower is still starting"}}""", 503)
+    private val withD1 get() = json("""{"decisions":[${decision("d1")}]}""")
+
+    /** Every answer waits for this, so it has to come back by itself on every connection, not only on the first. */
+    @Test fun theQueueIsCurrentAgainAfterAReconnect() = runBlocking {
+        tower(stays = true)
+        val ends = { MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(hello() + state(false)).build() }
+        answers = listOf(ends, ends, { stream(hello(), state(muted = false)) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(15_000, "the third stream") { streams.size >= 3 }
+        until(what = "its queue is read") { s.current() }
+        delay(300)
+        assertTrue("and stays so", s.current())
+        assertEquals(3, streams.size)
+    }
+
+    /** A tower from before the queue never sends one: it is made here from what the state brings. */
+    @Test fun anOldTowersQueueIsCurrentTooAlsoAfterAReconnect() = runBlocking {
+        val ends = { MockResponse.Builder().addHeader("Content-Type", "text/event-stream").body(hello(quiet = false) + state(false)).build() }
+        answers = listOf({ stream(hello(quiet = false), state(muted = false)) })
+        val one = session(voice = false)
+        one.setForeground(true)
+        until(what = "the first stream") { one.current() }
+        assertEquals(false, one.decisionsSupported.value)
+        withContext(Dispatchers.Main) { one.setForeground(false) }
+        streams.clear()
+        answers = listOf(ends, ends, { stream(hello(quiet = false), state(muted = false)) })
+        val two = session(voice = false)
+        two.setForeground(true)
+        until(15_000, "the third stream") { streams.size >= 3 }
+        until(what = "current again") { two.current() }
     }
 }

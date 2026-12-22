@@ -121,9 +121,9 @@ fun OpenQueue(
     val reach = link is Link.Live
     // An answer that can still be taken back, or is on its way: its card is off the queue already.
     val held by session.heldAnswers.collectAsStateWithLifecycle()
-    // Before the tower's first word an empty queue means nothing.
-    val quiet by session.decisionsSupported.collectAsStateWithLifecycle()
-    val read = quiet != null
+    // An empty queue means something only when it was read in this connection.
+    val current by session.queueCurrent.collectAsStateWithLifecycle()
+    val readAt by session.queueAt.collectAsStateWithLifecycle()
     val rules by session.ruleOffers.collectAsStateWithLifecycle()
     val waiting = decisions.filter { d -> d.yours && held.none { it.decision.id == d.id } }
     // One that didn't go in comes back to the front, and says why.
@@ -151,7 +151,9 @@ fun OpenQueue(
     }
 
     Column(Modifier.fillMaxSize()) {
-        SlimBar(if (read || waiting.isNotEmpty()) FaceModel.title(waiting.size) else "Your queue", waiting.isNotEmpty(), MissionsApi.working(missions).takeIf { it > 0 }?.let { "$it working" }.orEmpty())
+        // The line under the bar says since when; for the moment before it, and beside the card for a lost pairing, the bar does.
+        val asOf = if (current || LocalLinkSays.current?.repair == false) null else readAt.takeIf { it > 0 }?.let { "as of ${dayClock(it)}" }
+        SlimBar(if (current || waiting.isNotEmpty()) FaceModel.title(waiting.size) else FaceModel.CANT_TELL, waiting.isNotEmpty(), asOf ?: MissionsApi.working(missions).takeIf { it > 0 && current }?.let { "$it working" }.orEmpty())
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val view = maxHeight
             val typing = WindowInsets.isImeVisible
@@ -179,7 +181,7 @@ fun OpenQueue(
                             OpenCard(focus, now, host, onQuestion, onSession, room = view, modifier = Modifier.weight(1f, fill = false), answers = !typing || view > 300.dp)
                         } else {
                             Text(
-                                if (read) "The next one shows here." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
+                                if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
                                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
                             )
                         }
