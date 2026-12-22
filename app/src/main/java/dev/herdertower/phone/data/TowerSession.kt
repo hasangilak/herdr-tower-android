@@ -961,7 +961,7 @@ class TowerSession(
             }
             is TowerEvent.DecisionsChanged -> {
                 _decisionsSupported.value = true
-                ev.decisions?.let { setDecisions(it); queueRead() } ?: scope.launch { loadDecisions() }
+                ev.decisions?.let { queueNo++; setDecisions(it); queueRead() } ?: scope.launch { loadDecisions() }
             }
             is TowerEvent.MissionsChanged -> {
                 _missionsSupported.value = true
@@ -1012,6 +1012,9 @@ class TowerSession(
 
     /** Every open decision as the tower last gave it (muted ones marked), or as it was made here, before this phone's own marks on it. */
     private var queue: List<Decision> = emptyList()
+
+    /** Counts what changed the queue other than reading its list: a list asked for before that is an old one. */
+    @Volatile private var queueNo = 0
 
     /** Every decision the user put on hold, as the tower last gave them (muted spaces' marked): listed apart, never counted or notified. */
     private var heldQueue: List<Decision> = emptyList()
@@ -1136,7 +1139,15 @@ class TowerSession(
             val c = client ?: return
             val askedOn = streamNo
             try {
-                val r = c.decisions()
+                var no = queueNo
+                var r = c.decisions()
+                // The queue changed meanwhile (a card put on hold here, an event): this list can be from before that, and a card would
+                // jump back into the queue, or out of it, until the tower's next word. Asked again.
+                for (again in 1..LIST_AGAIN) {
+                    if (queueNo == no) break
+                    no = queueNo
+                    r = c.decisions()
+                }
                 _decisionsSupported.value = true
                 // The main queue leaves a muted space's out: those the event brought stay (they're seen, never notified).
                 setDecisions(withMuted(r))
@@ -1202,6 +1213,7 @@ class TowerSession(
             // The tower's copy, with its hold; one that came back without it is held here all the same.
             val now = (if (got.id.isBlank()) d else got).let { if (it.hold == null) it.copy(hold = dev.herdertower.phone.api.DecisionHold(reason?.trim().orEmpty(), "phone", System.currentTimeMillis())) else it }
             decisionNotices.answered(d.id)
+            queueNo++
             heldQueue = listOf(now) + heldQueue.filterNot { it.id == d.id }
             queue = queue.filterNot { it.id == d.id }
             showDecisions()
@@ -1216,6 +1228,7 @@ class TowerSession(
     suspend fun unholdDecision(d: Decision, why: String? = null): Result<Decision> =
         act { it.unholdDecision(d.id, why) }.map { got ->
             val back = (if (got.id.isBlank()) d else got).copy(hold = null)
+            queueNo++
             heldQueue = heldQueue.filterNot { it.id == d.id }
             queue = queue.filterNot { it.id == d.id } + back
             // Let go from here: seen, so it doesn't notify on this phone.
@@ -1340,6 +1353,7 @@ class TowerSession(
         didHere(d.id)
         return act { it.dismissDecision(d.id) }.onFailure { doneHere -= d.id }.onSuccess {
             decisionNotices.answered(d.id)
+            queueNo++
             // Dismissed while on hold: it leaves On hold too.
             heldQueue = heldQueue.filterNot { it.id == d.id }
             setDecisions(queue.filterNot { it.id == d.id })
@@ -1578,6 +1592,7 @@ class TowerSession(
             r.decision?.takeIf { it.id == w.target && it.open && !it.held }?.let { d ->
                 // Their own words are there again to change.
                 if (w.answer.isNotBlank() && d.options.none { it.label == w.answer }) typedAnswers[d.id] = w.answer
+                queueNo++
                 queue = if (queue.any { it.id == d.id }) queue.map { if (it.id == d.id) d else it } else listOf(d) + queue
             } ?: scope.launch { loadDecisions() }
             showDecisions()
@@ -2636,6 +2651,8 @@ class TowerSession(
         const val LINGER_MS = 120_000L
         /** How long a `state` that disagrees with a mute just set is taken as stale. */
         private const val MUTE_HOLD_MS = 3_000L
+        /** How often a list that was overtaken by a change is asked for again; with the queue changing all the time, the last one is taken. */
+        private const val LIST_AGAIN = 3
         /** After a read of the queue fails: how long before each further try (the last, negative: give up until the next refresh). */
         private val RELOAD_WAITS_MS = longArrayOf(2_000, 5_000, -1)
         /** How long after those the queue is asked for again, while the tower is there and it wasn't read. */

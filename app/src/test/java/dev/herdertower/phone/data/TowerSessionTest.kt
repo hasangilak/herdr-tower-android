@@ -150,6 +150,9 @@ class TowerSessionTest {
         return s
     }
 
+    /** As the app calls it: everything that changes the queue is on the main thread, where the lists are taken over too. */
+    private suspend fun <T> onMain(block: suspend () -> T): T = withContext(Dispatchers.Main) { block() }
+
     private fun until(timeoutMs: Long = 5_000, what: String = "condition", check: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
         while (!check()) {
@@ -1671,14 +1674,48 @@ class TowerSessionTest {
         assertEquals(listOf("d1"), s.decisions.value.map { it.id })
         assertEquals("wait for the ingest filters", s.onHold.value.single().hold?.reason)
         // Held from here: off the queue at once, before the tower's event says so.
-        assertTrue(s.holdDecision(s.decisions.value.single(), "after the launch").isSuccess)
+        assertTrue(onMain { s.holdDecision(s.decisions.value.single(), "after the launch") }.isSuccess)
         assertTrue(calls.any { it == "POST /v1/decisions/d1/hold {\"reason\":\"after the launch\"}" })
         assertEquals(emptyList<String>(), s.decisions.value.map { it.id })
         assertEquals(listOf("d1", "d2"), s.onHold.value.map { it.id })
         // Let go: back in the queue, counted, saying why.
-        assertTrue(s.unholdDecision(s.onHold.value.first { it.id == "d2" }).isSuccess)
+        assertTrue(onMain { s.unholdDecision(s.onHold.value.first { it.id == "d2" }) }.isSuccess)
         assertEquals(listOf("d2"), s.decisions.value.map { it.id })
         assertEquals("you let it go from hold", s.decisions.value.single().back?.why)
+        assertEquals(listOf("d1"), s.onHold.value.map { it.id })
+    }
+
+    /** A list asked for before the hold, and answered after it: the card would jump back into the queue until the tower's next word. */
+    @Test fun aListFromBeforeAHoldDoesntBringTheCardBack() = runBlocking {
+        val d1Held = decision("d1").removeSuffix("}") + ""","hold":{"reason":"later","by":"phone:d_test","since_ms":3000}}"""
+        val before = """{"count":2,"decisions":[${decision("d1")},${decision("d2")}],"on_hold":[]}"""
+        var list = before
+        val slow = java.util.concurrent.atomic.AtomicBoolean(false)
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val go = java.util.concurrent.CountDownLatch(1)
+        extra = { r ->
+            if (r.url.encodedPath == "/v1/spaces/elsewhere/mute") json("""{"space":"elsewhere","mute":true,"mission":{"name":"elsewhere","goal":"","state":"open","mute":true}}""") else when (r.url.encodedPath) {
+                "/v1/decisions" -> { val said = list; if (slow.compareAndSet(true, false)) { asked.countDown(); go.await(5, java.util.concurrent.TimeUnit.SECONDS) }; json(said) }
+                "/v1/decisions/d1/hold" -> { list = """{"count":1,"decisions":[${decision("d2")}],"on_hold":[$d1Held]}"""; json("""{"decision":$d1Held}""") }
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        delay(300)
+        slow.set(true)
+        val reading = async(Dispatchers.Main) { s.muteSpace("elsewhere", true) }
+        assertTrue("the list is asked for", asked.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(onMain { s.holdDecision(s.decisions.value.first { it.id == "d1" }, "later") }.isSuccess)
+        assertEquals(listOf("d2"), s.decisions.value.map { it.id })
+        val seen = mutableListOf<List<String>>()
+        val watch = launch(Dispatchers.Default) { s.decisions.collect { l -> synchronized(seen) { seen += l.map { it.id } } } }
+        go.countDown()
+        reading.await()
+        delay(400)
+        watch.cancel()
+        assertEquals("never back, not for a moment", setOf(listOf("d2")), synchronized(seen) { seen.toSet() })
         assertEquals(listOf("d1"), s.onHold.value.map { it.id })
     }
 
