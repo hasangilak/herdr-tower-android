@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -114,7 +116,7 @@ fun HeldLine(h: TowerSession.HeldAnswer, onUndo: () -> Unit) = Line(
 fun WrongLine(d: dev.herdertower.phone.api.Decision, onOpen: () -> Unit) = Line(
     lead = { Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text) },
     text = "An answer didn't go in", about = FaceModel.face(d).head,
-) { LineButton("Open", d.id, "Open its card", onOpen) }
+) { LineButton("Open", d.id, "Open its card", onClick = onOpen) }
 
 /** What the user asked on a card that isn't open now ([d]): that it was taken for a question, then that its answer is there. */
 @Composable
@@ -122,7 +124,21 @@ fun AskedLine(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHer
     lead = { Icon(if (d.news != null) Icons.Filled.Info else Icons.Filled.Check, null, Modifier.size(18.dp), tint = if (d.news != null) tc.live else tc.ok) },
     // With very large letters only a few words fit beside "Open".
     text = if (d.news != null) (if (LocalDensity.current.fontScale > 1.3f) "Answer ready" else "Your question is answered") else AnswerLineModel.done(a, DecisionModel.Went.Asked), about = if (d.news != null) FaceModel.face(d).head else "The answer comes on its card",
-) { LineButton("Open", d.id, "Open its card", onOpen) }
+) { LineButton("Open", d.id, "Open its card", onClick = onOpen) }
+
+/**
+ * What a command did, where only one line has room for it: the thing that was
+ * opened and Undo, not the user's own words. A tap reads the whole of it.
+ */
+@Composable
+fun ActLine(act: dev.herdertower.phone.api.Act, taking: ActUndo, onRead: () -> Unit) {
+    Line(
+        lead = { Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = if (act.undone) tc.faint else tc.ok) },
+        text = act.said, about = act.request?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { "You: $it" } ?: "Read what it did",
+        onRead = onRead,
+    ) { if (act.undoable) LineButton(if (taking.busy) "Undoing…" else "Undo", act.id, "Undo: ${act.said}", enabled = !taking.busy) { taking.undo() } }
+    taking.Asks()
+}
 
 /**
  * The last answer the tower took, and "Make it a rule" when it can be one.
@@ -177,12 +193,12 @@ private fun WaitsIcon() = Icon(Icons.Filled.Schedule, null, Modifier.size(18.dp)
 
 /** The button of a line that can say something else by itself (Undo goes, Open comes): a tap counts only for what stood there already. [of]: what it is about. */
 @Composable
-private fun LineButton(label: String, of: String, name: String = label, onClick: () -> Unit) {
+private fun LineButton(label: String, of: String, name: String = label, enabled: Boolean = true, onClick: () -> Unit) {
     val still = rememberStill(label to of)
     val snack = LocalSnack.current
     TextButton(
         onClick = { if (still.press() is Press.Not) snack("This line had only just changed. Please tap $label again.") else onClick() },
-        modifier = Modifier.heightIn(min = 48.dp).still(still).semantics { contentDescription = name },
+        enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).still(still).semantics { contentDescription = name },
     ) { Text(label, color = tc.text, fontWeight = FontWeight.SemiBold) }
 }
 
@@ -229,9 +245,9 @@ private fun RuleDialog(o: TowerSession.RuleOffer, session: TowerSession, onClose
 }
 
 @Composable
-private fun Line(lead: @Composable () -> Unit, text: String, about: String, aboutLines: Int = 1, action: @Composable () -> Unit) {
+private fun Line(lead: @Composable () -> Unit, text: String, about: String, aboutLines: Int = 1, onRead: (() -> Unit)? = null, action: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).heightIn(min = 52.dp).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).then(if (onRead != null) Modifier.clickable(role = Role.Button, onClickLabel = "Read the whole of it", onClick = onRead) else Modifier).heightIn(min = 52.dp).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { lead() }

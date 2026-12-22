@@ -166,27 +166,15 @@ private fun StateSign(state: String) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ActCard(act: dev.herdertower.phone.api.Act, session: dev.herdertower.phone.data.TowerSession, modifier: Modifier = Modifier, framed: Boolean = true) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val snack = LocalSnack.current
+    val taking = rememberActUndo(act, session)
     var why by androidx.compose.runtime.remember(act.id) { androidx.compose.runtime.mutableStateOf<dev.herdertower.phone.api.Assumption?>(null) }
-    var busy by androidx.compose.runtime.remember(act.id) { androidx.compose.runtime.mutableStateOf(false) }
-    var held by androidx.compose.runtime.remember(act.id) { androidx.compose.runtime.mutableStateOf<dev.herdertower.phone.data.ActHeld?>(null) }
-    fun undo(force: Boolean) {
-        busy = true
-        scope.launch {
-            session.undoAct(act.id, force)
-                .onSuccess { r -> snack(r.closing ?: "Undone.") }
-                .onFailure { e -> if (e is dev.herdertower.phone.data.ActHeld) held = e else snack("Couldn't undo it: ${dev.herdertower.phone.data.TowerSession.describe(e)}") }
-            busy = false
-        }
-    }
     val body: @Composable () -> Unit = {
         Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 StateSign(if (act.undone) "undone" else "done")
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    if (act.undone) act.closing?.takeIf { it.isNotBlank() } ?: "Undone." else act.line,
+                    act.said,
                     style = MaterialTheme.typography.bodyLarge, color = if (act.undone) tc.muted else tc.text, fontWeight = if (act.undone) FontWeight.Normal else FontWeight.SemiBold,
                 )
             }
@@ -200,30 +188,62 @@ fun ActCard(act: dev.herdertower.phone.api.Act, session: dev.herdertower.phone.d
             }
             when {
                 act.undone -> {}
-                act.undo.possible -> Row { PillButton(if (busy) "Undoing…" else "Undo", enabled = !busy) { undo(force = false) } }
+                act.undoable -> Row { PillButton(if (taking.busy) "Undoing…" else "Undo", enabled = !taking.busy) { taking.undo() } }
                 !act.undo.why.isNullOrBlank() -> Text("No undo: ${act.undo.why}", style = MaterialTheme.typography.bodySmall, color = tc.faint)
             }
         }
     }
     if (framed) Card(modifier) { body() } else Box(modifier) { body() }
-    held?.let { h ->
-        CoversCards()
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { held = null },
-            title = { Text("Undoing it would lose work") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    h.sessions.forEach { s -> Text("${s.name.ifBlank { s.address }}: ${s.why}", style = MaterialTheme.typography.bodyMedium) }
-                    Text("Undo anyway ends them all the same. A worktree with changes is kept, and you're told which.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    held = null
-                    undo(force = true)
-                }) { Text("Undo anyway", color = tc.failed) }
-            },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { held = null }) { Text("Keep it") } },
-        )
+    taking.Asks()
+}
+
+/** Taking back what a command did: asked once more when that would lose work. */
+class ActUndo(private val id: String, private val session: dev.herdertower.phone.data.TowerSession, private val scope: kotlinx.coroutines.CoroutineScope, private val snack: (String) -> Unit) {
+    var busy by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    private var held by androidx.compose.runtime.mutableStateOf<dev.herdertower.phone.data.ActHeld?>(null)
+
+    /** Under way, or its question is on the screen: what shows it must stay. */
+    val open: Boolean get() = busy || held != null
+
+    fun undo(force: Boolean = false) {
+        busy = true
+        scope.launch {
+            session.undoAct(id, force)
+                .onSuccess { r -> snack(r.closing ?: "Undone.") }
+                .onFailure { e -> if (e is dev.herdertower.phone.data.ActHeld) held = e else snack("Couldn't undo it: ${dev.herdertower.phone.data.TowerSession.describe(e)}") }
+            busy = false
+        }
     }
+
+    @Composable
+    fun Asks() {
+        held?.let { h ->
+            CoversCards()
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { held = null },
+                title = { Text("Undoing it would lose work") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        h.sessions.forEach { s -> Text("${s.name.ifBlank { s.address }}: ${s.why}", style = MaterialTheme.typography.bodyMedium) }
+                        Text("Undo anyway ends them all the same. A worktree with changes is kept, and you're told which.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        held = null
+                        undo(force = true)
+                    }) { Text("Undo anyway", color = tc.failed) }
+                },
+                dismissButton = { androidx.compose.material3.TextButton(onClick = { held = null }) { Text("Keep it") } },
+            )
+        }
+    }
+}
+
+@Composable
+fun rememberActUndo(act: dev.herdertower.phone.api.Act, session: dev.herdertower.phone.data.TowerSession): ActUndo {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val snack = LocalSnack.current
+    return androidx.compose.runtime.remember(act.id, session) { ActUndo(act.id, session, scope, snack) }
 }

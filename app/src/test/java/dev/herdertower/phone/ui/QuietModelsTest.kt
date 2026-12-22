@@ -386,6 +386,26 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertNull("nothing asked: what it says by itself isn't a reply", ReplyModel.lastOf(listOf(HistoryEntry(at = 1, kind = "answer", text = "api needs you."))))
     }
 
+    @Test
+    fun `over a card with a warning, what a command did is said for a moment only`() {
+        assertEquals(ReplyModel.NEW_ACT_MS, ReplyModel.newAct(at = 1_000, now = 1_000))
+        assertEquals(5_000, ReplyModel.newAct(at = 1_000, now = 1_000 + ReplyModel.NEW_ACT_MS - 5_000))
+        assertEquals("the app was opened later", 0, ReplyModel.newAct(at = 1_000, now = 900_000))
+        assertEquals("the Mac's clock is ahead", ReplyModel.NEW_ACT_MS, ReplyModel.newAct(at = 90_000, now = 1_000))
+    }
+
+    @Test
+    fun `what a command did can be taken back until it was`() {
+        val a = dev.herdertower.phone.api.Act(id = "r1", line = "Opened tools in sandbox.", undo = dev.herdertower.phone.api.ActUndo(possible = true))
+        assertTrue(a.undoable)
+        assertEquals("Opened tools in sandbox.", a.said)
+        assertFalse(a.copy(undo = dev.herdertower.phone.api.ActUndo(possible = false)).undoable)
+        val back = a.copy(state = "undone", closing = "Ended tools.")
+        assertFalse(back.undoable)
+        assertEquals("Ended tools.", back.said)
+        assertEquals("Undone.", back.copy(closing = " ").said)
+    }
+
     @Test fun theCardGoesWhenClosedOrOld() {
         val x = ReplyModel.Exchange("status?", 1000, "All quiet.", 2000)
         assertTrue(ReplyModel.shows(x, closedAt = 0, now = 3000))

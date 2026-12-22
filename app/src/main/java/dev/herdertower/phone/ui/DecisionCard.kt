@@ -672,22 +672,17 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             var text by remember(d.id) { mutableStateOf(session.typedAnswers[d.id].orEmpty()) }
             // What is typed answers the question the field opened with: it was in view since then.
             val since = remember(d.id) { android.os.SystemClock.uptimeMillis() }
-            AlertDialog(
-                onDismissRequest = { words = null },
-                title = { Text("Your answer") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
-                        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("Say what should happen") })
-                    }
-                },
-                confirmButton = {
+            WordsDialog(
+                "Your answer", onClose = { words = null },
+                confirm = {
                     TextButton(enabled = text.isNotBlank(), onClick = {
                         if (sendWords(d, text.trim(), android.os.SystemClock.uptimeMillis() - since)) words = null
                     }) { Text("Send") }
                 },
-                dismissButton = { TextButton(onClick = { words = null }) { Text("Cancel") } },
-            )
+            ) {
+                Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("Say what should happen") })
+            }
         }
         merging?.let { p ->
             val prs by session.prs.collectAsStateWithLifecycle()
@@ -745,49 +740,39 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             var going by remember(d.id) { mutableStateOf(false) }
             // Which PR, when the card has several; null: all of them.
             var which by remember(d.id) { mutableStateOf<String?>(null) }
-            AlertDialog(
-                onDismissRequest = { asking = null },
-                title = { Text("Ask for a change") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (d.prs.size > 1 && which == null) "It goes to the sessions that wrote them. The card stays here for the merge." else "It goes to the session that wrote it. The card stays here for the merge.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
-                        if (d.prs.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Toggle("All ${d.prs.size}", on = which == null) { which = null }
-                            d.prs.forEach { p -> Toggle("#${p.number}", on = which == p.key) { which = p.key } }
-                        }
-                        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
-                    }
-                },
-                confirmButton = {
+            WordsDialog(
+                "Ask for a change", onClose = { asking = null },
+                confirm = {
                     TextButton(enabled = text.isNotBlank() && !going, onClick = {
                         going = true
                         askMore(d, text.trim(), which) { ok -> going = false; if (ok) asking = null }
                     }) { Text(if (going) "Sending…" else "Send") }
                 },
-                dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } },
-            )
+            ) {
+                Text(if (d.prs.size > 1 && which == null) "It goes to the sessions that wrote them. The card stays here for the merge." else "It goes to the session that wrote it. The card stays here for the merge.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                if (d.prs.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Toggle("All ${d.prs.size}", on = which == null) { which = null }
+                    d.prs.forEach { p -> Toggle("#${p.number}", on = which == p.key) { which = p.key } }
+                }
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
+            }
         }
         holding?.let { d ->
             CoversCards()
             var reason by remember(d.id) { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { holding = null },
-                title = { Text("Put it on hold") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        Text("It stays open, off your queue and uncounted, and comes back by itself when it changes.", style = MaterialTheme.typography.bodySmall, color = tc.faint)
-                        OutlinedTextField(reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 1, maxLines = 4, placeholder = { Text("What it waits for (optional)") })
-                    }
-                },
-                confirmButton = {
+            WordsDialog(
+                "Put it on hold", onClose = { holding = null },
+                confirm = {
                     TextButton(onClick = {
                         hold(d, reason.trim())
                         holding = null
                     }) { Text("Hold") }
                 },
-                dismissButton = { TextButton(onClick = { holding = null }) { Text("Cancel") } },
-            )
+            ) {
+                Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text("It stays open, off your queue and uncounted, and comes back by itself when it changes.", style = MaterialTheme.typography.bodySmall, color = tc.faint)
+                OutlinedTextField(reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 1, maxLines = 4, placeholder = { Text("What it waits for (optional)") })
+            }
         }
     }
 }

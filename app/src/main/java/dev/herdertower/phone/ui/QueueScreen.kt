@@ -256,6 +256,11 @@ object ReplyModel {
     /** "You, to the main tower", "You, to the sandbox tower". */
     fun who(space: String?): String = if (space == null) "You, to the main tower" else "You, to the $space tower"
 
+    /** How much longer (ms) what a command did at [at] is said over a card with a warning, where they don't both fit: long enough to see it and take it back. */
+    fun newAct(at: Long, now: Long): Long = (at + NEW_ACT_MS - now).coerceIn(0, NEW_ACT_MS)
+
+    const val NEW_ACT_MS = 20_000L
+
     /** How long a reply stays on the queue; after that the queue is the queue again, and the reply is in the conversation. */
     const val FRESH_MS = 10 * 60_000L
     /** About what a card holds without pushing the first decision off the screen. */

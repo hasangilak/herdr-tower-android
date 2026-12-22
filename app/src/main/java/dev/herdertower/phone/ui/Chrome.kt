@@ -79,7 +79,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
  * talks, the orb (tap: mute the tower) and Settings.
  */
 @Composable
-fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (() -> Unit)? = null, settings: Boolean = true) {
+fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (() -> Unit)? = null, settings: Boolean = true, /** Large letters get a second line for [sub]. */ tall: Boolean = true) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack != null) 6.dp else 20.dp, end = 6.dp, top = 6.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -99,7 +99,7 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
                         append(sub.orEmpty())
                     },
                     // Large letters get a second line: the end of it is often what matters ("Mac out of reach").
-                    style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = if (LocalDensity.current.fontScale > 1.2f) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = if (tall && LocalDensity.current.fontScale > 1.2f) 2 else 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }

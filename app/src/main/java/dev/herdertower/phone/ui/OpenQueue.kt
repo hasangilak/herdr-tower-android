@@ -63,6 +63,7 @@ import dev.herdertower.phone.data.Link
 import dev.herdertower.phone.data.TowerSession
 import dev.herdertower.phone.tower
 import dev.herdertower.phone.orb.OrbGlyph
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** A line above the open card with its gap, also in large letters. */
@@ -211,11 +212,11 @@ fun OpenQueue(
                         }
                         val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, asked?.news?.answeredMs)
                         val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
-                        // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does.
+                        // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does (what a command did is said for a moment, with its Undo).
                         val risky = LocalDensity.current.fontScale > 1.3f && focus?.let { FaceModel.warning(it, LocalImpact.current) } != null
-                        if (tight && last == null && (LocalLinkSays.current != null || risky)) below()
+                        if (tight && last == null && LocalLinkSays.current != null) below()
                         else if (!tight || last == null) ReplySlot(
-                            session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), wrongAt = if (!tight) 0 else if (missed != null) wrongAt else wantsAt, otherwise = { if (tight) below() },
+                            session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), wrongAt = if (!tight) 0 else if (missed != null) wrongAt else wantsAt, short = tight, onlyUndo = risky, otherwise = { if (tight) below() },
                         )
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
@@ -423,13 +424,23 @@ private fun rememberExchange(session: TowerSession): ReplyModel.Exchange? {
 
 /** The tower's last reply in one line; a tap opens it where it is, above the card. */
 @Composable
-private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** Since when a line with something to press wants the same place (an answer that didn't go in, one with Undo, a question asked); 0 = none. */ wrongAt: Long = 0, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
+private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** Since when a line with something to press wants the same place (an answer that didn't go in, one with Undo, a question asked); 0 = none. */ wrongAt: Long = 0, /** Room for one line. */ short: Boolean = false, /** Only what a command just did, while it can be undone. */ onlyUndo: Boolean = false, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
     var open by rememberSaveable { mutableLongStateOf(0L) }
     var closedAt by rememberSaveable { mutableLongStateOf(0L) }
     val x = rememberExchange(session)
     val now = rememberNow(x != null)
-    if (x == null || !ReplyModel.shows(x, closedAt, now) || !ReplyModel.first(x, wrongAt)) return otherwise()
-    if (open == x.askedAt && open != 0L || x.act != null) {
+    val acts by session.acts.collectAsStateWithLifecycle()
+    val act = x?.act?.let { acts[it.id] ?: it }
+    val taking = act?.let { rememberActUndo(it, session) }
+    var fresh by remember(act?.id) { mutableStateOf(act != null && ReplyModel.newAct(x.at, System.currentTimeMillis()) > 0) }
+    LaunchedEffect(act?.id) {
+        if (x != null) delay(ReplyModel.newAct(x.at, System.currentTimeMillis()))
+        fresh = false
+    }
+    if (x == null || !ReplyModel.shows(x, closedAt, now) || !ReplyModel.first(x, wrongAt) || onlyUndo && !(act?.undoable == true && (fresh || taking?.open == true))) return otherwise()
+    val whole = open == x.askedAt && open != 0L
+    if (act != null && taking != null && short && !whole) return ActLine(act, taking) { open = x.askedAt.coerceAtLeast(1) }
+    if (whole || act != null) {
         Box(modifier.clip(RoundedCornerShape(22.dp)).nestedScroll(TextScroll).verticalScroll(rememberScrollState())) { ReplyCard(session, space = null, onChat = onChat, onClosed = { closedAt = System.currentTimeMillis() }) }
         return
     }
