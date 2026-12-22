@@ -19,6 +19,8 @@ import dev.herdertower.phone.api.BusySession
 import dev.herdertower.phone.api.LaunchPlan
 import dev.herdertower.phone.api.TowerAction
 import dev.herdertower.phone.api.Decision
+import dev.herdertower.phone.api.AskedBack
+import dev.herdertower.phone.api.DecisionBack
 import dev.herdertower.phone.api.DecisionAnswered
 import dev.herdertower.phone.api.DecisionsApi
 import dev.herdertower.phone.api.FilePart
@@ -1085,6 +1087,7 @@ class TowerSession(
         // (Only by a question that is new on it: the same words typed once more are theirs until they are sent.)
         val newlyAsked = d.askedBack.filter { askedKnown.add(d.id to it.n) }
         if (!d.open) return
+        d.questionId?.let { setBack(it, d, newlyAsked) }
         // Another card may have been answered since: words of theirs that stand here as a question are used up all the same.
         if (_heldAnswers.value.none { it.decision.id == d.id } && _answeredHere.value?.decision?.id != d.id)
             typedAnswers[d.id]?.let { typed -> if (newlyAsked.any { it.words.trim() == typed.trim() }) typedAnswers.remove(d.id) }
@@ -1101,6 +1104,21 @@ class TowerSession(
         }
         doneHere -= d.id
         _ruleOffers.value = _ruleOffers.value.filterNot { it.id == d.id }
+    }
+
+    /**
+     * The question sets answered from this phone with words of the user's, by id, with what their card said then. The tower
+     * reads such words first, for they can be a question, and its reply doesn't say so: until the set is over nothing is used up.
+     */
+    private val sentSets = mutableMapOf<String, DecisionBack?>()
+
+    /** The card [d] of the set [id] is open and says something new: what was sent for it was a question ([asked]), or didn't go in. It can be answered again, with what was picked. */
+    private fun setBack(id: String, d: Decision, asked: List<AskedBack>) {
+        if (id !in sentSets || localStatus[id]?.first == "answering" || sentSets[id] == d.again) return
+        sentSets.remove(id)
+        setDrafts[id]?.let { s -> setDrafts[id] = s.copy(words = s.words.filterValues { w -> asked.none { w.trim() in it.words } }) }
+        localStatus.remove(id)
+        _questions.value = _questions.value.map { if (it.id == id && it.status == "answered") it.copy(status = "open") else it }
     }
 
     /** The main queue with this phone's marks: shown again whenever one of them changes. */
@@ -1340,6 +1358,7 @@ class TowerSession(
             (queue + heldQueue).firstOrNull { it.id == id }?.let(::backAgain)
             showDecisions()
             decisionNotices.answered(id)
+            unsentDone(id)
             linger()
             // The answer can become a standing rule: offered once, beside the queue.
             r.rule?.takeIf { !r.reading && it.can && !it.text.isNullOrBlank() }?.let { rule ->
@@ -1545,10 +1564,42 @@ class TowerSession(
     /** The same for a change asked of a merge card's sessions ("ask:" and its id) and for why a card is put on hold ("hold:"). */
     val typedElse = mutableMapOf<String, String>()
 
-    /** The words for the card [id] arrived: used up, unless the tower still reads them (they may be a question). */
+    /** What was picked and typed on the page of a question set and hasn't gone in, with the questions it was given to. Files aren't kept. */
+    data class SetDraft(val tabs: List<dev.herdertower.phone.api.QuestionTab>, val picks: Map<Int, Set<Int>>, val words: Map<Int, String>)
+    /** By the set's id: there again when its page is opened again. */
+    val setDrafts = mutableMapOf<String, SetDraft>()
+
+    /** The words for the card [id] arrived: used up, unless the tower still reads them (they may be a question) or they came back. */
     fun wordsWentIn(id: String) {
-        if (_answeredHere.value?.let { it.reading && it.decision.id == id } != true) typedAnswers.remove(id)
+        if (_answeredHere.value?.let { (it.reading || it.lost) && it.decision.id == id } != true) typedAnswers.remove(id)
+        unsentDone(id)
     }
+
+    /**
+     * Words the user sent as an answer that never went in. [id]: the card's or
+     * the question set's. While that is open they are there again; once it is
+     * [over] this is the only place that has them.
+     */
+    data class Unsent(val id: String, val title: String, val words: String, val why: String, val atMs: Long, val space: String? = null, val over: Boolean = false)
+
+    private val _unsent = MutableStateFlow<List<Unsent>>(emptyList())
+    /** Those with no card or page left to find them on, oldest first: each stays until it is copied or put away. */
+    val unsent: StateFlow<List<Unsent>> by lazy { combine(_unsent, _decisions, _questions, _onHold) { all, _, sets, _ ->
+        all.filter { u -> u.over || stands(u.id) == null && QuestionsApi.standsFor(sets, u.id) == null }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList()) }
+
+    fun wordsUnsent(u: Unsent) {
+        if (u.words.isNotBlank()) _unsent.value = _unsent.value.filterNot { it.id == u.id } + u
+    }
+
+    /** Copied, put away, or in after all. */
+    fun unsentDone(id: String) {
+        _unsent.value = _unsent.value.filterNot { it.id == id }
+    }
+
+    /** The words typed for the card [d] didn't go in, by [e]. */
+    fun wordsUnsent(d: Decision, words: String, e: Throwable?) =
+        wordsUnsent(Unsent(d.id, d.title, words, e?.message.orEmpty(), System.currentTimeMillis(), d.space, over = e is DecisionOver))
 
     private val _heldAnswers = MutableStateFlow<List<HeldAnswer>>(emptyList())
     /** Answers waiting to be sent or on their way, the last one given last: their cards are off the queue already. */
@@ -1663,6 +1714,7 @@ class TowerSession(
                 }
             }, { if (it is DecisionOver) Result.failure(it) else notSent(notIn(it)) })
             if (r.isSuccess) wordsWentIn(h.decision.id)
+            else if (h.typed) wordsUnsent(h.decision, h.answer, r.exceptionOrNull())
             (r.exceptionOrNull() as? DecisionOver)?.let { _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis(), over = it.message) }
             _heldAnswers.value = _heldAnswers.value.filterNot { it.decision.id == h.decision.id }
         }
@@ -2134,6 +2186,13 @@ class TowerSession(
         val now = System.currentTimeMillis()
         localStatus.entries.removeAll { it.value.second < now }
         val shown = list.map { q -> localStatus[q.id]?.takeIf { q.status == "open" }?.let { q.copy(status = it.first) } ?: q }
+        // A set read again goes on under a new id: what is kept for it goes along, or an answer to the new one would leave it standing.
+        for (q in list) q.replaces?.takeIf { it != q.id }?.let { old ->
+            setDrafts.remove(old)?.let { setDrafts.putIfAbsent(q.id, it) }
+            if (_unsent.value.any { it.id == old }) _unsent.value = _unsent.value.filterNot { it.id == q.id }.map { if (it.id == old) it.copy(id = q.id) else it }
+        }
+        // Sent, and over: what was kept for it is used up.
+        (sentSets.keys - list.map { it.id }.toSet()).forEach { sentSets.remove(it); setDrafts.remove(it) }
         _questions.value = shown
         deriveDecisions()
     }
@@ -2145,21 +2204,40 @@ class TowerSession(
     suspend fun answerQuestion(id: String, answers: List<TabAnswer>, shownMs: Long? = null): Result<Unit> = scope.async { answerQuestionNow(id, answers, shownMs) }.await()
 
     private suspend fun answerQuestionNow(id: String, answers: List<TabAnswer>, shownMs: Long?): Result<Unit> {
+        val set = _questions.value.firstOrNull { it.id == id }
+        val card = (queue + heldQueue).firstOrNull { it.questionId == id }
         localStatus[id] = "answering" to Long.MAX_VALUE
         _questions.value = _questions.value.map { if (it.id == id) it.copy(status = "answering", error = null) else it }
         // A tower without the queue: the question's card there follows.
         deriveDecisions()
         return act { it.answerQuestion(id, answers, shownMs = shownMs) }.onSuccess {
             localStatus[id] = "answered" to System.currentTimeMillis() + ANSWERED_HOLD_MS
+            unsentDone(id)
+            if (card != null && wordsOf(answers, set).isNotEmpty()) {
+                sentSets[id] = card.again
+                // (The card can have come back before the reply did.)
+                (queue + heldQueue).firstOrNull { it.id == card.id && it.open }?.let { d -> setBack(id, d, d.askedBack.filter { a -> card.askedBack.none { it.n == a.n } }) }
+            } else setDrafts.remove(id)
             _questions.value = _questions.value.map { if (it.id == id && it.status == "answering") it.copy(status = "answered") else it }
             deriveDecisions()
             linger()
         }.onFailure { e ->
             localStatus.remove(id)
+            // The page may have been left meanwhile, and the set may be over: then nothing else has the words.
+            wordsUnsent(Unsent(id, set?.title.orEmpty(), wordsOf(answers, set), describe(e), System.currentTimeMillis()))
             _questions.value = _questions.value.map { if (it.id == id) it.copy(status = "failed", error = describe(e)) else it }
             deriveDecisions()
         }
     }
+
+    /** The user's own words among [answers]: one of the tower's answers to [set] isn't. */
+    private fun wordsOf(answers: List<TabAnswer>, set: Question?): String = answers.filter { a -> set?.recommendationsFor(a.tab).orEmpty().none { it.parsed == a.choice } }.mapNotNull {
+        when (val c = it.choice) {
+            is dev.herdertower.phone.api.Choice.Own -> c.text
+            is dev.herdertower.phone.api.Choice.Several -> c.other
+            else -> null
+        }?.trim()?.takeIf(String::isNotEmpty)
+    }.joinToString("\n\n")
 
     suspend fun dismissQuestion(id: String): Result<Unit> =
         act { it.dismissQuestion(id) }.onSuccess { setQuestions(_questions.value.filterNot { q -> q.id == id }) }

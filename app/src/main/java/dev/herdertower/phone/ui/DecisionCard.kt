@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
@@ -50,6 +51,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -70,6 +72,7 @@ import dev.herdertower.phone.api.PrsApi
 import dev.herdertower.phone.data.DecisionOver
 import dev.herdertower.phone.data.TowerSession
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What a decision's card says, in words (the card and the tests read these). */
@@ -440,6 +443,9 @@ object DecisionModel {
  */
 class DecisionHost(private val session: TowerSession, private val scope: CoroutineScope, private val snack: (String) -> Unit) {
     var words by mutableStateOf<Decision?>(null)
+    /** The words of [words] were sent and taken back. */
+    private var undone = false
+    fun wordsBack(d: Decision) { undone = true; words = d }
     var merging by mutableStateOf<Pr?>(null)
     /** What that PR does, in a sentence or two, as its card says it. */
     private var about by mutableStateOf<String?>(null)
@@ -649,7 +655,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             session.answerSoon(d, null, text, undoMs, shownMs = shownMs)
             return true
         }
-        scope.launch { session.answerDecisionOther(d, text, shownMs).onSuccess { session.wordsWentIn(d.id) }.onFailure { failed(it, d) } }
+        scope.launch { session.answerDecisionOther(d, text, shownMs).onSuccess { session.wordsWentIn(d.id) }.onFailure { session.wordsUnsent(d, text, it); failed(it, d) } }
         return true
     }
 
@@ -706,41 +712,58 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             // Not sent, taken back or refused: the words are there again.
             var text by remember(d.id) { mutableStateOf(session.typedAnswers[d.id].orEmpty()) }
             val queue by session.decisions.collectAsStateWithLifecycle()
-            val typed = remember(d.id) { TypedFor(d, android.os.SystemClock.uptimeMillis()) }
+            // (Opened by Undo when its card is over already: it has left the queue, though this dialog never saw it there.)
+            val typed = remember(d.id) { TypedFor(d, android.os.SystemClock.uptimeMillis(), listed = undone && session.stands(d.id) == null) }
             val ask = remember(typed, queue) { typed.look(queue.firstOrNull { it.id == d.id }, android.os.SystemClock.uptimeMillis()) }
             // A press refused since the question changed: the notice says that nothing went.
             var refused by remember(ask) { mutableStateOf(false) }
             var copied by remember(ask) { mutableStateOf(false) }
+            // A changed question is read before it is answered, a long one too.
+            val read = remember(ask) { ReadThrough() }
+            val scroll = rememberScrollState()
             LaunchedEffect(ask) { said = null }
             val context = LocalContext.current
-            fun close() { words = null; said = null }
+            fun close() { words = null; undone = false; said = null }
             WordsDialog(
                 "Your answer", onClose = ::close,
                 // No card is left to open it from again: only Cancel gives the words up.
-                beside = { if (!ask.gone || copied || text.isBlank()) close() },
+                beside = { if (!ask.gone || copied || text.isBlank()) close() }, scroll = scroll,
                 confirm = {
+                    val unread = ask.sends && ask.changed && read.doneAt == null
+                    val large = LocalDensity.current.fontScale > 1.3f
                     TextButton(enabled = text.isNotBlank(), onClick = {
                         val at = android.os.SystemClock.uptimeMillis()
                         when {
-                            !ask.counts(at) -> if (ask.changed || ask.gone) refused = true else said = JUST_HERE
-                            ask.gone -> {
-                                context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Your answer", text.trim()))
-                                copied = true
+                            // (It stands where Send stood: a press meant for that must not scroll the question's start away.)
+                            unread && at - ask.since < STILL_MS -> refused = true
+                            unread -> {
+                                refused = true
+                                scope.launch { read.more(scroll) }
                             }
+                            !ask.counts(at, read.doneAt) -> if (ask.changed || ask.gone) refused = true else said = JUST_HERE
+                            ask.gone -> {
+                                copyWords(context, text)
+                                copied = true
+                                session.unsentDone(d.id)
+                            }
+                            // Its card shows what changed; the words are there again when the field is opened from it.
+                            !ask.sends -> close()
                             // What is typed answers the question in view: it was there since then.
                             sendWords(ask.shown, text.trim(), at - ask.since) -> close()
                         }
-                    }) { Text(if (ask.gone) "Copy" else "Send") }
+                    }) { Text(if (ask.gone) "Copy" else if (unread) showRest(read, large) else if (!ask.sends) "See the card" else "Send") }
                 },
             ) {
                 // The notice and what is asked now come into view together, also where the dialog has to scroll.
                 val notice = remember(typed) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                LaunchedEffect(ask) { if (ask.gone || ask.changed) notice.bringIntoView() }
+                LaunchedEffect(ask) {
+                    if (ask.gone || ask.changed) notice.fromItsTop()
+                }
                 Column(Modifier.bringIntoViewRequester(notice), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (ask.gone || ask.changed) InDialog(TypedFor.notice(ask, refused, copied))
-                    Text(ask.shown.title, style = MaterialTheme.typography.bodyMedium, color = if (ask.changed) tc.text else tc.muted, fontWeight = if (ask.changed) FontWeight.SemiBold else null)
+                    Text(ask.question, Modifier.readThrough(read), style = MaterialTheme.typography.bodyMedium, color = if (ask.changed) tc.text else tc.muted, fontWeight = if (ask.changed) FontWeight.SemiBold else null)
                 }
-                OutlinedTextField(text, { text = it; said = null; session.typedAnswers.keep(d.id, it) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("Say what should happen") })
+                OutlinedTextField(text, { text = it; said = null; copied = false; session.typedAnswers.keep(d.id, it) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("Say what should happen") })
                 said?.let { InDialog(it) }
             }
         }
@@ -806,7 +829,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
                     TextButton(enabled = text.isNotBlank() && !going, onClick = {
                         going = true
                         said = null
-                        askMore(d, text.trim(), which) { ok -> going = false; if (ok) { keepAsked(d.id, ""); asking = null } }
+                        askMore(d, text.trim(), which) { ok -> going = false; if (ok) { keepAsked(d.id, ""); if (asking?.id == d.id) asking = null } }
                     }) { Text(if (going) "Sending…" else "Send") }
                 },
             ) {
@@ -829,7 +852,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
                     TextButton(enabled = !going, onClick = {
                         going = true
                         said = null
-                        hold(d, reason.trim()) { ok -> going = false; if (ok) { session.typedElse.remove("hold:" + d.id); holding = null } }
+                        hold(d, reason.trim()) { ok -> going = false; if (ok) { session.typedElse.remove("hold:" + d.id); if (holding?.id == d.id) holding = null } }
                     }) { Text("Hold") }
                 },
             ) {
@@ -845,9 +868,22 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 /** Words typed so far, kept until they went in: an empty field keeps none. */
 private fun MutableMap<String, String>.keep(key: String, text: String) { if (text.isBlank()) remove(key) else put(key, text) }
 
+/** Puts the user's own words on the clipboard. */
+internal fun copyWords(context: android.content.Context, words: String) {
+    context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Your answer", words.trim()))
+}
+
+/** Brings its first line into view, however long it is, and comes back once the screen shows that. */
+internal suspend fun androidx.compose.foundation.relocation.BringIntoViewRequester.fromItsTop() {
+    // (What changed is laid out first.)
+    repeat(2) { withFrameNanos { } }
+    bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, 1f, 1f))
+    repeat(2) { withFrameNanos { } }
+}
+
 /** A line of the app's inside a dialog the user types in, read aloud when it comes. */
 @Composable
-private fun InDialog(text: String) = Text(
+internal fun InDialog(text: String) = Text(
     text, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.decisionInk.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 8.dp)
         .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
     style = MaterialTheme.typography.bodyMedium, color = tc.text,

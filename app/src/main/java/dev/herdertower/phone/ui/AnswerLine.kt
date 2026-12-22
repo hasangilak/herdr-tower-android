@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,6 +50,7 @@ import dev.herdertower.phone.api.TakenBack
 import dev.herdertower.phone.api.TowerApiException
 import dev.herdertower.phone.api.WaitingAnswer
 import dev.herdertower.phone.data.TowerSession
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 
 /** What the line above the open card says of the last answer. Nothing is called answered before the tower has it. */
@@ -89,6 +91,9 @@ object AnswerLineModel {
         d.unheard -> if (large) "Nobody got it" else "Your question reached nobody"
         else -> done(a, DecisionModel.Went.Asked)
     }
+
+    /** What the row of words says that never went in: to which question. */
+    fun unsent(u: TowerSession.Unsent): String = "Your answer wasn't sent" + u.title.trim().ifEmpty { null }?.let { ": $it" }.orEmpty()
 
     /** "Your answer goes in when shop's turn ends". */
     fun waits(w: WaitingAnswer): String = "Your answer goes in when ${w.name.trim().ifEmpty { w.session }}'s turn ends"
@@ -193,7 +198,14 @@ fun SentLine(
             }
         },
         text = AnswerLineModel.done(a, went), about = if (a.lost && a.onHold) "Its card was put on hold meanwhile" else FaceModel.face(a.decision).head,
-    ) { if (rule != null) LineButton("Make it a rule", rule.id) { asking = true } }
+    ) {
+        // The user's own words, and no card is left to find them on.
+        val own = session.unsent.collectAsStateWithLifecycle().value.firstOrNull { a.over != null && it.id == a.decision.id }
+        val context = LocalContext.current
+        val snack = LocalSnack.current
+        if (own != null) LineButton("Copy", own.id, "Copy what you typed") { copyWords(context, own.words); copiedSay(snack); session.unsentDone(own.id) }
+        else if (rule != null) LineButton("Make it a rule", rule.id) { asking = true }
+    }
     if (asking && rule != null) RuleDialog(rule, session) { asking = false }
 }
 
@@ -209,6 +221,31 @@ fun WaitsRow(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit) = R
         Text(AnswerLineModel.says(w), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     UndoWaiting(w, host, onBack)
+}
+
+/** Android says it by itself since 13. */
+private fun copiedSay(snack: (String) -> Unit) {
+    if (android.os.Build.VERSION.SDK_INT < 33) snack("Copied.")
+}
+
+/** Words the user sent that never went in, with no card left to find them on: they stay here until they are copied or put away. */
+@Composable
+fun UnsentRow(u: TowerSession.Unsent, session: TowerSession) = Column(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+) {
+    val context = LocalContext.current
+    val snack = LocalSnack.current
+    Row(Modifier.padding(end = 10.dp).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(AnswerLineModel.unsent(u), style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.Medium)
+            Text("“${u.words.trim()}”", style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        LineButton("Put away", "away" to u.id, "Put away what you typed") { session.unsentDone(u.id) }
+        LineButton("Copy", u.id, "Copy what you typed") { copyWords(context, u.words); copiedSay(snack); session.unsentDone(u.id) }
+    }
 }
 
 /** Whose answer had its Undo above the card last. Not one that is only on its way: it has no Undo any more. */
@@ -228,7 +265,7 @@ private fun WaitsIcon() = Icon(Icons.Filled.Schedule, null, Modifier.size(18.dp)
 
 /** The button of a line that can say something else by itself (Undo goes, Open comes): a tap counts only for what stood there already. [of]: what it is about. */
 @Composable
-private fun LineButton(label: String, of: String, name: String = label, enabled: Boolean = true, onClick: () -> Unit) {
+private fun LineButton(label: String, of: Any, name: String = label, enabled: Boolean = true, onClick: () -> Unit) {
     val still = rememberStill(label to of)
     val snack = LocalSnack.current
     TextButton(

@@ -1568,6 +1568,165 @@ class TowerSessionTest {
         assertEquals("Green, but darker", s.typedAnswers["d1"])
     }
 
+    /** The card closed elsewhere within the seconds of the Undo: no card is left to find the words on. */
+    @Test fun wordsForACardThatIsOverStayUntilTheyAreCopied() = runBlocking {
+        val s = queueOf("d1", "d2", refuse = mapOf("d1" to json("""{"error":{"code":"closed","message":"it was answered already","state":"answered"}}""", 409)))
+        val d = s.decisions.value.first { it.id == "d1" }
+        val before = extra
+        val gone = java.util.concurrent.atomic.AtomicBoolean()
+        extra = { r ->
+            when {
+                gone.get() && r.url.encodedPath == "/v1/decisions" && r.method == "GET" -> json("""{"decisions":[${decision("d2")}]}""")
+                gone.get() && r.url.encodedPath == "/v1/decisions/d1" -> json("""{"decision":${decision("d1").replace("\"state\":\"open\"", "\"state\":\"answered\"")}}""")
+                else -> before(r)
+            }
+        }
+        withContext(Dispatchers.Main) { s.answerSoon(d, null, "Green, but darker", 60_000) }
+        gone.set(true)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "the card is gone") { s.stands("d1") == null }
+        assertTrue("nothing is lost while it can be taken back", s.unsent.value.isEmpty())
+        withContext(Dispatchers.Main) { s.sendHeld() }
+        until(what = "the words are back") { s.unsent.value.isNotEmpty() }
+        assertEquals("Green, but darker" to d.title, s.unsent.value.single().let { it.words to it.title })
+        // The next answer takes the line above the card; the words stay.
+        withContext(Dispatchers.Main) { s.soon("d2"); s.sendHeld() }
+        until(what = "the next one is in") { s.answeredHere.value?.decision?.id == "d2" }
+        assertEquals(1, s.unsent.value.size)
+        s.unsentDone("d1")
+        until(what = "copied") { s.unsent.value.isEmpty() }
+    }
+
+    /** While the card is open its own field has the words; once it goes there is nothing else. */
+    @Test fun wordsThatWereRefusedShowOnlyOnceTheirCardIsGone() = runBlocking {
+        val s = queueOf("d1", refuse = mapOf("d1" to json("""{"error":{"code":"stopped","message":"the typing stopped half way"}}""", 409)))
+        val before = extra
+        val gone = java.util.concurrent.atomic.AtomicBoolean()
+        extra = { r -> if (gone.get() && r.url.encodedPath == "/v1/decisions" && r.method == "GET") json("""{"decisions":[]}""") else before(r) }
+        val d = s.decisions.value.single()
+        withContext(Dispatchers.Main) { s.answerSoon(d, null, "Green, but darker", 60_000); s.sendHeld() }
+        until(what = "refused") { s.decisions.value.single().error != null }
+        delay(200)
+        assertTrue(s.unsent.value.isEmpty())
+        gone.set(true)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "the words are there") { s.unsent.value.singleOrNull()?.words == "Green, but darker" }
+    }
+
+    private suspend fun TowerSession.setsAre(vararg sets: String) {
+        val list = sets.map { dev.herdertower.phone.api.TowerJson.decodeFromString(dev.herdertower.phone.api.Question.serializer(), it) }
+        withContext(Dispatchers.Main) { TowerSession::class.java.getDeclaredMethod("setQuestions", List::class.java).also { it.isAccessible = true }.invoke(this@setsAre, list) }
+    }
+
+    /** Refused because the dialog was read again: the words belong to the new set then, and an answer to that one settles them. */
+    @Test fun wordsForASetThatWasReadAgainGoAlongToTheNewOne() = runBlocking {
+        fun set(id: String, question: String, more: String = "") = """{"id":"$id","session":"s1","kind":"claude-ask","title":"$question","status":"open","decision":"escalate","tabs":[{"title":"","question":"$question","options":[{"label":"Long"}],"allows_other":true}]$more}"""
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/questions" -> json("""{"questions":[${set("q1", "Which bed?")}]}""")
+                "/v1/questions/q1/answer" -> json("""{"error":{"code":"changed","message":"the questions changed since they were shown"}}""", 409)
+                "/v1/questions/q2/answer" -> json(set("q2", "Which bed for the beans?"))
+                "/v1/decisions" -> json("""{"decisions":[]}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "its question") { s.questions.value.any { it.id == "q1" } }
+        fun own(text: String) = listOf(dev.herdertower.phone.api.TabAnswer(0, dev.herdertower.phone.api.Choice.Own(text)))
+        val before = s.questions.value.single()
+        s.setDrafts["q1"] = TowerSession.SetDraft(before.tabs, emptyMap(), mapOf(0 to "The one by the wall"))
+        assertTrue(s.answerQuestion("q1", own("The one by the wall")).isFailure)
+        val after = set("q2", "Which bed for the beans?", ""","replaces":"q1"""")
+        s.setsAre(set("q1", "Which bed?"), after)
+        s.setsAre(after)
+        assertEquals("The one by the wall", s.setDrafts["q2"]!!.words[0])
+        assertNull(s.setDrafts["q1"])
+        s.answerQuestion("q2", own("The one by the wall")).getOrThrow()
+        s.setsAre()
+        delay(300)
+        assertTrue("it went in", s.unsent.value.isEmpty())
+    }
+
+    /** The installed tower reads words given to a set first, and its reply doesn't say so: a question's card comes back, and what was picked is there. */
+    @Test fun aSetWhoseWordsWereAQuestionCanBeAnsweredAgain() = runBlocking {
+        val set = """{"id":"q1","session":"s1","kind":"claude-ask","title":"2 questions","status":"open","decision":"escalate","tabs":[{"title":"Beds","question":"Which bed?","options":[{"label":"Long"},{"label":"Round"}],"allows_other":true},{"title":"Paths","question":"What goes on them?","options":[{"label":"Bark"}],"allows_other":true}]}"""
+        val asked = java.util.concurrent.atomic.AtomicBoolean()
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/questions" -> json("""{"questions":[$set]}""")
+                "/v1/questions/q1/answer" -> json("""{"ok":true,"id":"q1","submitted":true}""")
+                "/v1/decisions" -> json("""{"decisions":[{"id":"d1","kind":"question","title":"Which bed? (and 1 more)","state":"open","question_id":"q1"${if (asked.get()) ""","asked_back":[{"n":1,"words":"is bark dear?","at_ms":5}],"again":{"why":"Waiting for the answer to is bark dear?","at_ms":5}""" else ""}}]}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "its card") { s.questions.value.any { it.id == "q1" } && s.decisions.value.any { it.questionId == "q1" } }
+        val tabs = s.questions.value.single().tabs
+        s.setDrafts["q1"] = TowerSession.SetDraft(tabs, mapOf(0 to setOf(1), 1 to emptySet()), mapOf(0 to "", 1 to "is bark dear?"))
+        s.answerQuestion("q1", listOf(dev.herdertower.phone.api.TabAnswer(0, dev.herdertower.phone.api.Choice.Pick(1)), dev.herdertower.phone.api.TabAnswer(1, dev.herdertower.phone.api.Choice.Own("is bark dear?")))).getOrThrow()
+        assertEquals("nobody knows yet", "is bark dear?", s.setDrafts["q1"]!!.words[1])
+        assertEquals("answered", s.questions.value.single().status)
+        asked.set(true)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "it can be answered again") { s.questions.value.single().status == "open" }
+        assertEquals("what was picked", setOf(1), s.setDrafts["q1"]!!.picks[0])
+        assertNull("the question stands on the card", s.setDrafts["q1"]!!.words[1])
+        // Answered then, and over.
+        s.answerQuestion("q1", listOf(dev.herdertower.phone.api.TabAnswer(0, dev.herdertower.phone.api.Choice.Pick(1)), dev.herdertower.phone.api.TabAnswer(1, dev.herdertower.phone.api.Choice.Own("Bark it is")))).getOrThrow()
+        s.setsAre()
+        assertNull(s.setDrafts["q1"])
+        assertTrue(s.unsent.value.isEmpty())
+    }
+
+    /** The tower refuses an answer to a set that was closed meanwhile, and its page may be left by then. */
+    @Test fun wordsForASetThatIsOverStayToo() = runBlocking {
+        val set = """{"id":"q1","session":"s1","kind":"claude-ask","title":"Which bed?","status":"open","decision":"escalate","tabs":[{"title":"","question":"Which bed?","options":[{"label":"Long"}],"allows_other":true}],"recommendations":[{"tab":0,"options":[{"label":"Wait","choice":{"other":"Wait for the rain"}}]}]}"""
+        val gone = java.util.concurrent.atomic.AtomicBoolean()
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/questions" -> json(if (gone.get()) """{"questions":[]}""" else """{"questions":[$set]}""")
+                "/v1/questions/q1/answer" -> json("""{"error":{"code":"answered","message":"already answered"}}""", 409)
+                "/v1/decisions" -> json("""{"decisions":[]}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "its question") { s.questions.value.any { it.id == "q1" } }
+        fun own(text: String) = listOf(dev.herdertower.phone.api.TabAnswer(0, dev.herdertower.phone.api.Choice.Own(text)))
+        assertTrue(s.answerQuestion("q1", own("The one by the wall")).isFailure)
+        delay(200)
+        assertTrue("its page has them", s.unsent.value.isEmpty())
+        gone.set(true)
+        s.setsAre()
+        until(what = "the words are there") { s.unsent.value.singleOrNull()?.let { it.words to it.title } == "The one by the wall" to "Which bed?" }
+        s.unsentDone("q1")
+        assertTrue("one of the tower's answers", s.answerQuestion("q1", own("Wait for the rain")).isFailure)
+        delay(200)
+        // (The set is gone from the list by now, so nothing tells it from the user's words: better kept than lost.)
+        assertEquals(1, s.unsent.value.size)
+    }
+
+    /** Chosen, taken back, then said in their own words: only the words go, also when the first answer's seconds would be over by then. */
+    @Test fun afterAnUndoOnlyTheirOwnWordsGo() = runBlocking {
+        val s = queueOf("d1")
+        val d = s.decisions.value.single()
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}.apply { undoMs = 500 }
+        withContext(Dispatchers.Main) { host.answer(d, 0, 900) }
+        assertEquals("not gone yet", emptyList<String>(), sentAnswers())
+        val back = withContext(Dispatchers.Main) { s.takeBack() }!!
+        assertFalse(back.typed)
+        assertTrue(s.heldAnswers.value.isEmpty())
+        assertTrue(withContext(Dispatchers.Main) { host.sendWords(d, "Green, but darker", 900) })
+        assertEquals("Green, but darker", s.heldAnswers.value.single().answer)
+        until(what = "sent") { sentAnswers().isNotEmpty() }
+        delay(900)
+        assertTrue(sentAnswers().single(), sentAnswers().single().contains("Green, but darker"))
+        assertEquals("Green, but darker", s.answeredHere.value!!.answer)
+    }
+
     /** The answers to a question set wait for their Undo as every answer does, and go only while the set asks the same. */
     @Test fun aSetsAnswersCanBeTakenBackToo() = runBlocking {
         fun set(colour: String) = """{"id":"q1","session":"s1","kind":"claude-ask","title":"$colour?","status":"open","decision":"escalate","tabs":[{"title":"","question":"$colour?","options":[{"label":"Yes"},{"label":"No"}]}]}"""

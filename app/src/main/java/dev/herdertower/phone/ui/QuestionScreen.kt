@@ -1,5 +1,8 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.runtime.CompositionLocalProvider
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -62,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -73,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdertower.phone.api.FilePart
 import dev.herdertower.phone.api.Question
+import dev.herdertower.phone.api.QuestionsApi
+import dev.herdertower.phone.api.TowerApiException
 import dev.herdertower.phone.api.QuestionTab
 import dev.herdertower.phone.api.Recommendation
 import dev.herdertower.phone.data.TowerSession
@@ -81,6 +87,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -94,11 +101,15 @@ import kotlinx.coroutines.withContext
 @Composable
 fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSession: (String) -> Unit) {
     val all by session.questions.collectAsStateWithLifecycle()
-    val live = all.firstOrNull { it.id == id }
-    // Once it's gone (answered, or the session moved on) the last copy is shown as done.
-    var last by remember(id) { mutableStateOf(live) }
-    LaunchedEffect(live) { if (live != null) last = live }
-    val q = live ?: last
+    // The set it has gone on as, also after the phone was turned; and its draft, which goes along with it.
+    var at by rememberSaveable(id) { mutableStateOf(id) }
+    val page = remember(id) {
+        val now = QuestionsApi.standsFor(all, at)?.id ?: at
+        SetPage(now, session.setDrafts[now] ?: session.setDrafts[at])
+    }
+    remember(page, all) { page.look(all) }
+    // Once it's over the last copy is shown.
+    val q = page.shown
     val scope = rememberCoroutineScope()
     val snack = LocalSnack.current
     val context = LocalContext.current
@@ -112,24 +123,36 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
         }
         return
     }
-    val done = live == null || q.status == "answered"
-    LaunchedEffect(done) {
-        if (done) {
+    val end = page.end()
+    val done = end != SetPage.End.Open
+    LaunchedEffect(end) {
+        if (end == SetPage.End.Done) {
             delay(1600)
             onClose()
         }
     }
+    // What is typed and picked is there again when the page is opened once more.
+    LaunchedEffect(page.id, page.drafts, page.unread) {
+        if (page.id != at) session.setDrafts.remove(at)
+        at = page.id
+        page.keep()?.let { session.setDrafts[page.id] = it } ?: session.setDrafts.remove(page.id)
+    }
+    // Left without a copy of words that can't go in any more: the queue has them.
+    var copied by remember(id) { mutableStateOf(false) }
+    // A press that was meant for what stood there before: the notice above the question says that nothing went.
+    var early by remember(page.id, end) { mutableStateOf(false) }
+    DisposableEffect(page) {
+        onDispose {
+            if (page.end() == SetPage.End.Lost && !copied) session.wordsUnsent(TowerSession.Unsent(page.id, page.shown?.title.orEmpty(), page.words().joinToString("\n\n") { it.second }, "", System.currentTimeMillis(), over = true))
+        }
+    }
 
-    var drafts by remember(id) { mutableStateOf(mapOf<Int, TabDraft>()) }
-    val effective = QuestionModel.withDefaults(q, drafts)
+    val effective = QuestionModel.withDefaults(q, page.drafts)
     // The question as it is now, for what finishes later (a take, files being read).
     val latest by rememberUpdatedState(q)
-    fun current(t: Int): TabDraft = QuestionModel.withDefaults(latest, drafts)[t] ?: TabDraft()
+    fun current(t: Int): TabDraft = QuestionModel.withDefaults(latest, page.drafts)[t] ?: TabDraft()
     // From the drafts as they are when it's set, not as they were when the work began.
-    fun setDraft(t: Int, d: TabDraft) {
-        if (t !in latest.tabs.indices) return
-        drafts = QuestionModel.withDefaults(latest, drafts) + (t to d)
-    }
+    fun setDraft(t: Int, d: TabDraft) = page.set(t, d)
     /** How long each question's answer had stood still when it was picked: the smallest of them goes with the set. */
     var pressed by remember(id) { mutableStateOf(mapOf<Int, Long>()) }
     val steps = QuestionModel.steps(q)
@@ -141,15 +164,27 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
         stepSaved = QuestionModel.clampStep(q, to)
     }
     val reviewing = steps > 1 && step >= q.tabs.size
-    val answers = QuestionModel.answers(q, effective)
-    val busy = q.status == "answering"
+    val answers = if (page.unread.isEmpty()) QuestionModel.answers(q, effective) else null
+    val busy = q.status == "answering" || page.sending
+    val scroll = rememberScrollState()
+    val read = remember(page.id, step) { ReadThrough() }
+    // Every question was looked through, and one is another now: back to that one. (A page with a field stays where it is.)
+    LaunchedEffect(page.unread) { if (reviewing) page.unread.minOrNull()?.let { go(it) } }
+    LaunchedEffect(page.changed) { pressed = pressed - page.changed }
     var heard by remember(id) { mutableStateOf<Pair<Int, String>?>(null) }
 
     fun submit(shownMs: Long) {
         val a = answers ?: return
+        if (page.sending) return
         scope.launch {
             if (!session.current()) return@launch snack(DecisionModel.OLD)
-            session.answerQuestion(q.id, a, minOf(shownMs, pressed.values.minOrNull() ?: shownMs)).onFailure { snack(DecisionModel.said("Couldn't answer", TowerSession.describe(it))) }
+            page.sending = true
+            early = false
+            session.answerQuestion(q.id, a, minOf(shownMs, pressed.values.minOrNull() ?: shownMs))
+                .onSuccess { page.mine = true }
+                // (The tower read the dialog again: the page shows what it asks now.)
+                .onFailure { snack(if ((it as? TowerApiException)?.code == "changed") "Nothing sent: the questions have changed. Please check them." else DecisionModel.said("Couldn't answer", TowerSession.describe(it))) }
+            page.sending = false
         }
     }
 
@@ -165,6 +200,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
         }
         perms.withMic {
             val tk = ScreenTake.start(session) ?: return@withMic snack("The microphone isn't available.")
+            val asked = latest.tabs.getOrNull(t)
             take = tk
             scope.launch {
                 val wav = tk.finish(session)
@@ -174,7 +210,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
                 session.act { it.questionVoice(latest.id, t, wav) }
                     .onSuccess { r ->
                         heard = t to r.heard
-                        latest.tabs.getOrNull(t)?.let { tab -> setDraft(t, QuestionModel.draftOf(r.parsed, tab, touched = true, files = current(t).files)) }
+                        latest.tabs.getOrNull(t)?.let { tab -> page.heard(t, asked, QuestionModel.draftOf(r.parsed, tab, touched = true, files = current(t).files), r.heard) }
                     }
                     .onFailure { snack("Couldn't understand it: ${TowerSession.describe(it)}") }
                 interpreting = false
@@ -199,11 +235,11 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
         Box(Modifier.fillMaxWidth().padding(top = 12.dp, start = 16.dp, end = 8.dp, bottom = 4.dp)) {
             ClosePill(modifier = Modifier.align(Alignment.Center), onClick = onClose)
             if (!done) TextButton(onClick = {
-                scope.launch { session.dismissQuestion(q.id).onSuccess { onClose() }.onFailure { snack(TowerSession.describe(it)) } }
+                scope.launch { session.dismissQuestion(q.id).onSuccess { page.mine = true; onClose() }.onFailure { snack(TowerSession.describe(it)) } }
             }, Modifier.align(Alignment.CenterEnd)) { Text("Dismiss", color = tc.muted) }
         }
         LinkLine(LocalLinkSays.current)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Open ${q.who}") { onSession(q.session) }, contentAlignment = Alignment.CenterStart) {
@@ -214,17 +250,24 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
             if (q.context.isNotBlank()) Text("Working on: ${q.context}", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
             // Its risk and confidence once the brain recommended an answer (a tower with scoring).
             q.scores?.let { ScoresLine(it) }
-            if (steps > 1) Progress(q, step, effective) { go(it) }
+            if (steps > 1 && end != SetPage.End.Lost) Progress(q, step, effective, page.unread) { go(it) }
 
             when {
-                done -> Done()
-                reviewing -> Review(q, effective) { go(it) }
+                end == SetPage.End.Lost -> Lost(page.words(), copied, early)
+                // (The tower reads the user's words first: they can be a question to it, and then the card comes back.)
+                done -> Done(if (page.mine && page.words().isNotEmpty()) "Sent" else "Answered")
+                reviewing -> Review(q, effective, page.unread) { go(it) }
                 q.tabs.isEmpty() -> NoTabs(q) { onSession(q.session) }
                 else -> {
                     val t = step.coerceAtMost(q.tabs.lastIndex)
                     // The next question's answers stand where this one's stood: a second tap picks none of them.
                     CompositionLocalProvider(LocalAsks provides (q.id to t)) { TabPage(
-                        q, t, effective[t] ?: TabDraft(),
+                        q, t, effective[t] ?: TabDraft(), changed = t in page.changed, unread = t in page.unread, early = early, read = read,
+                        onRead = {
+                            // (Submit comes up by it on a set of one question, and waits by itself. "Next" doesn't.)
+                            if (steps > 1) delay(STILL_MS)
+                            page.read(t)
+                        },
                         onDraft = { setDraft(t, it) },
                         onPick = { d, ms ->
                             pressed = pressed + (t to ms)
@@ -244,25 +287,39 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
             Spacer(Modifier.height(8.dp))
         }
         NotSentAbove(Modifier.padding(horizontal = 20.dp))
+        val inNotice = end == SetPage.End.Lost || step in page.changed
+        CompositionLocalProvider(LocalNotSent provides if (inNotice) ({ early = true }) else LocalNotSent.current) {
         if (!done) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (step > 0) BigButton("Back", primary = false) { go(step - 1) }
             Spacer(Modifier.weight(1f))
             val last = steps == 1 || reviewing
             if (q.tabs.isNotEmpty()) {
-                if (last) BigButton(if (q.status == "failed") "Try again" else "Submit", enabled = answers != null && !busy, sends = true) { submit(it) }
+                // (It stands where Next or Submit stood: a press meant for those shows nothing on, or the question's start would go unread.)
+                if (!reviewing && step in page.unread) BigButton(showRest(read, LocalDensity.current.fontScale > 1.3f), primary = false, sends = true) { scope.launch { read.more(scroll) } }
+                else if (last) BigButton(if (q.status == "failed") "Try again" else "Submit", enabled = answers != null && !busy, sends = true) { submit(it) }
                 else BigButton(if (step == q.tabs.lastIndex) "Review" else "Next") { go(step + 1) }
             }
+        }
+        else if (end == SetPage.End.Lost) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
+            // It comes up by itself, where Submit stood.
+            BigButton("Copy", sends = true) {
+                copyWords(context, page.words().joinToString("\n\n") { it.second })
+                copied = true
+                session.unsentDone(page.id)
+                session.setDrafts.remove(page.id)
+            }
+        }
         }
     } }
 }
 
 /** The steps as segments: each question, then the review; tap one to go there. */
 @Composable
-private fun Progress(q: Question, step: Int, drafts: Map<Int, TabDraft>, onGo: (Int) -> Unit) {
+private fun Progress(q: Question, step: Int, drafts: Map<Int, TabDraft>, unread: Set<Int>, onGo: (Int) -> Unit) {
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (i in 0..q.tabs.size) {
-                val answered = i < q.tabs.size && QuestionModel.choice(q.tabs[i], drafts[i] ?: TabDraft()) != null
+                val answered = i < q.tabs.size && i !in unread && QuestionModel.choice(q.tabs[i], drafts[i] ?: TabDraft()) != null
                 val name = if (i == q.tabs.size) "Review" else q.tabs[i].title.ifBlank { "Question ${i + 1}" }
                 // A 48 dp tall target round the thin segment.
                 Box(
@@ -287,11 +344,22 @@ private fun Progress(q: Question, step: Int, drafts: Map<Int, TabDraft>, onGo: (
 
 @Composable
 private fun TabPage(
-    q: Question, t: Int, d: TabDraft, onDraft: (TabDraft) -> Unit, /** One that was tapped, and how long it had stood still. */ onPick: (TabDraft, Long) -> Unit,
+    q: Question, t: Int, d: TabDraft, changed: Boolean, unread: Boolean, early: Boolean, read: ReadThrough, /** It was in view as a whole, and was another one when the user answered. */ onRead: suspend () -> Unit, onDraft: (TabDraft) -> Unit, /** One that was tapped, and how long it had stood still. */ onPick: (TabDraft, Long) -> Unit,
     heard: String?, listening: Boolean, interpreting: Boolean, onSay: () -> Unit, onFiles: () -> Unit,
 ) {
     val tab = q.tabs[t]
-    Text(tab.question.ifBlank { q.title }, style = MaterialTheme.typography.headlineSmall, color = tc.text)
+    val notice = remember { BringIntoViewRequester() }
+    val done by rememberUpdatedState(onRead)
+    LaunchedEffect(q.id, t, unread) {
+        if (!unread) return@LaunchedEffect
+        notice.fromItsTop()
+        snapshotFlow { read.doneAt }.first { it != null }
+        done()
+    }
+    Column(Modifier.bringIntoViewRequester(notice), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (changed) InDialog(if (early) TypedFor.CHANGED_REFUSED else TypedFor.CHANGED)
+        Text(tab.question.ifBlank { q.title }, Modifier.readThrough(read), style = MaterialTheme.typography.headlineSmall, color = tc.text)
+    }
     if (q.detail.isNotBlank()) {
         Text(
             q.detail, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.codeOnGround).padding(12.dp).heightIn(max = 220.dp).nestedScroll(TextScroll).verticalScroll(rememberScrollState()),
@@ -403,13 +471,14 @@ private fun RecommendationCard(r: Recommendation, recommended: Boolean, selected
 
 /** Every question with its answer; tap one to change it. */
 @Composable
-private fun Review(q: Question, drafts: Map<Int, TabDraft>, onEdit: (Int) -> Unit) {
+private fun Review(q: Question, drafts: Map<Int, TabDraft>, unread: Set<Int>, onEdit: (Int) -> Unit) {
     q.tabs.forEachIndexed { t, tab ->
         val c = QuestionModel.choice(tab, drafts[t] ?: TabDraft())
         GlassCard(onClick = { onEdit(t) }) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(tab.title.ifBlank { "Question ${t + 1}" }, style = MaterialTheme.typography.labelLarge, color = tc.faint)
                 Text(tab.question, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                if (t in unread) Text("The question has changed: tap to check your answer", style = MaterialTheme.typography.bodyMedium, color = tc.failed)
                 Text(c?.words(tab) ?: "Not answered yet: tap to answer", style = MaterialTheme.typography.titleMedium, color = if (c == null) tc.failed else tc.text)
                 val files = drafts[t]?.files.orEmpty()
                 if (c != null && files.isNotEmpty() && (drafts[t]?.other?.isNotBlank() == true)) Text("with ${plural(files.size, "file")}", style = MaterialTheme.typography.bodySmall, color = tc.muted)
@@ -442,12 +511,26 @@ private fun StatusBox(words: String, failed: Boolean, busy: Boolean) {
 }
 
 @Composable
-private fun Done() {
+private fun Done(what: String) {
     Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(64.dp).clip(CircleShape).background(tc.done.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Check, null, Modifier.size(36.dp), tint = tc.done)
         }
-        Text("Answered", style = MaterialTheme.typography.headlineSmall, color = tc.text)
+        Text(what, style = MaterialTheme.typography.headlineSmall, color = tc.text)
+    }
+}
+
+/** The set is over, and what the user typed for it didn't go in: their words, to take along. */
+@Composable
+private fun Lost(words: List<Pair<String, String>>, copied: Boolean, early: Boolean) {
+    InDialog(TypedFor.gone(early, copied))
+    words.forEach { (question, own) ->
+        GlassCard {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(question, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                Text(own, style = MaterialTheme.typography.titleMedium, color = tc.text)
+            }
+        }
     }
 }
 

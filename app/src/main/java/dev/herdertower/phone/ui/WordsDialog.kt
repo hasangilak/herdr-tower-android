@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
@@ -42,7 +43,7 @@ import androidx.compose.ui.window.DialogProperties
  * [beside]: a tap beside it, or Back; the same as Cancel unless words would be lost by it.
  */
 @Composable
-fun WordsDialog(title: String, onClose: () -> Unit, beside: () -> Unit = onClose, confirm: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun WordsDialog(title: String, onClose: () -> Unit, beside: () -> Unit = onClose, scroll: ScrollState = rememberScrollState(), confirm: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val close by rememberUpdatedState(beside)
     Dialog(beside, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // The window is as large as the screen, so a tap beside the dialog is seen here.
@@ -53,7 +54,7 @@ fun WordsDialog(title: String, onClose: () -> Unit, beside: () -> Unit = onClose
             val edge = if (maxHeight < 360.dp) 16.dp else 24.dp
             Surface(Modifier.widthIn(min = 280.dp, max = 560.dp).semantics { paneTitle = title }.pointerInput(Unit) { detectTapGestures { } }, shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor, tonalElevation = AlertDialogDefaults.TonalElevation) {
                 Column(Modifier.padding(start = edge, end = edge, top = edge, bottom = edge - 8.dp)) {
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(scroll)) {
                         Text(title, Modifier.padding(bottom = 16.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = AlertDialogDefaults.titleContentColor)
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
                     }
