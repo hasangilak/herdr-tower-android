@@ -88,6 +88,9 @@ import dev.herdertower.phone.api.Pr
 /** Less room than this for the card: a small phone, or the keyboard. */
 private val SHORT = 460.dp
 
+/** The empty room under a card's last line of words. */
+private val UNDER_WORDS = 10.dp
+
 /** One answer of the open card. The [pick] is first and the only filled one; [why] stands under its words. */
 private class Answer(val label: String, val pick: Boolean = false, val why: String = "", val enabled: Boolean = true, val busy: Boolean = false, val said: String? = null, /** Its line is never cut. */ val whole: Boolean = false, /** What it was called first: a line of its own above [why], never cut. */ val first: String = "", val act: (Long) -> Unit)
 
@@ -167,7 +170,8 @@ private fun FaceOf(
     var aboutCut by remember(d.id) { mutableStateOf(false) }
     val words = rememberScrollState()
     // Not before it is measured: a card that has just come up would say "More to read" for a moment whatever it holds.
-    val goesOn = words.maxValue != Int.MAX_VALUE && words.canScrollForward
+    // Nor for the empty room under the last line alone.
+    val goesOn = words.maxValue != Int.MAX_VALUE && words.maxValue - words.value > with(LocalDensity.current) { UNDER_WORDS.roundToPx() }
     // Details open under what is read already: they come into view, the headline stays reachable above.
     var detailsAt by remember(d.id) { mutableIntStateOf(0) }
     // Opened for what came late: that can be the summary, so it reads on right under the question.
@@ -186,7 +190,8 @@ private fun FaceOf(
     // A short screen: a smaller headline and a reason of one line, so a line or two of what it is about still show above the answers.
     val short = room < SHORT
     val shape = RoundedCornerShape(22.dp)
-    val headStyle = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }.copy(fontWeight = FontWeight.SemiBold)
+    val longHead = MaterialTheme.typography.titleMedium.copy(lineHeight = 21.sp)
+    val bigHead = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }.copy(fontWeight = FontWeight.SemiBold)
     val lineStyle = MaterialTheme.typography.labelLarge
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -195,8 +200,12 @@ private fun FaceOf(
         val sideways = maxWidth > 480.dp && room < 360.dp
         // How far down the question reaches: that much always stays above the answers. Measured before it is drawn, or they would stand
         // somewhere else in the first moment; then as it is.
+        val wide = with(density) { (maxWidth - 32.dp).roundToPx().coerceAtLeast(1) }
+        // One that is shown whole and takes more than three lines is in smaller letters, or a small screen has no room for its answers.
+        val headStyle = remember(face.head, headLines, wide, bigHead, density) {
+            if (headLines > 3 && measurer.measure(face.head, bigHead, constraints = Constraints(maxWidth = wide)).lineCount > 3) bigHead.copy(fontSize = longHead.fontSize, lineHeight = longHead.lineHeight, letterSpacing = longHead.letterSpacing) else bigHead
+        }
         var asked by remember(d.id, maxWidth, headStyle, density) {
-            val wide = with(density) { (maxWidth - 32.dp).roundToPx().coerceAtLeast(1) }
             val line = measurer.measure("M", lineStyle, maxLines = 1).size.height
             mutableIntStateOf(with(density) { maxOf(line, MENU.roundToPx()) + 6.dp.roundToPx() } + measurer.measure(face.head, headStyle, TextOverflow.Ellipsis, maxLines = headLines, constraints = Constraints(maxWidth = wide)).size.height)
         }
@@ -205,7 +214,7 @@ private fun FaceOf(
             .border(1.5.dp, tc.decisionInk.copy(alpha = 0.55f), shape)
         val says: @Composable (Modifier) -> Unit = { place ->
             Column(
-                place.padding(top = 6.dp).nestedScroll(TextScroll).verticalScroll(words).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+                place.padding(top = 6.dp).nestedScroll(TextScroll).verticalScroll(words).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = UNDER_WORDS),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

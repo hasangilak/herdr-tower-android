@@ -63,4 +63,12 @@ class SteadyModelTest {
         assertEquals("a press on what it shows still counts, as on the Mac", SteadyModel.asks(waits, emptyMap(), null), SteadyModel.asks(SteadyModel.keep(waits, told), emptyMap(), null))
         assertNotEquals("shown, the answers rest a moment", SteadyModel.asks(waits, emptyMap(), null), SteadyModel.asks(told, emptyMap(), null))
     }
+
+    /** The same question in the tower's own words waits; another one under the same id, with the same two answers, never does. */
+    @Test fun anotherQuestionShowsAtOnceEvenWithTheSameAnswers() {
+        val codes = card.copy(title = "S2-04 as (b)?", titleFull = "S2-04 as (b)?", asked = "")
+        assertFalse("the same in other words", SteadyModel.asksAnew(codes, codes.copy(title = "Who gets the gift note?", titleFull = "Who gets the gift note?", asked = "S2-04 as (b)?", summary = "As asked: S2-04 as (b)?")))
+        assertTrue("another", SteadyModel.asksAnew(codes, codes.copy(title = "S2-05 as (b)?", titleFull = "S2-05 as (b)?")))
+        assertTrue("another, worded anew already", SteadyModel.asksAnew(codes, codes.copy(title = "Who pays?", titleFull = "Who pays?", asked = "S2-05 as (b)?")))
+    }
 }

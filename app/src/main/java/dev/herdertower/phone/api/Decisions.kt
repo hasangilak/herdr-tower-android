@@ -579,11 +579,14 @@ object DecisionsApi {
      * The same id can ask something else a moment later: closed and asked
      * again ([Decision.again]), another question, another command, or a risk
      * that turned out high. What was only added since (the whole title, the
-     * message) changes nothing.
+     * message) changes nothing, nor do other words for the same question: the
+     * tower keeps what was asked first in [Decision.asked], and its
+     * [Decision.titleFull] has the new ones then.
      */
     fun sameQuestion(seen: Decision, now: Decision): Boolean {
         fun kept(a: String?, b: String?) = a.isNullOrBlank() || a.trim() == b?.trim()
-        val title = if (!seen.titleFull.isNullOrBlank() && !now.titleFull.isNullOrBlank()) kept(seen.titleFull, now.titleFull) else kept(seen.title, now.title)
+        fun first(d: Decision) = d.asked?.takeIf { it.isNotBlank() } ?: d.titleFull?.takeIf { it.isNotBlank() }
+        val title = if (first(seen) != null && first(now) != null) kept(first(seen), first(now)) else kept(seen.title, now.title)
         return seen.kind == now.kind && sameAsking(seen, now) && title && kept(seen.detail, now.detail) && kept(seen.full, now.full) &&
             (now.scores?.high != true || seen.scores?.high == true)
     }

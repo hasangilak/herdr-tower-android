@@ -272,6 +272,13 @@ class DecisionsTest {
         assertTrue("words that were only added", DecisionsApi.sameQuestion(seen, seen.copy(titleFull = "Run the tidy-up now?", full = "All of it", summary = "Sorts", count = 2)))
         assertFalse("another question", DecisionsApi.sameQuestion(seen, seen.copy(title = "Empty the shelf?")))
         assertFalse("another command", DecisionsApi.sameQuestion(seen.copy(full = "sort"), seen.copy(full = "sort --all")))
+        // The tower words it anew: its title and its whole title are the new words then, and `asked` has the first ones.
+        val codes = seen.copy(title = "S2-04 as (b)?", titleFull = "S2-04 as (b)?", asked = "")
+        val worded = codes.copy(title = "Who gets the gift note?", titleFull = "Who gets the gift note?", asked = "S2-04 as (b)?")
+        assertTrue("other words for it", DecisionsApi.sameQuestion(codes, worded) && DecisionsApi.sameQuestion(worded, codes))
+        assertTrue("and others again", DecisionsApi.sameQuestion(worded, worded.copy(title = "Who gets the note?", titleFull = "Who gets the note?")))
+        assertFalse("another question in the same words' place", DecisionsApi.sameQuestion(worded, worded.copy(asked = "S2-05 as (b)?")))
+        assertFalse("another question, not worded anew", DecisionsApi.sameQuestion(worded, codes.copy(title = "S2-05 as (b)?", titleFull = "S2-05 as (b)?")))
         assertFalse("asked again", DecisionsApi.sameQuestion(seen, seen.copy(again = DecisionBack(atMs = 7))))
         val risk = Scores(risk = "low", riskWhy = "", confidence = 0.9, brainConfidence = 0.9, decided = "escalate", decidedWhy = "", line = "")
         assertFalse("the risk turned out high", DecisionsApi.sameQuestion(seen.copy(scores = risk), seen.copy(scores = risk.copy(risk = "high"))))
