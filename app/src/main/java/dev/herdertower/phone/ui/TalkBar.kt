@@ -56,6 +56,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -156,8 +157,8 @@ fun TalkBar(
                 Modifier.weight(1f).clip(shape)
                     .background(if (tc.dark) Color(0xFF120B08).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.86f))
                     .border(1.dp, tc.edge, shape)
-                    // The whole pill starts typing, not only the line of words in it.
-                    .clickable(interactionSource = null, indication = null) { focus.requestFocus() },
+                    // The whole pill starts typing, not only the line of words in it (for the finger only: TalkBack has the line itself).
+                    .pointerInput(Unit) { detectTapGestures { focus.requestFocus() } },
             ) {
                 Column(Modifier.padding(start = 14.dp, end = 10.dp, top = if (dictating || atts.isNotEmpty()) 8.dp else 0.dp)) {
                     DictationHint(composer)
@@ -176,7 +177,8 @@ fun TalkBar(
             Spacer(Modifier.weight(1f))
         }
         if (hasDraft) SendButton(sending, enabled = live, onSend = actions.send)
-        else HoldToTalk(voice, target, enabled = live || phase is Phase.Recording, compact = input && (expanded || LocalDensity.current.fontScale > 1.6f))
+        // With very large letters its words would leave the line beside it no room.
+        else HoldToTalk(voice, target, enabled = live || phase is Phase.Recording, compact = input && (expanded || LocalDensity.current.fontScale >= 1.6f))
     }
 }
 

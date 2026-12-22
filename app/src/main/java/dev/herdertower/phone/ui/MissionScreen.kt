@@ -163,8 +163,6 @@ fun MissionScreen(
     val decisions = DecisionModel.steady(listed, order)
     val ids = decisions.map { it.id }
     LaunchedEffect(ids) {
-        // One went: the next one is where it was.
-        if (order.any { it !in ids }) host.tookPlace(null)
         order = ids
     }
     // The last answer given in this view.
@@ -408,6 +406,7 @@ fun MissionScreen(
         editing = false
         scope.launch { session.setGoal(name, goal, doneWhen, standing).onFailure { snack("Couldn't change the goal: ${TowerSession.describe(it)}") } }
     }
+    if (closing) CoversCards()
     if (closing) AlertDialog(
         onDismissRequest = { closing = false },
         title = { Text("Close $name?") },
@@ -421,6 +420,7 @@ fun MissionScreen(
         dismissButton = { TextButton(onClick = { closing = false }) { Text("Keep it open") } },
     )
     busy?.let { b ->
+        CoversCards()
         AlertDialog(
             onDismissRequest = { busy = null },
             title = { Text("Sessions are still at work") },
@@ -568,6 +568,7 @@ private fun GoalDialog(m: Mission, onDismiss: () -> Unit, onSave: (goal: String,
     var goal by remember { mutableStateOf(m.goal.orEmpty()) }
     var doneWhen by remember { mutableStateOf(m.doneWhen.orEmpty()) }
     var standing by remember { mutableStateOf(m.standing) }
+    CoversCards()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("What ${m.name} is for") },

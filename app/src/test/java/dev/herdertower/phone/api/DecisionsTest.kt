@@ -100,7 +100,11 @@ class DecisionsTest {
 
     @Test fun theAnswerBodies() {
         assertEquals("""{"choice":1}""", DecisionsApi.choiceBody(1))
+        assertEquals("""{"choice":1,"label":"Not yet"}""", DecisionsApi.choiceBody(1, "Not yet"))
         assertEquals("""{"other":"only the read, \"once\""}""", DecisionsApi.otherBody("only the read, \"once\""))
+        // How long the answer had stood still when it was pressed: only said when it is known.
+        assertEquals("""{"choice":1,"label":"Not yet","shown_ms":812}""", DecisionsApi.choiceBody(1, "Not yet", 812))
+        assertEquals("""{"other":"later","shown_ms":4000}""", DecisionsApi.otherBody("later", 4_000))
     }
 
     /** Words on a merge card: `{"other"}` for all its PRs, `"pr"` added for one of several; the tower's 200 keeps it open with its notes. */
@@ -260,5 +264,16 @@ class DecisionsTest {
         assertEquals("the questions (a session waits on each) come before the merges", listOf("question", "permission"), open.take(2).map { it.kind })
         assertEquals(listOf("Storefront", "Storefront"), open.take(2).map { it.space })
         assertEquals(2, q.first { it.id == "legacy-m:isa|o/app" }.prs.size)
+    }
+
+    @Test fun anAnswerIsForTheQuestionThatWasOnTheScreen() {
+        val seen = Decision(id = "d1", kind = "permission", title = "Run the tidy-up…", detail = "It sorts the shelf.")
+        assertTrue(DecisionsApi.sameQuestion(seen, seen))
+        assertTrue("words that were only added", DecisionsApi.sameQuestion(seen, seen.copy(titleFull = "Run the tidy-up now?", full = "All of it", summary = "Sorts", count = 2)))
+        assertFalse("another question", DecisionsApi.sameQuestion(seen, seen.copy(title = "Empty the shelf?")))
+        assertFalse("another command", DecisionsApi.sameQuestion(seen.copy(full = "sort"), seen.copy(full = "sort --all")))
+        assertFalse("asked again", DecisionsApi.sameQuestion(seen, seen.copy(again = DecisionBack(atMs = 7))))
+        val risk = Scores(risk = "low", riskWhy = "", confidence = 0.9, brainConfidence = 0.9, decided = "escalate", decidedWhy = "", line = "")
+        assertFalse("the risk turned out high", DecisionsApi.sameQuestion(seen.copy(scores = risk), seen.copy(scores = risk.copy(risk = "high"))))
     }
 }

@@ -71,6 +71,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -233,8 +235,31 @@ class TowerSession(
     /** When the stream last brought anything (a ping at least, every 10 s): a kept stream silent for longer is dead. */
     @Volatile private var lastHeardMs = 0L
 
-    /** When the tower last said anything: what is on screen is from then. 0: not since the app started. */
-    fun heardAtMs(): Long = lastHeardMs
+    private val _queueAt = MutableStateFlow(0L)
+    /** When the queue on screen was last known to be the tower's: read, or its stream heard since. 0: not since the app started. */
+    val queueAt: StateFlow<Long> = _queueAt.asStateFlow()
+    /** The queue was read on the stream that is open now: from then on every change to it comes by itself. */
+    private val _readHere = MutableStateFlow(false)
+    /** Back from being frozen for a while: the open stream has to say something before it counts as open. */
+    private val _silent = MutableStateFlow(false)
+
+    /**
+     * Whether the queue on screen is the tower's as it is now: read in this
+     * connection, which still stands. Until then it is an old one: it is
+     * shown with its time, "nothing needs you" is not said of it, and its
+     * answers can't be tapped.
+     */
+    val queueCurrent: StateFlow<Boolean> = combine(_link, _readHere, _silent) { l, r, s -> isCurrent(l, r, s) }.stateIn(scope, SharingStarted.Eagerly, false)
+    fun current(): Boolean = isCurrent(_link.value, _readHere.value, _silent.value)
+    private fun isCurrent(link: Link, read: Boolean, silent: Boolean) = read && !silent && (link as? Link.Live)?.resuming == false
+
+    /** Which stream this is, counted by its hello: a read asked for on the one before says nothing of this one. */
+    @Volatile private var streamNo = 0
+
+    private fun queueRead(askedOn: Int = streamNo) {
+        if (askedOn == streamNo) _readHere.value = true
+        _queueAt.value = System.currentTimeMillis()
+    }
     /** The next stream opens quietly: the app was live when it went (or its kept stream dropped in the background). */
     private var quietNext = false
     /** The last clip heard (or seen) here, to ask for what was missed after a gap. */
@@ -365,6 +390,7 @@ class TowerSession(
         val now = System.currentTimeMillis()
         if (fg) {
             _foreground.value = true
+            if (now - lastHeardMs > timing.staleMs) _silent.value = true
             keepJob?.cancel()
             _kept.value = false
             val away = awaySince?.let { now - it }
@@ -713,6 +739,7 @@ class TowerSession(
             // Opening again after being away: live meanwhile too, for a moment (the grace).
             val startedAt = System.currentTimeMillis()
             graceJob?.cancel()
+            _readHere.value = false
             if (quiet && !switching) {
                 _link.value = Link.Live(voice, resuming = true)
                 val at = attempt
@@ -747,7 +774,11 @@ class TowerSession(
                 }
                 merge(events, kick.receiveAsFlow().map<Unit, TowerEvent> { throw RouteChanged() }).collect { ev ->
                     lastHeardMs = System.currentTimeMillis()
+                    _silent.value = false
+                    if (_readHere.value && ev !is TowerEvent.Hello) _queueAt.value = lastHeardMs
                     if (ev is TowerEvent.Hello) {
+                        streamNo++
+                        _readHere.value = false
                         // What this tower has is checked once, on connecting: the Quiet Tower, or the calls from before it.
                         quiet(ev.hello.quiet)
                         ev.hello.hosts?.let { learnHosts(it, ev.hello.magicDns, ev.hello.network) } ?: ev.hello.network?.let { _network.value = it }
@@ -885,6 +916,8 @@ class TowerSession(
                     _questionsSupported.value = true
                     setQuestions(ev.state.questions)
                 }
+                // A tower from before the queue: the queue is made from what this brings.
+                if (_decisionsSupported.value == false) queueRead()
                 ev.state.tellLevel?.let { _tell.value = it }
                 ev.state.tellVoice?.let { _tellVoice.value = it }
                 ev.state.network?.let { _network.value = it }
@@ -927,7 +960,7 @@ class TowerSession(
             }
             is TowerEvent.DecisionsChanged -> {
                 _decisionsSupported.value = true
-                ev.decisions?.let { setDecisions(it) } ?: scope.launch { loadDecisions() }
+                ev.decisions?.let { setDecisions(it); queueRead() } ?: scope.launch { loadDecisions() }
             }
             is TowerEvent.MissionsChanged -> {
                 _missionsSupported.value = true
@@ -1038,11 +1071,13 @@ class TowerSession(
         if (_decisionsSupported.value == false) return
         for (wait in RELOAD_WAITS_MS) {
             val c = client ?: return
+            val askedOn = streamNo
             try {
                 val r = c.decisions()
                 _decisionsSupported.value = true
                 // The main queue leaves a muted space's out: those the event brought stay (they're seen, never notified).
                 setDecisions(withMuted(r))
+                queueRead(askedOn)
                 return
             } catch (e: CancellationException) {
                 throw e
@@ -1052,15 +1087,25 @@ class TowerSession(
                 if (e.status == 404) {
                     _decisionsSupported.value = false
                     deriveDecisions()
+                    queueRead(askedOn)
                 }
-                return
+                // A tower that is still starting says so (503), and is asked again: nothing can be answered until the queue is read.
+                if (e.status < 500) return
+                Log.i(TAG, "decisions: ${e.status} ${e.code}")
             } catch (e: Exception) {
                 Log.i(TAG, "decisions: ${e.javaClass.simpleName}: ${e.message}")
             }
-            if (wait < 0 || _link.value !is Link.Live) return
+            if (wait < 0 || _link.value !is Link.Live) break
             delay(wait)
         }
+        // Connected, and the queue still not read: asked again until it is.
+        if (_link.value is Link.Live && !_readHere.value && rereadJob?.isActive != true) rereadJob = scope.launch {
+            delay(REREAD_MS)
+            rereadJob = null
+            loadDecisions()
+        }
     }
+    private var rereadJob: kotlinx.coroutines.Job? = null
 
     /** The main queue as the tower read it, with a muted space's decisions the event brought kept (the call leaves them out). */
     private fun withMuted(r: dev.herdertower.phone.api.DecisionsResponse) = r.copy(
@@ -1125,23 +1170,23 @@ class TowerSession(
         }
 
     /** Answers [d] with its option [index]; the tower carries it out. A merge goes through its PR's own two steps instead. */
-    suspend fun answerDecision(d: Decision, index: Int): Result<Unit> {
+    suspend fun answerDecision(d: Decision, index: Int, shownMs: Long? = null): Result<Unit> {
         val option = d.options.getOrNull(index) ?: return Result.failure(IllegalArgumentException("That answer isn't there any more."))
         if (d.kind == "merge" && !d.legacy) return Result.failure(IllegalStateException("A merge is done from its pull request: open the app to see what merging would do."))
         DecisionsApi.legacyQuestionId(d.id)?.let { qid ->
             val q = _questions.value.firstOrNull { it.id == qid } ?: act { it.question(qid) }.getOrElse { return Result.failure(it) }
             val choice = DecisionsApi.legacyChoice(q, option.label) ?: return Result.failure(IllegalStateException("The question changed: open it to answer."))
-            return answerQuestion(qid, listOf(TabAnswer(0, choice)))
+            return answerQuestion(qid, listOf(TabAnswer(0, choice)), shownMs)
         }
-        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index)) }
+        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index, option.label, shownMs)) }
     }
 
     /** Answers [d] in the user's own words. */
-    suspend fun answerDecisionOther(d: Decision, text: String): Result<Unit> {
+    suspend fun answerDecisionOther(d: Decision, text: String, shownMs: Long? = null): Result<Unit> {
         DecisionsApi.legacyQuestionId(d.id)?.let { qid ->
-            return answerQuestion(qid, listOf(TabAnswer(0, dev.herdertower.phone.api.Choice.Own(text))))
+            return answerQuestion(qid, listOf(TabAnswer(0, dev.herdertower.phone.api.Choice.Own(text))), shownMs)
         }
-        return sendDecision(d.id, d, text) { it.answerDecision(d.id, DecisionsApi.otherBody(text)) }
+        return sendDecision(d.id, d, text) { it.answerDecision(d.id, DecisionsApi.otherBody(text, shownMs)) }
     }
 
     /**
@@ -1230,15 +1275,31 @@ class TowerSession(
         }
     }
 
-    /** An answer tapped on a decision's notification (the app may not be on screen, or even running). */
-    suspend fun answerFromNotice(id: String, index: Int, label: String) {
-        val d = _decisions.value.firstOrNull { it.id == id }
-        val result = when {
-            d != null -> answerDecision(d, d.options.indexOfFirst { it.label.take(40) == label }.takeIf { it >= 0 } ?: index)
-            // The process was started for this tap: no queue yet. The tower's own ids answer by index; one made here by its label.
-            DecisionsApi.legacyQuestionId(id) != null -> answerDecision(Decision(id = id, options = List(index + 1) { dev.herdertower.phone.api.DecisionOption(label) }), index)
-            else -> sendDecision(id) { it.answerDecision(id, DecisionsApi.choiceBody(index)) }
+    /** [label], as a notification offered it, for [d] as it is now: only if that is still one of its answers, and none that needs a look first. */
+    private suspend fun answerSeen(d: Decision, label: String, shownMs: Long?): Result<Unit> {
+        if (!d.live) return Result.failure(DecisionOver(DecisionsApi.closedWords(d.state)))
+        val i = DecisionsApi.optionNamed(d, label)
+        if (i == null || DecisionsApi.needsLook(d)) return Result.failure(IllegalStateException("the question changed. Open it to answer."))
+        return answerDecision(d, i, shownMs)
+    }
+
+    /** Decisions whose notification's answer is on its way: a second tap on it sends nothing. */
+    private val fromNotice = mutableSetOf<String>()
+
+    /** An answer tapped on a decision's notification (the app may not be on screen, or even running), [shownMs] after that was put up or last changed. */
+    suspend fun answerFromNotice(id: String, label: String, shownMs: Long? = null) {
+        if (!fromNotice.add(id)) return
+        try {
+            answerNotice(id, label, shownMs)
+        } finally {
+            fromNotice -= id
         }
+    }
+
+    private suspend fun answerNotice(id: String, label: String, shownMs: Long?) {
+        // As it is on the tower now: the phone's own copy can be minutes old with the app away, and the question another one by then.
+        val now = DecisionsApi.legacyQuestionId(id)?.let { qid -> act { it.question(qid) }.map { DecisionsApi.ofQuestion(it, "") } } ?: act { it.decision(id) }
+        val result = now.fold({ answerSeen(it, label, shownMs) }, { Result.failure(it) })
         // Over already (answered elsewhere): nothing left to say on it.
         result.onSuccess { decisionNotices.answered(id) }.onFailure { if (it is DecisionOver) decisionNotices.answered(id) else noticeFailed(id, describe(it)) }
     }
@@ -1299,6 +1360,7 @@ class TowerSession(
                 _decisionsSupported.value = true
                 val r = c.decisions()
                 setDecisions(withMuted(r))
+                _queueAt.value = System.currentTimeMillis()
                 "${r.decisions.count { !it.held }} open"
             } else {
                 // A tower from before the queue: what needs the user is its escalated questions and its waiting PRs.
@@ -1357,6 +1419,8 @@ class TowerSession(
     data class HeldAnswer(
         val decision: Decision, val answer: String, val index: Int?, val fromMs: Long, val forMs: Long, val going: Boolean = false,
         val set: SetAnswer? = null,
+        /** How long the answer had stood still when it was pressed: kept from then, it is sent seconds later. */
+        val shownMs: Long? = null,
     ) {
         /** The user typed it: it is kept for them when it doesn't go in, or is taken back. */
         val typed: Boolean get() = index == null && set == null
@@ -1379,10 +1443,10 @@ class TowerSession(
      * answer is never lost to a changed screen, and never sent twice. If the
      * app is killed first nothing was sent, and the card is still there.
      */
-    fun answerSoon(d: Decision, index: Int?, answer: String, undoMs: Long = UNDO_MS, set: SetAnswer? = null) {
+    fun answerSoon(d: Decision, index: Int?, answer: String, undoMs: Long = UNDO_MS, set: SetAnswer? = null, shownMs: Long? = null) {
         if (_heldAnswers.value.any { it.decision.id == d.id }) return
         sendHeld()
-        val h = HeldAnswer(d, answer, index, System.currentTimeMillis(), undoMs, set = set)
+        val h = HeldAnswer(d, answer, index, System.currentTimeMillis(), undoMs, set = set, shownMs = shownMs)
         if (h.typed) typedAnswers[d.id] = answer
         _heldAnswers.value += h
         heldJob = scope.launch {
@@ -1399,6 +1463,17 @@ class TowerSession(
         return h
     }
 
+    /** [d] as the tower has it now: from the queue when that was read in this connection ([current]), else asked for. It fails when that can't be, or when it is over. */
+    private suspend fun asItIsNow(d: Decision): Result<Decision> {
+        if (d.legacy) return Result.success(queue.firstOrNull { it.id == d.id } ?: d)
+        if (current()) (queue + heldQueue).firstOrNull { it.id == d.id }?.let { return Result.success(it) }
+        // Gone from the queue, or a muted space's, or no connection. One the tower doesn't know, it refuses by itself.
+        val now = act { it.decision(d.id) }.getOrElse { e -> return if ((e as? TowerApiException)?.status == 404) Result.success(d) else Result.failure(e) }
+        if (now.live) return Result.success(now)
+        scope.launch { loadDecisions() }
+        return Result.failure(DecisionOver(DecisionsApi.closedWords(now.state)))
+    }
+
     /** What waits is sent now. */
     fun sendHeld() {
         val h = _heldAnswers.value.lastOrNull { !it.going } ?: return
@@ -1410,17 +1485,20 @@ class TowerSession(
                 showDecisions()
                 return Result.failure(IllegalStateException(why))
             }
-            val d = queue.firstOrNull { it.id == h.decision.id } ?: h.decision
-            // By its words: the tower may have sorted its answers anew since.
-            val at = h.index?.let { i -> if (d.options.getOrNull(i)?.label == h.answer) i else d.options.indexOfFirst { it.label == h.answer } }
-            val r = when {
-                // Answered elsewhere and asked anew within the seconds: the same card to the tower, another question to the user, who may have said no on the Mac.
-                d.again?.atMs != h.decision.again?.atMs -> notSent("it was answered meanwhile and is asked again. Look again.")
-                h.set != null -> sendSet(h, h.set, ::notSent)
-                at == null -> answerDecisionOther(h.decision, h.answer)
-                at >= 0 -> answerDecision(d, at)
-                else -> notSent("its answers changed meanwhile. Look again.")
-            }
+            // The card as it is now: what was tapped seconds ago, maybe on an old copy, goes only to the same question.
+            val r = asItIsNow(h.decision).fold({ d ->
+                // By its words: the tower may have sorted its answers anew since.
+                val at = h.index?.let { i -> if (d.options.getOrNull(i)?.label == h.answer) i else d.options.indexOfFirst { it.label == h.answer } }
+                when {
+                    // Answered elsewhere and asked anew within the seconds: the same card to the tower, another question to the user, who may have said no on the Mac.
+                    d.again?.atMs != h.decision.again?.atMs -> notSent("it was answered meanwhile and is asked again. Look again.")
+                    h.set == null && !DecisionsApi.sameQuestion(h.decision, d) -> notSent("it changed meanwhile. Look again.")
+                    h.set != null -> sendSet(h, h.set, ::notSent)
+                    at == null -> answerDecisionOther(h.decision, h.answer, h.shownMs)
+                    at >= 0 -> answerDecision(d, at, h.shownMs)
+                    else -> notSent("its answers changed meanwhile. Look again.")
+                }
+            }, { if (it is DecisionOver) Result.failure(it) else notSent(notIn(it)) })
             if (r.isSuccess) typedAnswers.remove(h.decision.id)
             (r.exceptionOrNull() as? DecisionOver)?.let { _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis(), over = it.message) }
             _heldAnswers.value = _heldAnswers.value.filterNot { it.decision.id == h.decision.id }
@@ -1430,9 +1508,9 @@ class TowerSession(
     /** The answers to a question set, for the card they were given on: only while it still asks the same. */
     private suspend fun sendSet(h: HeldAnswer, set: SetAnswer, notSent: (String) -> Result<Unit>): Result<Unit> {
         fun asks(q: Question) = q.tabs.map { t -> t.question to t.options.map { it.label } }
-        val q = _questions.value.firstOrNull { it.id == set.question.id } ?: return Result.failure(DecisionOver(DecisionsApi.closedWords("answered")))
+        val q = (if (current()) _questions.value.firstOrNull { it.id == set.question.id } else act { it.question(set.question.id) }.getOrElse { return notSent(notIn(it)) }) ?: return Result.failure(DecisionOver(DecisionsApi.closedWords("answered")))
         if (asks(q) != asks(set.question)) return notSent("its questions changed meanwhile. Look again.")
-        return answerQuestion(q.id, set.answers).onSuccess {
+        return answerQuestion(q.id, set.answers, h.shownMs).onSuccess {
             _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis())
             // Its card closes on the tower once the session's dialog is gone.
             decisionHold[h.decision.id] = "answered" to System.currentTimeMillis() + ANSWERED_HOLD_MS
@@ -1490,7 +1568,7 @@ class TowerSession(
     val resolveSupported: StateFlow<Boolean> = _resolveSupported.asStateFlow()
 
     /** Hands a merge card's PRs ([keys], in order) to the tower, which merges them one after the other. */
-    suspend fun mergeAll(d: Decision, keys: List<String>): Result<dev.herdertower.phone.api.MergeChain> = act { it.mergeAll(d.id, keys) }
+    suspend fun mergeAll(d: Decision, keys: List<String>, shownMs: Long? = null): Result<dev.herdertower.phone.api.MergeChain> = act { it.mergeAll(d.id, keys, shownMs) }
 
     private val _scoringSupported = MutableStateFlow(false)
     /** Whether the tower scores its recommendations (risk, confidence) and lists what it answered for the user. */
@@ -1900,14 +1978,14 @@ class TowerSession(
         act { it.setQuestionPolicy(policy) }.onSuccess { _questionPolicy.value = it }
 
     /** Answers a question set; the tower types it into the session's dialog. */
-    suspend fun answerQuestion(id: String, answers: List<TabAnswer>): Result<Unit> = scope.async { answerQuestionNow(id, answers) }.await()
+    suspend fun answerQuestion(id: String, answers: List<TabAnswer>, shownMs: Long? = null): Result<Unit> = scope.async { answerQuestionNow(id, answers, shownMs) }.await()
 
-    private suspend fun answerQuestionNow(id: String, answers: List<TabAnswer>): Result<Unit> {
+    private suspend fun answerQuestionNow(id: String, answers: List<TabAnswer>, shownMs: Long?): Result<Unit> {
         localStatus[id] = "answering" to Long.MAX_VALUE
         _questions.value = _questions.value.map { if (it.id == id) it.copy(status = "answering", error = null) else it }
         // A tower without the queue: the question's card there follows.
         deriveDecisions()
-        return act { it.answerQuestion(id, answers) }.onSuccess {
+        return act { it.answerQuestion(id, answers, shownMs = shownMs) }.onSuccess {
             localStatus[id] = "answered" to System.currentTimeMillis() + ANSWERED_HOLD_MS
             _questions.value = _questions.value.map { if (it.id == id && it.status == "answering") it.copy(status = "answered") else it }
             deriveDecisions()
@@ -1985,8 +2063,8 @@ class TowerSession(
         }
 
     /** Step two: merges with the token from [confirmMerge]; [override] after the user's second yes to failing checks. */
-    suspend fun merge(ref: PrRef, token: String, override: Boolean = false): Result<MergeResult> =
-        act { it.merge(ref, token, override) }.onSuccess { r -> r.pr?.let { setPrs(listOf(it)) } }
+    suspend fun merge(ref: PrRef, token: String, override: Boolean = false, shownMs: Long? = null): Result<MergeResult> =
+        act { it.merge(ref, token, override, shownMs) }.onSuccess { r -> r.pr?.let { setPrs(listOf(it)) } }
 
     // Reading
 
@@ -2428,6 +2506,8 @@ class TowerSession(
         private const val MUTE_HOLD_MS = 3_000L
         /** After a read of the queue fails: how long before each further try (the last, negative: give up until the next refresh). */
         private val RELOAD_WAITS_MS = longArrayOf(2_000, 5_000, -1)
+        /** How long after those the queue is asked for again, while the tower is there and it wasn't read. */
+        private const val REREAD_MS = 10_000L
         /** How long an answer sent from here shows as answered while the tower still says open. */
         private const val ANSWERED_HOLD_MS = 5_000L
         /** How long an answer can be taken back before it is sent. */

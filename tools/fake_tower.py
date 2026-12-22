@@ -436,6 +436,11 @@ def prs_route(h, method, seg, dev, b):
         p.update(state="merged", merged_by=f"phone:{dev['id']}", closed_ms=now(), waiting=False)
         print(f"PR {key} merged from {dev['name']} (override={bool(d.get('override'))})", flush=True)
         pr_changed(key, "closed")
+        # A merge card goes a moment after the last of its PRs is merged, as with the tower.
+        for card in [c for c in DECISIONS.values() if c["kind"] == "merge" and c.get("prs")]:
+            refs = [PRS.get(f"{r['repo']}#{r['number']}") for r in card["prs"]]
+            if p in refs and all(r and r["state"] == "merged" for r in refs):
+                threading.Timer(1.5, d_close, (card, "answered", "merged")).start()
         add_history({"at": now(), "kind": "watch", "session": p["session"], "name": p["name"],
                      "text": f"{p['session']} ({p['name']}): the user merged PR #{p['number']} into {p['base']} ({p['repo']}) from the phone."})
         return h.send(200, {"merged": True, "pr": pr_view(p)})
@@ -2291,7 +2296,7 @@ class H(BaseHTTPRequestHandler):
                 DECISIONS.clear()
             for i in range(int(d.get("fill", 0))):
                 k = f"d-fill{i}"
-                DECISIONS[k] = {"id": k, "key": k, "kind": "question", "space": ["sandbox", "isa", "industrial-landing-page"][i % 3], "sessions": ["s1"], "why": "waiting",
+                DECISIONS[k] = {"id": k, "key": k, "kind": "question", "space": ["sandbox", "tool-library", "shelf-map"][i % 3], "sessions": ["s1"], "why": "waiting",
                                 "title": FILL_TITLES[i % len(FILL_TITLES)], "detail": "", "options": [{"label": "Go ahead", "why": "", "pick": True}, {"label": "Not yet", "why": "", "pick": False}],
                                 "prs": [], "question_id": None, "first_ms": now() - (i + 1) * MIN, "last_ms": now(), "count": 1, "state": "open"}
             # {"chat": 400}: a conversation of months, to scroll through.

@@ -309,8 +309,8 @@ class TowerClient(
      * multipart: the JSON as part `json`, each file as part `tab<N>`.
      * A `409` says where it stopped (`stopped`, `changed`, `cannot_answer`).
      */
-    suspend fun answerQuestion(id: String, answers: List<TabAnswer>, submit: Boolean = true) {
-        val text = QuestionsApi.body(answers, submit)
+    suspend fun answerQuestion(id: String, answers: List<TabAnswer>, submit: Boolean = true, shownMs: Long? = null) {
+        val text = QuestionsApi.body(answers, submit, shown = id, shownMs = shownMs)
         val files = answers.flatMap { a -> a.files.map { a.tab to it } }
         val body = if (files.isEmpty()) text.toRequestBody(JSON) else MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("json", null, text.toRequestBody(JSON))
@@ -351,8 +351,8 @@ class TowerClient(
      * shown, never forced). [override] only after the user said a second time
      * that the failing checks are unrelated. The token is used up either way.
      */
-    suspend fun merge(ref: PrRef, token: String, override: Boolean = false): MergeResult =
-        post(MergeResult.serializer(), json(MergeRequest.serializer(), MergeRequest(token, override.takeIf { it })), "prs", ref.owner, ref.repo, ref.number.toString(), "merge")
+    suspend fun merge(ref: PrRef, token: String, override: Boolean = false, shownMs: Long? = null): MergeResult =
+        post(MergeResult.serializer(), json(MergeRequest.serializer(), MergeRequest(token, override.takeIf { it }, shownMs)), "prs", ref.owner, ref.repo, ref.number.toString(), "merge")
 
     /**
      * "Resolve conflicts": the PR's session (else another of its space in its
@@ -368,6 +368,9 @@ class TowerClient(
     /** `GET /v1/decisions`: the main queue in order (muted spaces left out), or one [space]'s own (muted or not). */
     suspend fun decisions(space: String? = null): DecisionsResponse =
         get(DecisionsResponse.serializer(), "decisions", query = mapOf("space" to space))
+
+    /** `GET /v1/decisions/{id}`: one decision as it is now, open or closed lately. */
+    suspend fun decision(id: String): Decision = get(DecisionResponse.serializer(), "decisions", id).decision
 
     /**
      * `POST /v1/decisions/{id}/answer` with [body]: `{"choice":0}`, `{"other":"…"}`,
@@ -391,8 +394,8 @@ class TowerClient(
         post(DecisionResponse.serializer(), DecisionsApi.unholdBody(why).toRequestBody(JSON), "decisions", id, "unhold").decision
 
     /** `POST /v1/decisions/{id}/merge-all`: the tower merges [prs] (keys, in order) of that merge card itself. `409 running`: one runs already. */
-    suspend fun mergeAll(id: String, prs: List<String>): MergeChain =
-        post(MergeChainResponse.serializer(), json(MergeAllRequest.serializer(), MergeAllRequest(prs)), "decisions", id, "merge-all").merge
+    suspend fun mergeAll(id: String, prs: List<String>, shownMs: Long? = null): MergeChain =
+        post(MergeChainResponse.serializer(), json(MergeAllRequest.serializer(), MergeAllRequest(prs, shownMs)), "decisions", id, "merge-all").merge
 
     /** `POST /v1/merges/{id}/stop`: nothing more of that chain is merged. */
     suspend fun stopMerges(id: String): MergeChain =
