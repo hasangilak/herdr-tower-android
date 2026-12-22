@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -187,6 +188,8 @@ fun OpenQueue(
                         // A lost connection is a line at the top; only what the user has to do something about stands here.
                         if (LinkModel.connectionNotice(link)?.action == NoticeAction.Repair || rememberLocalNetwork { }.needed) ConnectionNotice(link, session, onRepair)
                         val last = held.lastOrNull()
+                        val undo = remember { UndoStood() }
+                        if (last != null) SideEffect { undo.of = last.decision.id }
                         // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
                         val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
                         // On its side a small phone (or any with large letters) has room for that line or for a question of two lines, not for both:
@@ -202,14 +205,14 @@ fun OpenQueue(
                         val went: @Composable () -> Unit = {
                             if (says && asked != null) AskedLine(asked, done!!) { picked = asked.id }
                             else if (says && done != null) {
-                                SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host) { picked = it }
+                                SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host, undo, tight) { picked = it }
                                 DisposableEffect(Unit) {
                                     saidAbove = true
                                     onDispose { saidAbove = false }
                                 }
                             }
                         }
-                        val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, asked?.news?.answeredMs)
+                        val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, asked?.takeIf { it.news != null || it.unheard }?.again?.atMs)
                         val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
                         // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does.
                         val risky = LocalDensity.current.fontScale > 1.3f && focus?.let { FaceModel.warning(it, LocalImpact.current) } != null
@@ -317,6 +320,8 @@ fun SpaceCards(
     val place = remember(space) { Place() }
     val gone = place.now(session, waiting, focus, picked)
     val last = held.lastOrNull { it.decision.space == space }
+    val undo = remember(space) { UndoStood() }
+    if (last != null) SideEffect { undo.of = last.decision.id }
     if (gone != null || focus != null || last != null) Box(Modifier.fillMaxWidth().keeping(place, last)) {
         if (gone != null) Receipt(gone, session, host)
         else if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room).onSizeChanged { place.high = it.height }, showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
@@ -338,7 +343,7 @@ fun SpaceCards(
     } else if (done?.asked == true && rest.any { it.id == done.decision.id }) AskedLine(rest.first { it.id == done.decision.id }, done) {
         picked = done.decision.id
         onTop()
-    } else if (sent) SentLine(done!!, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host) {
+    } else if (sent) SentLine(done!!, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host, undo) {
         picked = it
         onTop()
     }

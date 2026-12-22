@@ -1020,7 +1020,6 @@ class TowerSession(
     /** The main queue's decisions on hold (a muted space's left out, as its decisions are), newest hold first: shown under On hold only. */
     val onHold: StateFlow<List<Decision>> = _onHold.asStateFlow()
 
-    /** What the tower sent: its queue, and what is on hold apart from it. */
     private val _over = MutableStateFlow<List<Decision>>(emptyList())
     /** What closed in the last minute, as the tower says it. Set before the list without them is. */
     val over: StateFlow<List<Decision>> = _over.asStateFlow()
@@ -1040,6 +1039,7 @@ class TowerSession(
     /** [id] as the tower has it now, also where no list on the screen shows it: its space is muted, it is on hold. */
     fun stands(id: String): Decision? = queue.firstOrNull { it.id == id } ?: heldQueue.firstOrNull { it.id == id }
 
+    /** What the tower sent: its queue, and what is on hold apart from it. */
     private fun setDecisions(r: dev.herdertower.phone.api.DecisionsResponse) {
         r.over?.let { _over.value = it }
         val (open, held) = DecisionsApi.split(r)
@@ -1074,6 +1074,9 @@ class TowerSession(
      */
     private fun backAgain(d: Decision) {
         if (!d.open) return
+        // Another card may have been answered since: words of theirs that stand here as a question are used up all the same.
+        if (_heldAnswers.value.none { it.decision.id == d.id } && _answeredHere.value?.decision?.id != d.id)
+            typedAnswers[d.id]?.let { typed -> if (d.askedBack.any { it.words.trim() == typed.trim() }) typedAnswers.remove(d.id) }
         decisionHold[d.id]?.takeIf { it.state != DecisionsApi.SENDING && it.again != d.again }?.let { decisionHold.remove(d.id) }
         val a = _answeredHere.value?.takeIf { it.decision.id == d.id && it.over == null && it.again != d.again } ?: return
         // Words that were a question are used up, and the line of the answer says that they were one; those that didn't go in are there again to change.
@@ -1218,8 +1221,9 @@ class TowerSession(
             val back = (if (got.id.isBlank()) d else got).copy(hold = null)
             heldQueue = heldQueue.filterNot { it.id == d.id }
             queue = queue.filterNot { it.id == d.id } + back
-            // Let go from here: seen, so it doesn't notify on this phone.
+            // Let go from here: seen, so it doesn't notify on this phone; and what settles it next isn't this phone's doing any more.
             decisionNotices.seenBack(back)
+            doneHere -= d.id
             showDecisions()
             needsIn(d.space, +1)
             deriveMissions()

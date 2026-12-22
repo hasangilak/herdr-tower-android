@@ -63,6 +63,12 @@ object AnswerLineModel {
         else -> 0
     }
 
+    /**
+     * Since when the Undo of [a] is the one that stood on this line before: [stood] is the card whose answer had it
+     * last. 0 when that was another answer's: a second tap on that one's Undo must not take this one back too.
+     */
+    fun sameUndo(stood: String?, a: TowerSession.AnsweredHere): Long = if (stood == a.decision.id) a.atMs else 0
+
     fun held(h: TowerSession.HeldAnswer): String = (if (h.going) "Sending: " else "") + words(h.answer)
 
     fun done(a: TowerSession.AnsweredHere, went: DecisionModel.Went): String = when {
@@ -74,8 +80,18 @@ object AnswerLineModel {
         else -> "Answered: ${words(a.answer)}"
     }
 
+    /** What became of the question [a] on [d]. [large]: with very large letters only a few words fit beside "Open". */
+    fun asked(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere, large: Boolean = false): String = when {
+        d.news != null -> if (large) "Answer ready" else "Your question is answered"
+        d.unheard -> if (large) "Nobody got it" else "Your question reached nobody"
+        else -> done(a, DecisionModel.Went.Asked)
+    }
+
     /** "Your answer goes in when shop's turn ends". */
     fun waits(w: WaitingAnswer): String = "Your answer goes in when ${w.name.trim().ifEmpty { w.session }}'s turn ends"
+
+    /** The same where one line has room for it. */
+    fun waitsShort(w: WaitingAnswer): String = "Goes in after ${w.name.trim().ifEmpty { w.session }}'s turn"
 
     /** What it says, in quotes. */
     fun says(w: WaitingAnswer): String = "“${words(w.answer)}”"
@@ -116,12 +132,14 @@ fun WrongLine(d: dev.herdertower.phone.api.Decision, onOpen: () -> Unit) = Line(
     text = "An answer didn't go in", about = FaceModel.face(d).head,
 ) { LineButton("Open", d.id, "Open its card", onOpen) }
 
-/** What the user asked on a card that isn't open now ([d]): that it was taken for a question, then that its answer is there. */
+/** What the user asked on a card that isn't open now ([d]): that it was taken for a question, then that its answer is there, or that nobody got it. */
 @Composable
 fun AskedLine(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere, onOpen: () -> Unit) = Line(
-    lead = { Icon(if (d.news != null) Icons.Filled.Info else Icons.Filled.Check, null, Modifier.size(18.dp), tint = if (d.news != null) tc.live else tc.ok) },
-    // With very large letters only a few words fit beside "Open".
-    text = if (d.news != null) (if (LocalDensity.current.fontScale > 1.3f) "Answer ready" else "Your question is answered") else AnswerLineModel.done(a, DecisionModel.Went.Asked), about = if (d.news != null) FaceModel.face(d).head else "The answer comes on its card",
+    lead = {
+        val over = d.news != null || d.unheard
+        Icon(if (over) Icons.Filled.Info else Icons.Filled.Check, null, Modifier.size(18.dp), tint = if (d.news != null) tc.live else if (over) tc.text else tc.ok)
+    },
+    text = AnswerLineModel.asked(d, a, large = LocalDensity.current.fontScale > 1.3f), about = if (d.news != null || d.unheard) FaceModel.face(d).head else "The answer comes on its card",
 ) { LineButton("Open", d.id, "Open its card", onOpen) }
 
 /**
@@ -130,15 +148,18 @@ fun AskedLine(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHer
  * or it waits ([waits]) for its session's turn to end.
  */
 @Composable
-fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: TowerSession.RuleOffer?, session: TowerSession, waits: WaitingAnswer? = null, host: DecisionHost? = null, onBack: (String) -> Unit = {}) {
+fun SentLine(
+    a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: TowerSession.RuleOffer?, session: TowerSession, waits: WaitingAnswer? = null, host: DecisionHost? = null,
+    undo: UndoStood = UndoStood(), tight: Boolean = false, onBack: (String) -> Unit = {},
+) {
     val back = waits ?: if (went == DecisionModel.Went.Reading) WaitingAnswer(decision = a.decision.id, answer = a.answer, atMs = a.atMs) else null
     if (back != null && host != null && a.over == null) {
         val large = LocalDensity.current.fontScale > 1.3f
         return Line(
             lead = { if (waits == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live) else WaitsIcon() },
             text = if (waits == null) AnswerLineModel.done(a, went) else (if (large) "Goes in later: " else "") + a.answer.trim().replace(Regex("\\s+"), " "),
-            about = if (waits == null) FaceModel.face(a.decision).head else AnswerLineModel.waits(waits), aboutLines = 2,
-        ) { UndoWaiting(back, host, onBack, since = a.atMs) }
+            about = if (waits == null) FaceModel.face(a.decision).head else if (tight) AnswerLineModel.waitsShort(waits) else AnswerLineModel.waits(waits), aboutLines = if (tight) 1 else 2,
+        ) { UndoWaiting(back, host, onBack, since = AnswerLineModel.sameUndo(undo.of, a)) }
     }
     var asking by remember(a.decision.id) { mutableStateOf(false) }
     Line(
@@ -168,6 +189,9 @@ fun WaitsRow(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit) = R
     UndoWaiting(w, host, onBack)
 }
 
+/** Whose answer had its Undo above the card last, while it was held here. */
+class UndoStood { var of: String? = null }
+
 /** So long after an answer was sent, its Undo is still the one that stood there before. */
 private const val SAME_UNDO_MS = 1_500L
 
@@ -189,8 +213,8 @@ private fun LineButton(label: String, of: String, name: String = label, onClick:
 /**
  * It can take another one's place by itself (another row's, a reply's of the
  * tower's), so a tap counts only for the one that stood there. [since]: above
- * the card, when its answer was sent. Just before that the same answer's Undo
- * stood there already, so a tap in that moment means this one.
+ * the card, when its answer was sent, if its own Undo stood there just before:
+ * a tap in that moment means this one. 0: something else did.
  */
 @Composable
 private fun UndoWaiting(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit, since: Long = 0) {

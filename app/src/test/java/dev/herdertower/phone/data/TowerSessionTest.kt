@@ -981,7 +981,7 @@ class TowerSessionTest {
                 r.url.encodedPath == "/v1/decisions" && r.method == "GET" ->
                     json("""{"count":3,"decisions":[${decision("d1")},${decision("d2")},${decision("d3")}],"over":[{"id":"d0","state":"answered","by":"mac","answer":"Tabs","closed_ms":7}]}""")
                 r.url.encodedPath == "/v1/decisions/d1" && r.method == "DELETE" -> json("""{"dismissed":"d1","state":"dismissed"}""")
-                r.url.encodedPath == "/v1/decisions/d2/hold" -> json("""{"decision":${decision("d2")}}""")
+                r.url.encodedPath == "/v1/decisions/d2/hold" || r.url.encodedPath == "/v1/decisions/d2/unhold" -> json("""{"decision":${decision("d2")}}""")
                 else -> null
             }
         }
@@ -995,6 +995,8 @@ class TowerSessionTest {
         s.holdDecision(d2, null).getOrThrow()
         assertEquals(listOf(true, true, false), listOf(d1, d2, d3).map(s::overHere))
         assertTrue("it is on hold now", s.stands("d2")?.held == true)
+        s.unholdDecision(d2).getOrThrow()
+        assertFalse("let go again: what settles it next is said", s.overHere(d2))
     }
 
     /** A space's page reads its own list, and that is older than an answer until it is read anew. */
@@ -1044,6 +1046,39 @@ class TowerSessionTest {
         assertFalse("settled elsewhere from now on, it says so", s.overHere(s.decisions.value.first()))
         assertNull("the words are used up", s.typedAnswers["d1"])
         assertFalse(s.taken("d1"))
+    }
+
+    /** The words turn out to be a question after another card was answered: the field on their card is empty all the same. */
+    @Test fun askedWordsAreUsedUpAlsoWhenAnotherCardWasAnsweredSince() = runBlocking {
+        val asked = java.util.concurrent.atomic.AtomicBoolean()
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(cards(if (asked.get()) askedBack("d1") else decision("d1"), decision("d2")))
+                "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answering","reading":true}""")
+                "/v1/decisions/d2/answer" -> json("""{"id":"d2","state":"answered"}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        val (d1, d2) = s.decisions.value
+        s.typedAnswers["d1"] = "is it tested?"
+        s.answerDecisionOther(d1, "is it tested?", 900).getOrThrow()
+        s.answerDecision(d2, 0, 900).getOrThrow()
+        assertEquals("the last answer is the other card's", "d2", s.answeredHere.value!!.decision.id)
+        assertEquals("still read", "is it tested?", s.typedAnswers["d1"])
+        asked.set(true)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "the card with its question") { s.decisions.value.any { it.askedBack.isNotEmpty() } }
+        assertNull("the words are used up", s.typedAnswers["d1"])
+        // The same words typed anew and not sent yet are kept: they can be taken back.
+        s.answerSoon(s.decisions.value.first { it.id == "d1" }, null, "is it tested?", undoMs = 60_000)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        delay(200)
+        assertEquals("is it tested?", s.typedAnswers["d1"])
+        s.takeBack()
+        Unit
     }
 
     @Test fun aQuestionThatIsBackBeforeTheReplyIsOpen() = runBlocking {
