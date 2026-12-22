@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -36,7 +37,8 @@ import androidx.compose.ui.window.DialogProperties
  * A dialog to type in. It looks like the others, but it stands in the room the
  * keyboard leaves and its buttons are always in view: what doesn't fit (very
  * large letters on a small phone) scrolls above them. The system's own dialog
- * is pushed up as a whole, with Send behind the keyboard.
+ * is pushed up as a whole, with Send behind the keyboard. TalkBack says its
+ * title when it opens, as it says "Dialog" for the system's.
  */
 @Composable
 fun WordsDialog(title: String, onClose: () -> Unit, confirm: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -48,7 +50,7 @@ fun WordsDialog(title: String, onClose: () -> Unit, confirm: @Composable () -> U
             contentAlignment = Alignment.Center,
         ) {
             val edge = if (maxHeight < 360.dp) 16.dp else 24.dp
-            Surface(Modifier.widthIn(min = 280.dp, max = 560.dp).pointerInput(Unit) { detectTapGestures { } }, shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor, tonalElevation = AlertDialogDefaults.TonalElevation) {
+            Surface(Modifier.widthIn(min = 280.dp, max = 560.dp).semantics { paneTitle = title }.pointerInput(Unit) { detectTapGestures { } }, shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor, tonalElevation = AlertDialogDefaults.TonalElevation) {
                 Column(Modifier.padding(start = edge, end = edge, top = edge, bottom = edge - 8.dp)) {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                         Text(title, Modifier.padding(bottom = 16.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = AlertDialogDefaults.titleContentColor)
