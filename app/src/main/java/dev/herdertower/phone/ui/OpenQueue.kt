@@ -189,7 +189,7 @@ fun OpenQueue(
                         if (LinkModel.connectionNotice(link)?.action == NoticeAction.Repair || rememberLocalNetwork { }.needed) ConnectionNotice(link, session, onRepair)
                         val last = held.lastOrNull()
                         val undo = remember { UndoStood() }
-                        if (last != null) SideEffect { undo.of = last.decision.id }
+                        if (last != null) SideEffect { undo.stands(last) }
                         // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
                         val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
                         // On its side a small phone (or any with large letters) has room for that line or for a question of two lines, not for both:
@@ -321,7 +321,7 @@ fun SpaceCards(
     val gone = place.now(session, waiting, focus, picked)
     val last = held.lastOrNull { it.decision.space == space }
     val undo = remember(space) { UndoStood() }
-    if (last != null) SideEffect { undo.of = last.decision.id }
+    if (last != null) SideEffect { undo.stands(last) }
     if (gone != null || focus != null || last != null) Box(Modifier.fillMaxWidth().keeping(place, last)) {
         if (gone != null) Receipt(gone, session, host)
         else if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room).onSizeChanged { place.high = it.height }, showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
