@@ -131,7 +131,7 @@ fun OpenCard(
     var asked by remember(d.id) { mutableIntStateOf(0) }
     BoxWithConstraints(modifier) {
         // On its side the phone has width and no height: the words left, the answers right, both always in view.
-        val sideways = maxWidth > 560.dp && room < 360.dp
+        val sideways = maxWidth > 480.dp && room < 360.dp
         val most = with(LocalDensity.current) { FaceModel.answersMost(maxHeight.value - warned.toDp().value, room.value, asked.toDp().value, big) }.dp
         val frame = Modifier.fillMaxWidth().clip(shape).background(tc.card.copy(alpha = (tc.card.alpha * 1.7f).coerceAtMost(1f)))
             .border(1.5.dp, tc.decisionInk.copy(alpha = 0.55f), shape)
@@ -203,7 +203,8 @@ fun OpenCard(
             Box(place) {
                 says(Modifier)
                 if (words.canScrollForward) Text(
-                    "More to read ↓", Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp)).background(tc.screen).padding(horizontal = 10.dp, vertical = 4.dp),
+                    // Short where there is little room: it must not lie on the question itself.
+                    if (short || big) "More ↓" else "More to read ↓", Modifier.semantics { contentDescription = "More to read" }.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp)).background(tc.screen).padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium, color = tc.screenText,
                 )
             }

@@ -168,6 +168,9 @@ fun OpenQueue(
                         val last = held.lastOrNull()
                         // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
                         val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
+                        // On its side with large letters there is room for that line or for the question, not for both:
+                        // the next card's answers wait until Undo is gone, and what went in is not said again.
+                        val tiny = view < 200.dp && LocalDensity.current.fontScale > 1.3f
                         if (!tight || last == null) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f))
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
@@ -175,10 +178,10 @@ fun OpenQueue(
                                 picked = it.decision.id
                                 if (it.typed) host.words = it.decision
                             }
-                        } else if (done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+                        } else if (!tiny && done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
                         if (focus != null) key(focus.id) {
-                            OpenCard(focus, now, host, onQuestion, onSession, room = view, modifier = Modifier.weight(1f, fill = false), answers = !typing || view > 300.dp)
+                            OpenCard(focus, now, host, onQuestion, onSession, room = view, modifier = Modifier.weight(1f, fill = false), answers = (!typing || view > 300.dp) && !(tiny && last != null))
                         } else {
                             Text(
                                 if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
