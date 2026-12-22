@@ -49,4 +49,16 @@ class LinkModelTest {
         assertEquals("connected, and the queue still not read", "Waiting for the tower. As of 02:10", line(Link.Live(false)))
         assertEquals("This phone has to be paired again. As of 02:10", line(Link.Revoked("gone")))
     }
+
+    /** Answers are taken only from a queue of now ([dev.herdertower.phone.data.TowerSession.current]), and only an old one has the line: they never stand there together. */
+    @Test fun theLineStandsOnlyWhileNothingCanBeAnswered() {
+        val links = listOf(
+            Link.Idle, Link.Connecting(0), Link.Connecting(1, "No answer."), Link.Live(false), Link.Live(false, resuming = true), Link.Retrying(5, "No answer.", 2),
+            Link.Offline("No answer.", 5), Link.Revoked("gone"), Link.CertificateChanged("other"),
+        )
+        for (l in links) {
+            assertNull("$l", LinkModel.line(l, 5, current = true))
+            assertTrue("$l", LinkModel.line(l, 5, current = false) != null)
+        }
+    }
 }
