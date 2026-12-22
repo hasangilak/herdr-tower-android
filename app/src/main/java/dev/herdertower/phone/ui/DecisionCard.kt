@@ -467,6 +467,12 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     /** False, with why, while the queue on screen is an old one: nothing is answered from it. */
     private fun canAnswer(): Boolean = session.current().also { if (!it) snack(DecisionModel.OLD) }
 
+    /** False, with why, when the card of [d] asks something else by now: what goes by its id alone would meet a question nobody has read. */
+    private fun stillAsks(d: Decision, not: String): Boolean {
+        val now = session.decisions.value.firstOrNull { it.id == d.id } ?: return true
+        return (!SteadyModel.asksAnew(d, now) && SteadyModel.news(d, now) != SteadyModel.News.Changed).also { if (!it) snack("$not: this has changed meanwhile. Look again.") }
+    }
+
     fun mergeAllTapped(d: Decision, list: List<DecisionPr>) {
         if (!canAnswer()) return
         if (chainOn.value) confirmingAll = d to list else mergeAll(list)
@@ -543,7 +549,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     /** On hold, with the user's words: off the queue and every count until it changes. */
     fun hold(d: Decision, reason: String) {
-        if (!canAnswer()) return
+        if (!canAnswer() || !stillAsks(d, "Not put on hold")) return
         scope.launch {
             session.holdDecision(d, reason)
                 .onSuccess { snack("On hold: it's off your queue until it changes.") }
@@ -619,7 +625,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     /** The user's own words; whether they went on their way (else the field keeps them). */
     fun sendWords(d: Decision, text: String, shownMs: Long): Boolean {
-        if (!canAnswer()) return false
+        if (!canAnswer() || !stillAsks(d, "Not sent")) return false
         sent = null
         if (undoMs > 0) {
             feel(Feel.Taken)
@@ -665,7 +671,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     }
 
     fun dismiss(d: Decision) {
-        if (!canAnswer()) return
+        if (!canAnswer() || !stillAsks(d, "Not dismissed")) return
         scope.launch { session.dismissDecision(d).onSuccess { snack("Dismissed.") }.onFailure { snack(TowerSession.describe(it)) } }
     }
 

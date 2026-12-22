@@ -51,6 +51,46 @@ class SteadyModelTest {
 
     private val stillFor = STILL_MS + 1
 
+    private fun words(seen: Decision, now: Decision, answer: String = "Green 1") {
+        val c = open(seen, now)
+        assertEquals(SteadyModel.News.Words, c.news)
+        assertTrue(c.takes(answer))
+        assertTrue("an answer within its Undo goes in", DecisionsApi.sameQuestion(seen, now))
+    }
+
+    /** A command gets a line of its own, and its title goes before the command (the tower's `view`). */
+    @Test fun aCommandWithALineOfItsOwnIsStillTheSame() {
+        val seen = card.copy(kind = "permission", title = "Allow: Sort the shelf labels", titleFull = "Allow: Sort the shelf labels", asked = "", detail = "$ sort labels.txt", summary = "")
+        val now = seen.copy(title = "Sorts the labels by name", detail = "Allow: Sort the shelf labels\n\n$ sort labels.txt", summary = "It changes no file.")
+        words(seen, now)
+        assertEquals("another command under the same title", SteadyModel.News.Changed, open(seen, now.copy(detail = "Allow: Sort the shelf labels\n\n$ rm labels.txt")).news)
+        assertEquals("nor one that only starts like it", SteadyModel.News.Changed, open(seen, now.copy(detail = "Allow: Sort the shelf labels\n\n$ sort labels.txt && rm labels.txt")).news)
+    }
+
+    /** More than 110 characters: the tower cuts it, and what it cut off goes before the text. */
+    @Test fun aLongQuestionIsStillTheSame() {
+        val whole = "Should the summer prices go on the shelf labels tonight, or do we wait until the new card reader has been tried in both shops for a week?"
+        val cut = "Should the summer prices go on the shelf labels tonight, or do we wait until the new card reader has been…"
+        val seen = card.copy(title = cut, titleFull = whole, asked = "", detail = "…tried in both shops for a week?\n\nBoth are ready.", summary = "")
+        val now = seen.copy(title = "Summer prices tonight, or after the card reader's week?", detail = "$whole\n\nBoth are ready.", summary = "Both are ready.")
+        words(seen, now)
+        words(seen.copy(detail = "…tried in both shops for a week?"), now.copy(detail = whole))
+        assertEquals("another text", SteadyModel.News.Changed, open(seen, now.copy(detail = "$whole\n\nOnly one is ready.")).news)
+        // Cut after a sentence of its own there is no "…"; a colon there is left out.
+        for ((head, rest) in listOf("The summer prices are ready for both shops." to "Should they go on the shelf labels tonight, or do we wait until the new card reader has been tried?",
+            "These are the summer prices for both of the shops" to "should they go on the shelf labels tonight, or do we wait until the new card reader has been tried?")) {
+            val all = if (head.endsWith(".")) "$head $rest" else "$head: $rest"
+            val first = seen.copy(title = head, titleFull = all, detail = "$rest\n\nBoth are ready.")
+            words(first, first.copy(title = "Summer prices tonight?", detail = "$all\n\nBoth are ready."))
+        }
+    }
+
+    /** The text begins with the question itself: only what the tower put before it is left out. */
+    @Test fun aTextThatBeginsWithTheQuestionIsStillTheSame() {
+        val seen = card.copy(title = "Which green?", titleFull = "Which green?", asked = "", detail = "Which green?\n\nThe shelf is by the window.", summary = "")
+        words(seen, seen.copy(title = "The shelf's green", asked = "Which green?", detail = "Which green?\n\nWhich green?\n\nThe shelf is by the window."))
+    }
+
     /** What a tower sends when its words for a question come (herdr-tower #50): another title, and the question before the rest of the text. */
     @Test fun aQuestionInTheTowersWordsIsStillTheSame() {
         val asks = "Should I build (d) and (c), or only (b)?"
