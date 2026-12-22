@@ -303,6 +303,7 @@ fun MergeSheet(
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
+    CoversCards()
     val snack = LocalSnack.current
     var step by remember(pr.id) { mutableStateOf<MergeStep>(MergeStep.Looking()) }
     // "Resolve conflicts": its session asked (or being asked); the tower's line, or why it couldn't be.

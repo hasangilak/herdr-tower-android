@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -516,7 +517,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     private fun strayTap(d: Decision): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
-        return listOf(null, d.id).any { id -> came[id]?.let { now - it < DecisionModel.TOOK_PLACE_MS } == true }
+        return now - uncoveredAt < DecisionModel.TOOK_PLACE_MS || listOf(null, d.id).any { id -> came[id]?.let { now - it < DecisionModel.TOOK_PLACE_MS } == true }
     }
 
     /** The merge card whose "Ask for a change" is being typed. */
@@ -636,6 +637,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     @Composable
     fun Dialogs() {
         words?.let { d ->
+            CoversCards()
             // Taken back, or refused: the words are there again.
             var text by remember(d.id) { mutableStateOf(session.typedAnswers[d.id].orEmpty()) }
             AlertDialog(
@@ -666,6 +668,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             )
         }
         confirmingAll?.let { (d, list) ->
+            CoversCards()
             // More PRs than fit: nothing merges before the last one was in view.
             val all = rememberScrollState()
             var seenAt by remember(d.id, list) { mutableStateOf<Long?>(null) }
@@ -698,6 +701,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             )
         }
         asking?.let { d ->
+            CoversCards()
             var text by remember(d.id) { mutableStateOf("") }
             var going by remember(d.id) { mutableStateOf(false) }
             // Which PR, when the card has several; null: all of them.
@@ -725,6 +729,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             )
         }
         holding?.let { d ->
+            CoversCards()
             var reason by remember(d.id) { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { holding = null },
@@ -746,6 +751,15 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             )
         }
     }
+}
+
+/** When a menu or a dialog over the cards last closed. */
+private var uncoveredAt = -DecisionModel.TOOK_PLACE_MS
+
+/** Goes into every menu and dialog that can lie over a card: once it closes, a second tap meant for its button doesn't answer the card under it. */
+@Composable
+internal fun CoversCards() {
+    DisposableEffect(Unit) { onDispose { uncoveredAt = android.os.SystemClock.uptimeMillis() } }
 }
 
 @Composable
@@ -804,6 +818,7 @@ fun DecisionCard(
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.MoreVert, null, Modifier.size(20.dp), tint = tc.muted) }
                     DropdownMenu(menu, { menu = false }) {
+                        CoversCards()
                         d.sessions.forEach { s ->
                             DropdownMenuItem(text = { Text("Open ${s.label}") }, onClick = { menu = false; onSession(s.address) })
                         }
@@ -1209,18 +1224,19 @@ fun RuleOffers(session: TowerSession, space: String? = null, modifier: Modifier 
     val snack = LocalSnack.current
     val shown = offers.filter { space == null || it.space == space }.takeLast(2)
     if (shown.isEmpty()) return
+    // An offer comes up about where the answer was tapped, or where the offer before it was: a second tap meant for that does nothing here.
+    val cameUp = remember(shown.map { it.id }) { android.os.SystemClock.uptimeMillis() }
+    fun stray() = android.os.SystemClock.uptimeMillis() - cameUp < DecisionModel.TOOK_PLACE_MS
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEach { o ->
             var sending by remember(o.id) { mutableStateOf(false) }
-            // It comes up about where the answer was tapped: a second tap meant for that makes no rule.
-            val cameUp = remember(o.id) { android.os.SystemClock.uptimeMillis() }
             Card {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Make it a rule?", style = MaterialTheme.typography.labelLarge, color = tc.faint)
                     Text(o.text.removePrefix("Make this a rule: ").replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium, color = tc.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PillButton(if (sending) "Sending…" else "Make it a rule", primary = true, enabled = !sending) {
-                            if (android.os.SystemClock.uptimeMillis() - cameUp < DecisionModel.TOOK_PLACE_MS) return@PillButton
+                            if (stray()) return@PillButton
                             sending = true
                             scope.launch {
                                 session.makeRule(o)
@@ -1229,7 +1245,7 @@ fun RuleOffers(session: TowerSession, space: String? = null, modifier: Modifier 
                                 sending = false
                             }
                         }
-                        PillButton("Not now") { session.dropRule(o) }
+                        PillButton("Not now") { if (!stray()) session.dropRule(o) }
                     }
                 }
             }

@@ -97,6 +97,7 @@ fun rememberLinkSays(session: TowerSession, onRepair: () -> Unit): LinkSays? {
         if (session.voiceOn.value) dev.herdertower.phone.voice.VoiceService.start(context)
     }
     if (open) {
+        CoversCards()
         val search by session.search.collectAsStateWithLifecycle()
         AlertDialog(
             onDismissRequest = { open = false },
