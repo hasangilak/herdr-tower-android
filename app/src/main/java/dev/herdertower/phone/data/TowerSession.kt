@@ -1056,6 +1056,9 @@ class TowerSession(
         _onHold.value = heldQueue.filterNot { it.muted }
     }
 
+    /** A list read a while ago, with this phone's marks of now: a card answered since then doesn't come back until the list is read anew. */
+    fun marked(list: List<Decision>): List<Decision> = held(list)
+
     /** [list] as this phone shows it: an answer on its way says so, one that went in isn't offered again, a failed one says why. */
     private fun held(list: List<Decision>): List<Decision> {
         val now = System.currentTimeMillis()

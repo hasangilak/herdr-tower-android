@@ -994,6 +994,24 @@ class TowerSessionTest {
         assertTrue("it is on hold now", s.stands("d2")?.held == true)
     }
 
+    /** A space's page reads its own list, and that is older than an answer until it is read anew. */
+    @Test fun anAnsweredCardDoesNotComeBackFromAnOlderList() = runBlocking {
+        extra = { r ->
+            when {
+                r.url.encodedPath == "/v1/decisions" -> json("""{"count":2,"decisions":[${decision("d1")},${decision("d2")}]}""")
+                r.url.encodedPath == "/v1/decisions/d1/answer" -> json("""{"id":"d1","state":"answered"}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        val older = s.decisions.value
+        assertEquals(listOf("d1", "d2"), s.marked(older).filter { it.live }.map { it.id })
+        s.answerDecision(older[0], 0, 900).getOrThrow()
+        assertEquals(listOf("d2"), s.marked(older).filter { it.live }.map { it.id })
+    }
+
     /** The queue without the card can come before the reply does: whose doing it is counts from the tap. */
     @Test fun whatIsDoneHereIsKnownBeforeTheReply() = runBlocking {
         val go = java.util.concurrent.CountDownLatch(1)
