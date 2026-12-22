@@ -1201,14 +1201,23 @@ class TowerSession(
         }
     }
 
+    /** [label], as a notification offered it, for [d] as it is now: only if that is still one of its answers, and none that needs a look first. */
+    private suspend fun answerSeen(d: Decision, label: String): Result<Unit> {
+        if (!d.live) return Result.failure(DecisionOver(DecisionsApi.closedWords(d.state)))
+        val i = DecisionsApi.optionNamed(d, label)
+        if (i == null || DecisionsApi.needsLook(d)) return Result.failure(IllegalStateException("the question changed. Open it to answer."))
+        return answerDecision(d, i)
+    }
+
     /** An answer tapped on a decision's notification (the app may not be on screen, or even running). */
     suspend fun answerFromNotice(id: String, index: Int, label: String) {
-        val d = _decisions.value.firstOrNull { it.id == id }
-        val result = when {
-            d != null -> answerDecision(d, d.options.indexOfFirst { it.label.take(40) == label }.takeIf { it >= 0 } ?: index)
-            // The process was started for this tap: no queue yet. The tower's own ids answer by index; one made here by its label.
-            DecisionsApi.legacyQuestionId(id) != null -> answerDecision(Decision(id = id, options = List(index + 1) { dev.herdertower.phone.api.DecisionOption(label) }), index)
-            else -> sendDecision(id) { it.answerDecision(id, DecisionsApi.choiceBody(index)) }
+        val here = _decisions.value.firstOrNull { it.id == id }
+        val result = if (here == null && DecisionsApi.legacyQuestionId(id) != null) {
+            // The process was started for this tap, and the decision was made here from a question: answered by its label.
+            answerDecision(Decision(id = id, options = List(index + 1) { dev.herdertower.phone.api.DecisionOption(label) }), index)
+        } else {
+            // No queue yet: the decision as it is now, not as the notification had it.
+            (if (here != null) Result.success(here) else act { it.decision(id) }).fold({ answerSeen(it, label) }, { Result.failure(it) })
         }
         // Over already (answered elsewhere): nothing left to say on it.
         result.onSuccess { decisionNotices.answered(id) }.onFailure { if (it is DecisionOver) decisionNotices.answered(id) else noticeFailed(id, describe(it)) }

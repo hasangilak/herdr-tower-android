@@ -264,6 +264,50 @@ object DecisionsApi {
     /** Whether its answers can be sent from the app: a `blocked` one is answered in the session itself, a kind the app doesn't know isn't answered from here. */
     fun answerable(d: Decision): Boolean = d.kind in ANSWERED_HERE
 
+    /**
+     * Whether answering [d] can merge, deploy, delete, or do something else
+     * that isn't taken back: that is answered from its card, never from a
+     * notification that says a line of it. Read from every word the card
+     * has, as the tower does for what it never decides itself (its
+     * `always_yours`, whose words these are, and merges): `/v1` doesn't say
+     * it. A word too many costs a tap; one too few could cost more.
+     */
+    fun needsLook(d: Decision): Boolean =
+        d.kind == "merge" || d.scores?.high == true ||
+            sequenceOf(d.title, d.titleFull, d.why, d.summary, d.detail, d.full, d.scores?.riskWhy, d.scores?.floorWhy)
+                .plus(d.options.asSequence().flatMap { sequenceOf(it.label, it.why) })
+                .filterNotNull().any(::saysSo)
+
+    private fun saysSo(text: String): Boolean = text.lowercase().split(NOT_A_WORD).any { w ->
+        w in LOOK_WORDS || LOOK_STEMS.any { w.startsWith(it) && w.length - it.length <= 5 }
+    }
+
+    private val NOT_A_WORD = Regex("""[^\p{L}\p{N}]+""")
+    private val LOOK_WORDS = setOf(
+        "prod", "production", "key", "keys", "pay", "pays", "paid", "paying", "payment", "payments", "buy", "buying", "spend", "spends", "spending",
+        "drop", "drops", "dropped", "dropping", "wipe", "wipes", "wiped", "wiping", "rm", "rmdir", "unlink", "discard", "discards", "force", "forced", "reset", "resets", "rebase",
+        "ship", "ships", "shipped", "shipping", "live", "main", "master", "env", "apikey", "creds", "passwd", "sudo", "kill", "kills", "pkill", "killall",
+    )
+    /** Words by how they begin: "deploys", "deleting", "merged". */
+    private val LOOK_STEMS = listOf(
+        "merg", "deploy", "redeploy", "releas", "publish", "promot", "delet", "remov", "destroy", "truncat", "overwrit", "eras", "purg", "uninstall", "revok",
+        "secret", "token", "password", "credential", "money", "billing", "invoic", "pric", "charg", "refund", "purchas", "migrat", "rollout", "rollback", "push",
+        "lösch", "veröffentlich",
+    )
+
+    /**
+     * The option of [d] that a notification's answer [label] is. By its
+     * words, never by its place: the answers can have changed while the
+     * notification was showing. A notification from before this version has
+     * the first 40 characters only: good when just one answer begins so.
+     */
+    fun optionNamed(d: Decision, label: String): Int? {
+        d.options.indexOfFirst { it.label == label }.takeIf { it >= 0 }?.let { return it }
+        if (label.length != OLD_LABEL) return null
+        return d.options.indices.singleOrNull { d.options[it].label.take(OLD_LABEL) == label }
+    }
+    private const val OLD_LABEL = 40
+
     /** The main queue: what is shown and counted (a muted space's decisions are in its own view only, one on hold under On hold only). */
     fun main(list: List<Decision>): List<Decision> = list.filterNot { it.muted || it.held }
 

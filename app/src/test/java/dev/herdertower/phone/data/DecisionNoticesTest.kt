@@ -191,6 +191,66 @@ class DecisionNoticesTest {
         assertEquals(emptyList<Pair<Int, String>>(), DecisionNotices.actions(merge))
         assertEquals("Production data · 3 sessions wait", DecisionNotices.line(Decision(why = "Production data", waiting = 3)))
         assertEquals("Nothing is blocked", DecisionNotices.line(Decision()))
+        assertEquals("It deploys or releases", DecisionNotices.line(Decision(why = "it deploys or releases")))
+    }
+
+    /** What merges, deploys or deletes is answered from its card, wherever the card says it does. */
+    @Test fun whatNeedsALookHasNoAnswersOnItsNotification() {
+        fun q(title: String, vararg options: String, kind: String = "question") = Decision(id = "d", kind = kind, title = title, options = options.map { DecisionOption(it) })
+        val look = listOf(
+            q("Put the new shelf map on production now?", "Yes", "Not yet"),
+            q("The checks pass. Go ahead?", "Merge #12 into dev", "Wait", kind = "choice"),
+            q("Which one first?", "Deploy the map", "Write the guide"),
+            q("Allow this?", "Allow once", "No", kind = "permission").copy(detail = "rm -rf build/old-labels"),
+            q("Allow this?", "Allow once", "No", kind = "permission").copy(summary = "Clears out last year's labels.", full = "rm -rf labels/2025"),
+            q("Tidy up the old labels?", "Yes", "No").copy(why = "it deletes or overwrites"),
+            q("Go on?", "Yes", "No").copy(titleFull = "Go on, and then publish the price list?"),
+            q("Take the bigger printer?", "Yes", "No").copy(options = listOf(DecisionOption("Yes", why = "It is charged by the month"), DecisionOption("No"))),
+            q("Which printer?", "Small", "Big").copy(scores = dev.herdertower.phone.api.Scores(risk = "high")),
+            q("Alte Etiketten löschen?", "Ja", "Nein"),
+        )
+        for (d in look) assertEquals(d.toString(), emptyList<Pair<Int, String>>(), DecisionNotices.actions(d))
+        val fine = listOf(
+            q("Which colour for the shelf labels?", "Green", "Blue"),
+            q("Should the map open on the first shelf or the last one seen?", "The first", "The last one seen", kind = "choice"),
+            q("Allow this?", "Allow once", "No", kind = "permission").copy(detail = "npm test"),
+            q("Which printer?", "Small", "Big").copy(scores = dev.herdertower.phone.api.Scores(risk = "medium", riskWhy = "it can be changed later")),
+        )
+        for (d in fine) assertEquals(d.toString(), 2, DecisionNotices.actions(d).size)
+    }
+
+    /** The question once, what it's about, then why it waits. */
+    @Test fun aNotificationSaysTheQuestionOnceAndWhatItIsAbout() {
+        val long = Decision(id = "d", kind = "question", title = "Should the map open on the first shelf or the last one seen?", why = "design", waiting = 1, summary = "People come back to the map several times a visit.")
+        assertEquals("People come back to the map several times a visit.", DecisionNotices.brief(long))
+        assertEquals("Needs your answer", DecisionNotices.bigTitle(long))
+        assertEquals("${long.title}\n${long.summary}\nDesign · 1 session waits", DecisionNotices.bigText(long))
+        // A command: what it does, and the command itself.
+        val bash = Decision(id = "d", kind = "permission", title = "Allow this?", detail = "npm test\nnpm run lint")
+        assertEquals("npm test", DecisionNotices.brief(bash))
+        assertEquals("Allow this?", DecisionNotices.bigTitle(bash))
+        assertEquals("Runs the tests.\nnpm test\nnpm run lint\nNothing is blocked", DecisionNotices.bigText(bash.copy(summary = "Runs the tests.")))
+        assertTrue(DecisionNotices.bigText(bash, "Couldn't answer: the question changed.").startsWith("Couldn't answer: the question changed.\n"))
+        // Neither: as before.
+        assertEquals("Design · 1 session waits", DecisionNotices.brief(long.copy(summary = "")))
+        // The tower's summary comes a moment after the card: the notification is replaced.
+        assertFalse(DecisionNotices.face(long) == DecisionNotices.face(long.copy(summary = "")))
+    }
+
+    /** An answer is found by its words: another one in its place is never sent for it. */
+    @Test fun anAnswerIsFoundByItsWords() {
+        fun d(vararg labels: String) = Decision(id = "d", options = labels.map { DecisionOption(it) })
+        val find = { d: Decision, l: String -> dev.herdertower.phone.api.DecisionsApi.optionNamed(d, l) }
+        assertEquals(1, find(d("Blue", "Green"), "Green"))
+        assertEquals(null, find(d("Blue", "Red"), "Green"))
+        // Two that begin alike: told apart by all their words, and by a shorter label from an older version not at all.
+        val a = "Keep the map as a page of its own behind a switch"
+        val b = "Keep the map as a page of its own behind a menu"
+        assertEquals(1, find(d(a, b), b))
+        assertEquals(null, find(d(a, b), a.take(40)))
+        assertEquals(0, find(d(a, "No"), a.take(40)))
+        val x = DecisionNotices.actions(d(a, "No")).first().second
+        assertEquals("Keep the map as a page of its own behind…", x)
     }
 
     /** Rule 5: a decision back from hold notifies once, as a new one, with why; one on hold never does. */

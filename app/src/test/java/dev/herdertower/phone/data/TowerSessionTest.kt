@@ -968,6 +968,38 @@ class TowerSessionTest {
         assertTrue(calls.none { it.contains("legacy-m") })
     }
 
+    /** The answers changed while the notification was showing: the one tapped is sent, wherever it is now, or nothing is. */
+    @Test fun anAnswerFromANotificationIsTheOneThatWasRead() = runBlocking {
+        fun card(vararg labels: String, title: String = "Which colour?") =
+            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
+        var now = card("Blue", "Green")
+        extra = { r ->
+            when {
+                r.url.encodedPath == "/v1/decisions" -> json("""{"decisions":[]}""")
+                r.url.encodedPath == "/v1/decisions/d1" -> json("""{"decision":$now}""")
+                r.url.encodedPath == "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answered"}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "live") { s.decisionsSupported.value == true }
+        fun sent() = calls.filter { it.startsWith("POST /v1/decisions/d1/answer") }
+        // It was the first answer when the notification came; it is the second now.
+        s.answerFromNotice("d1", 0, "Green")
+        assertEquals(listOf("""POST /v1/decisions/d1/answer {"choice":1}"""), sent())
+        // Not among the answers any more: nothing is sent for it.
+        now = card("Blue", "Red")
+        s.answerFromNotice("d1", 1, "Green")
+        // The question became one to look at first.
+        now = card("Green", "Blue", title = "Deploy with which colour?")
+        s.answerFromNotice("d1", 0, "Green")
+        // Over meanwhile.
+        now = card("Green", "Blue").replace("\"open\"", "\"dismissed\"")
+        s.answerFromNotice("d1", 0, "Green")
+        assertEquals(1, sent().size)
+    }
+
     @Test fun anAnswerThatCanBeARuleIsOfferedOnce() = runBlocking {
         extra = { r ->
             when (r.url.encodedPath) {

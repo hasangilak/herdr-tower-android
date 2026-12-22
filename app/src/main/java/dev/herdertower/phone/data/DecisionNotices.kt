@@ -24,7 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * The only notification the app posts: a decision the phone has not seen
  * yet, while the app isn't on screen, with its first two answers as
- * actions. Nothing else notifies: no finishes, no deliveries, no messages
+ * actions (none where one can merge, deploy or delete). Nothing else notifies: no finishes, no deliveries, no messages
  * between sessions. It goes when the decision is answered or closes, or
  * when the app comes on screen (its card shows there).
  */
@@ -168,13 +168,13 @@ class DecisionNotices internal constructor(
                 Intent(context, MainActivity::class.java).setAction(ACTION_OPEN).putExtra(EXTRA_ID, d.id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val text = failure?.let { "Couldn't answer: $it" } ?: line(d)
+            val text = failure?.let { "Couldn't answer: $it" } ?: brief(d)
             val b = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_tower)
                 .setContentTitle(d.title.ifBlank { "A decision waits for you" })
                 .setContentText(text)
-                // Opened out: the whole decision (the title's one line cuts a long one short), what waits on it, what it's about.
-                .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(d.title.takeIf { it.length > TITLE_FITS }.orEmpty(), text, d.detail.take(240)).filter { it.isNotBlank() }.joinToString("\n")))
+                // Opened out: the whole decision once (the title's one line cuts a long one short), what it's about, what waits on it.
+                .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(bigTitle(d)).bigText(bigText(d, failure?.let { text })))
                 .setSubText(d.space.takeIf { it.isNotBlank() })
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 // On a locked screen: that a decision waits, not which (it can be about private work),
@@ -193,7 +193,7 @@ class DecisionNotices internal constructor(
             actions(d).forEach { (index, label) ->
                 val answer = PendingIntent.getBroadcast(
                     context, (d.id + "#" + index).hashCode(),
-                    Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_CHOICE, index).putExtra(EXTRA_LABEL, label),
+                    Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_CHOICE, index).putExtra(EXTRA_LABEL, d.options[index].label),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
                 // An answer is the user's own: on a locked phone it asks for the unlock first.
@@ -267,6 +267,8 @@ class DecisionNotices internal constructor(
         private const val MAX_SEEN = 1000
         /** About what fits the notification's title line. */
         private const val TITLE_FITS = 30
+        private const val LABEL_FITS = 40
+        private const val DETAIL_FITS = 240
         const val ACTION_OPEN = "dev.herdertower.phone.DECISION"
         const val ACTION_ANSWER = "dev.herdertower.phone.DECISION_ANSWER"
         const val ACTION_DISCARD = "dev.herdertower.phone.DECISION_DISCARD"
@@ -274,27 +276,48 @@ class DecisionNotices internal constructor(
         const val EXTRA_CHOICE = "choice"
         const val EXTRA_LABEL = "label"
 
-        /** "sandbox · 3 sessions wait". */
+        /** "Production data · 3 sessions wait". That nothing waits on it is only worth saying when there is no reason to give. */
         fun line(d: Decision): String =
             d.back?.why?.takeIf { it.isNotBlank() }?.let { "Back from hold: $it" }
                 ?: d.again?.why?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() }
-                ?: listOf(d.why, DecisionsApi.stake(d), if (d.count > 1) "asked ${d.count}×" else "").filter { it.isNotBlank() }.joinToString(" · ")
+                ?: listOf(d.why.trim().replaceFirstChar { it.uppercase() }, if (d.waiting > 0 || d.why.isBlank()) DecisionsApi.stake(d) else "", if (d.count > 1) "asked ${d.count}×" else "").filter { it.isNotBlank() }.joinToString(" · ")
 
-        /** What a notification shows of [d]: when this changes, it is replaced. */
+        /** Under the title, in one line: what it is about when the tower says it (a command: what it does, else the command), else why and what waits. */
+        fun brief(d: Decision): String =
+            if (d.back != null || d.again != null) line(d)
+            else d.summary.trim().ifEmpty { if (d.kind == "permission") d.detail.trim().lineSequence().firstOrNull().orEmpty() else "" }.ifEmpty { line(d) }
+
+        /** Opened out, the title when it fits its line; a longer one leads the text, whole, so it isn't there twice. */
+        fun bigTitle(d: Decision): String = d.title.ifBlank { "A decision waits for you" }.takeIf { it.length <= TITLE_FITS } ?: "Needs your answer"
+
+        /** Opened out: the whole question, what it's about, a command word for word, and why it's the user's and what waits; or why an answer didn't go in. */
+        fun bigText(d: Decision, failure: String? = null): String = listOf(
+            d.title.takeIf { it.length > TITLE_FITS }.orEmpty(),
+            failure.orEmpty(),
+            d.summary.trim(),
+            if (d.summary.isBlank() || d.kind == "permission") d.detail.trim().take(DETAIL_FITS) else "",
+            line(d),
+        ).filter { it.isNotBlank() }.joinToString("\n")
+
+        /** What a notification shows of [d], its answers too: when this changes, it is replaced. */
         internal fun face(d: Decision): String =
-            listOf(d.title, d.detail, d.why, d.count, d.waiting, d.again?.why, d.again?.atMs, d.back?.why, d.options.map { it.label }).joinToString("\u0000")
+            listOf(d.title, d.detail, d.summary, d.why, d.count, d.waiting, d.again?.why, d.again?.atMs, d.back?.why, d.options.map { it.label }, actions(d)).joinToString("\u0000")
 
         /** The seen set's mark for a decision back from hold at [atMs]. */
         internal fun backMark(id: String, atMs: Long) = "$id@back:$atMs"
 
         /**
          * The answers a notification offers: the first two as the card shows
-         * them (the tower's pick first), each with its index. None for a merge (merging shows what it would do first, in
-         * the app) or for a decision with nothing to pick.
+         * them (the tower's pick first), each with its index. None for one that can merge, deploy or delete (its card says
+         * what it would do first, in the app) or for a decision with nothing to pick.
          */
         fun actions(d: Decision): List<Pair<Int, String>> =
-            if (d.kind == "merge" || !DecisionsApi.answerable(d)) emptyList()
-            else DecisionsApi.answerOrder(d).filter { d.options[it].label.isNotBlank() }.take(2).map { it to d.options[it].label.take(40) }
+            if (!DecisionsApi.answerable(d) || DecisionsApi.needsLook(d)) emptyList()
+            else DecisionsApi.answerOrder(d).filter { d.options[it].label.isNotBlank() }.take(2).map { it to short(d.options[it].label) }
+
+        /** An answer's words on a button: cut at a word, and seen to be cut. */
+        private fun short(label: String): String =
+            if (label.length <= LABEL_FITS) label else label.take(LABEL_FITS).let { if (label[LABEL_FITS].isWhitespace()) it else it.substringBeforeLast(' ') }.trimEnd(',', ';', ':', '.', ' ') + "…"
 
         /**
          * Whether a notification may be posted: the app's notifications on,
