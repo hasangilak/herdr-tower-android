@@ -1,5 +1,8 @@
 package dev.herdertower.phone.data
 
+import dev.herdertower.phone.api.WaitingAnswer
+import dev.herdertower.phone.api.DecisionBack
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Fingerprint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -1037,7 +1040,7 @@ class TowerSessionTest {
         assertTrue("no rule for what may be a question", s.ruleOffers.value.isEmpty())
         until(what = "the card with its question") { s.decisions.value.first().askedBack.isNotEmpty() }
         assertTrue("open at once, whatever this phone noted", s.decisions.value.first().open)
-        assertNull("not answered, not failed", s.answeredHere.value)
+        assertEquals("not answered, not failed", "Asked: is it tested?", s.answeredHere.value!!.let { dev.herdertower.phone.ui.AnswerLineModel.done(it, dev.herdertower.phone.ui.DecisionModel.went(it, s.decisions.value)) })
         assertFalse("settled elsewhere from now on, it says so", s.overHere(s.decisions.value.first()))
         assertNull("the words are used up", s.typedAnswers["d1"])
         assertFalse(s.taken("d1"))
@@ -1064,7 +1067,69 @@ class TowerSessionTest {
         seen.countDown()
         sent.await().getOrThrow()
         assertTrue(s.decisions.value.single().open)
+        assertTrue(s.answeredHere.value!!.asked)
+        s.backSeen(s.decisions.value.single())
+        assertTrue("its answer isn't there yet", s.answeredHere.value!!.asked)
+        s.backSeen(s.decisions.value.single().copy(askedBack = listOf(AskedBack(1, "is it tested?", 50, "Yes.", "", 90)), again = DecisionBack("You asked it", 90)))
+        assertNull("its answer was in view", s.answeredHere.value)
+    }
+
+    /** Put on hold while its words were read: nothing went in, and that is said, not only on the card. */
+    @Test fun wordsThatDidNotGoInAreSaidAndKept() = runBlocking {
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(cards(decision("d1"), decision("d2")))
+                "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answering","reading":true}""")
+                else -> null
+            }
+        }
+        // Its time is when they typed it, not later than anything: the words changed.
+        val back = decision("d1").dropLast(1) + ""","again":{"why":"Your answer \"Ship it\" didn't go in: this was put on hold meanwhile. Typed","at_ms":1}}"""
+        answers = listOf({ stream(hello(), "event: decisions\ndata: ${cards(decision("d1"), decision("d2"))}\n\n", later = "event: decisions\ndata: ${cards(back, decision("d2"))}\n\n", laterMs = 1500) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        s.typedAnswers["d1"] = "Ship it"
+        s.answerDecisionOther(s.decisions.value.first(), "Ship it", 900).getOrThrow()
+        until(what = "the card says why") { s.decisions.value.first().again != null }
+        assertTrue(s.decisions.value.first().open)
+        val a = s.answeredHere.value!!
+        assertTrue(a.lost)
+        assertEquals("As before says it in its row", "Didn't go in: Ship it", dev.herdertower.phone.ui.DecisionModel.wentLine(a, dev.herdertower.phone.ui.DecisionModel.went(a, s.decisions.value)))
+        assertEquals("there to send again", "Ship it", s.typedAnswers["d1"])
+        s.backSeen(s.decisions.value[1])
+        assertTrue("another card in view says nothing of it", s.answeredHere.value!!.lost)
+        s.backSeen(s.decisions.value.first())
         assertNull(s.answeredHere.value)
+    }
+
+    /** The news of an Undo can come before its reply: the user knows, nothing failed. */
+    @Test fun wordsTakenBackAreNotCalledLost() = runBlocking {
+        val seen = java.util.concurrent.CountDownLatch(1)
+        val back = decision("d1").dropLast(1) + ""","again":{"why":"Your answer was taken back","at_ms":70}}"""
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json(cards(decision("d1")))
+                "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answering","reading":true}""")
+                "/v1/decisions/d1/take-back" -> {
+                    seen.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    json("""{"state":"open","taken_back":["s1"],"went_in":[],"decision":$back}""")
+                }
+                else -> null
+            }
+        }
+        answers = listOf({ stream(hello(), "event: decisions\ndata: ${cards(decision("d1"))}\n\n", later = "event: decisions\ndata: ${cards(back)}\n\n", laterMs = 1500) })
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 1 }
+        s.answerDecisionOther(s.decisions.value.first(), "Ship it", 900).getOrThrow()
+        val undo = async(Dispatchers.Main) { s.takeBack(WaitingAnswer(decision = "d1", answer = "Ship it")) }
+        until(what = "the news of it") { s.decisions.value.single().again != null }
+        assertNull(s.answeredHere.value)
+        seen.countDown()
+        undo.await().getOrThrow()
+        assertNull(s.answeredHere.value)
+        assertEquals("Ship it", s.typedAnswers["d1"])
     }
 
     @Test fun anAnswerThatWaitsIsTakenBackAndItsCardIsOpen() = runBlocking {

@@ -1033,7 +1033,7 @@ class TowerSession(
     /** Whether [d] is over by what the user just did on this phone (answered, held, put away, merged), its answer on its way included. */
     fun overHere(d: Decision): Boolean {
         val lately = System.currentTimeMillis() - DID_MS
-        return _heldAnswers.value.any { it.decision.id == d.id } || _answeredHere.value?.let { it.decision.id == d.id && it.over == null && it.atMs > lately } == true ||
+        return _heldAnswers.value.any { it.decision.id == d.id } || _answeredHere.value?.let { it.decision.id == d.id && it.over == null && !it.asked && !it.lost && it.atMs > lately } == true ||
             (doneHere[d.id] ?: 0) > lately || d.prs.isNotEmpty() && d.prs.all { (doneHere[it.key] ?: 0) > lately }
     }
 
@@ -1052,7 +1052,10 @@ class TowerSession(
         heldQueue = (heldQueue.filterNot { h -> list.any { it.id == h.id && !it.held } } + list.filter { it.held }).distinctBy { it.id }
         queue = list.filterNot { it.held }
         (queue + heldQueue).forEach(::backAgain)
-        _answeredHere.value?.takeIf { it.reading && (queue + heldQueue).none { d -> d.id == it.decision.id } }?.let { typedAnswers.remove(it.decision.id) }
+        _answeredHere.value?.takeIf { (it.reading || it.asked || it.lost) && (queue + heldQueue).none { d -> d.id == it.decision.id } }?.let {
+            typedAnswers.remove(it.decision.id)
+            if (it.asked || it.lost) _answeredHere.value = null
+        }
         showDecisions()
         decisionNotices.follow(held(queue), background = !_foreground.value)
         // A notification shows with the app away: keep an eye on it, so it goes soon after the decision is over.
@@ -1070,9 +1073,15 @@ class TowerSession(
         if (!d.open) return
         decisionHold[d.id]?.takeIf { it.state != DecisionsApi.SENDING && it.again != d.again }?.let { decisionHold.remove(d.id) }
         val a = _answeredHere.value?.takeIf { it.decision.id == d.id && it.over == null && it.again != d.again } ?: return
-        // Words that were a question are used up; those that didn't go in are there again to change.
-        if (d.askedBack.any { it.words.trim() == a.answer.trim() }) typedAnswers.remove(d.id)
-        _answeredHere.value = null
+        // Words that were a question are used up, and the line of the answer says that they were one; those that didn't go in are there again to change.
+        val asked = d.askedBack.any { it.words.trim() == a.answer.trim() }
+        if (asked) typedAnswers.remove(d.id)
+        // An answer that came to nothing is said too, unless they took it back themselves.
+        _answeredHere.value = when {
+            asked -> a.copy(reading = false, asked = true, again = d.again)
+            a.reading && d.id !in takingBack -> a.copy(reading = false, lost = true, again = d.again)
+            else -> null
+        }
         doneHere -= d.id
         _ruleOffers.value = _ruleOffers.value.filterNot { it.id == d.id }
     }
@@ -1469,6 +1478,10 @@ class TowerSession(
         val over: String? = null,
         /** Typed words that may ask something back: the tower reads them first. */
         val reading: Boolean = false,
+        /** They did: the card is open again and gets the answer. */
+        val asked: Boolean = false,
+        /** They didn't go in, and the card is open again: it says why (it was put on hold meanwhile). */
+        val lost: Boolean = false,
         /** What the card said of how it came back when this was sent. */
         val again: dev.herdertower.phone.api.DecisionBack? = decision.again,
     )
@@ -1532,6 +1545,14 @@ class TowerSession(
     /** Those taken back here (what, and when it was given): a state from just before doesn't bring them back. */
     private val backHere = mutableSetOf<Pair<String, Long>>()
 
+    /** [d] is the open card, and says itself what became of the words typed on it: their line has said all it had to. */
+    fun backSeen(d: Decision) {
+        if (_answeredHere.value?.let { it.decision.id == d.id && (it.lost || it.asked && d.news != null) } == true) _answeredHere.value = null
+    }
+
+    /** The cards whose answer is being taken back from here. */
+    private val takingBack = mutableSetOf<String>()
+
     /** Too late to take an answer back: it went in, [atMs] when that is known. */
     class WentIn(val atMs: Long?) : Exception("It went in already.")
 
@@ -1540,8 +1561,9 @@ class TowerSession(
      * waits for its session's turn to end, or its words are still read. It
      * goes in or it is taken back, never both. Then its card is open again.
      */
-    suspend fun takeBack(w: dev.herdertower.phone.api.WaitingAnswer): Result<dev.herdertower.phone.api.TakenBack> =
-        act { it.takeBack(w) }.onSuccess { r ->
+    suspend fun takeBack(w: dev.herdertower.phone.api.WaitingAnswer): Result<dev.herdertower.phone.api.TakenBack> {
+        takingBack += w.target
+        return act { it.takeBack(w) }.also { takingBack -= w.target }.onSuccess { r ->
             backHere += w.target to w.atMs
             _answersWaiting.value = _answersWaiting.value.filterNot { it.target == w.target }
             decisionHold.remove(w.target)
@@ -1559,6 +1581,7 @@ class TowerSession(
             if ((e as? TowerApiException)?.code == "went_in") throw WentIn(e.number("at_ms"))
             throw e
         }
+    }
 
     /** [d] as the tower has it now: from the queue when that was read in this connection ([current]), else asked for. It fails when that can't be, or when it is over. */
     private suspend fun asItIsNow(d: Decision): Result<Decision> {

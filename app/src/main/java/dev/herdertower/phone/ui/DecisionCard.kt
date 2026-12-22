@@ -380,14 +380,14 @@ object DecisionModel {
     }
 
     /** What became of the last answer given here. */
-    enum class Went { Reading, OnItsWay, In, Failed }
+    enum class Went { Reading, Asked, OnItsWay, In, Failed }
 
     /**
      * Where the answer [a] is now, by the queue's [list]: the tower takes an
      * answered decision off it, keeps one whose answer it is still typing
      * into the session, and opens it again when that failed.
      */
-    fun went(a: TowerSession.AnsweredHere, list: List<Decision>): Went = when (list.firstOrNull { it.id == a.decision.id }?.state) {
+    fun went(a: TowerSession.AnsweredHere, list: List<Decision>): Went = if (a.asked) Went.Asked else when (list.firstOrNull { it.id == a.decision.id }?.state) {
         "answering" -> if (a.reading) Went.Reading else Went.OnItsWay
         "open", DecisionsApi.SENDING -> Went.Failed
         else -> Went.In
@@ -396,7 +396,7 @@ object DecisionModel {
     /** "Answered: Allow once", "On its way: Allow once", "Didn't go in: Allow once". */
     fun wentLine(a: TowerSession.AnsweredHere, went: Went): String {
         val words = a.answer.trim().replace(Regex("""\s+"""), " ")
-        val head = when (went) { Went.Reading -> "Reading"; Went.OnItsWay -> "On its way"; Went.In -> "Answered"; Went.Failed -> "Didn't go in" }
+        val head = when (went) { Went.Reading -> "Reading"; Went.Asked -> "Asked"; Went.OnItsWay -> "On its way"; Went.In -> "Answered"; Went.Failed -> "Didn't go in" }
         return if (words.isEmpty()) head else "$head: $words"
     }
 
@@ -810,7 +810,7 @@ fun DecisionCard(
     val known by host.prs.collectAsStateWithLifecycle()
     val sets by host.questions.collectAsStateWithLifecycle()
     val asks = SteadyModel.asks(steady.shown, known, DecisionModel.blockedSet(steady.shown, sets)?.id)
-    CompositionLocalProvider(LocalAsks provides asks) { CardOf(steady.shown, now, host, onQuestion, onSession, modifier, tag, showSpace, steady.showAll.takeIf { steady.more }) }
+    CompositionLocalProvider(LocalAsks provides asks) { CardOf(steady.shown, now, host, onQuestion, onSession, modifier, tag, showSpace, steady.showAll.takeIf { steady.more }, steady.answer) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -826,6 +826,8 @@ private fun CardOf(
     showSpace: Boolean,
     /** Words came since the card opened: shows them. */
     onMore: (() -> Unit)?,
+    /** They answer what the user asked on it. */
+    answered: Boolean,
 ) {
     val context = LocalContext.current
     val snack = LocalSnack.current
@@ -972,7 +974,7 @@ private fun CardOf(
                         Text("Other answer", color = tc.muted)
                     }
                     // Under the answers: it moves none of them.
-                    if (onMore != null) TextButton(onClick = onMore, modifier = Modifier.heightIn(min = 48.dp)) { Text("There is more on this card now. Show it", color = tc.text) }
+                    if (onMore != null) TextButton(onClick = onMore, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (answered) "Your question is answered. Show it" else "There is more on this card now. Show it", color = tc.text) }
                 } }
             }
         }
@@ -1177,7 +1179,7 @@ fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier
     ) {
         when (went) {
             DecisionModel.Went.Reading, DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
-            DecisionModel.Went.In -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
+            DecisionModel.Went.In, DecisionModel.Went.Asked -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             DecisionModel.Went.Failed -> Icon(Icons.Filled.ErrorOutline, null, Modifier.size(18.dp), tint = tc.failed)
         }
         Spacer(Modifier.width(10.dp))

@@ -151,8 +151,9 @@ fun OpenQueue(
     val laterBelow = if (saidAbove && LocalDensity.current.fontScale <= 1.3f) later - setOfNotNull(doneWaits) else later
     val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }
     val focus = DecisionModel.focus(waiting, picked, showing).first
-    val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
+    val missed = waiting.lastOrNull { (it.error != null || done?.lost == true && it.id == done.decision.id) && it.id != focus?.id }
     val rest = waiting.filter { it.id != focus?.id }
+    if (focus != null) LaunchedEffect(focus.id, focus.news != null, done) { session.backSeen(focus) }
     val place = remember { Place() }
     val gone = place.now(session, waiting, focus, picked)
     LaunchedEffect(focus?.id, picked) {
@@ -191,7 +192,9 @@ fun OpenQueue(
                             LaunchedEffect(done) { snack(AnswerLineModel.done(done, DecisionModel.went(done, decisions))) }
                         }
                         val went: @Composable () -> Unit = {
-                            if (!tiny && done != null && waiting.none { it.id == done.decision.id }) {
+                            val asked = if (done?.asked == true) rest.firstOrNull { it.id == done.decision.id } else null
+                            if (!tiny && done != null && asked != null) AskedLine(asked, done) { picked = asked.id }
+                            else if (!tiny && done != null && waiting.none { it.id == done.decision.id }) {
                                 SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host) { picked = it }
                                 DisposableEffect(Unit) {
                                     saidAbove = true
@@ -299,6 +302,7 @@ fun SpaceCards(
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val rest = waiting.filter { it.id != focus?.id }
     LaunchedEffect(focus?.id) { showing = focus?.id }
+    if (focus != null) LaunchedEffect(focus.id, focus.news != null, done) { session.backSeen(focus) }
     val place = remember(space) { Place() }
     val gone = place.now(session, waiting, focus, picked)
     val last = held.lastOrNull { it.decision.space == space }
@@ -307,7 +311,7 @@ fun SpaceCards(
         else if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room).onSizeChanged { place.high = it.height }, showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
     }
     // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
-    val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
+    val missed = waiting.lastOrNull { (it.error != null || done?.lost == true && it.id == done.decision.id) && it.id != focus?.id }
     val later = DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value, space)
     val doneWaits = done?.let { a -> later.firstOrNull { it.target == a.decision.id } }
     val sent = last == null && missed == null && done != null && waiting.none { it.id == done.decision.id }
@@ -319,6 +323,9 @@ fun SpaceCards(
         }
     } else if (missed != null) WrongLine(missed) {
         picked = missed.id
+        onTop()
+    } else if (done?.asked == true && rest.any { it.id == done.decision.id }) AskedLine(rest.first { it.id == done.decision.id }, done) {
+        picked = done.decision.id
         onTop()
     } else if (sent) SentLine(done!!, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host) {
         picked = it

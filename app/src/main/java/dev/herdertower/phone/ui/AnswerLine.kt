@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -54,6 +55,7 @@ object AnswerLineModel {
     fun done(a: TowerSession.AnsweredHere, went: DecisionModel.Went): String = when {
         a.over != null -> "Not sent. ${a.over}"
         went == DecisionModel.Went.Reading -> "Reading: ${words(a.answer)}"
+        went == DecisionModel.Went.Asked -> "Asked: ${words(a.answer)}"
         went == DecisionModel.Went.OnItsWay -> "On its way: ${words(a.answer)}"
         else -> "Answered: ${words(a.answer)}"
     }
@@ -98,7 +100,15 @@ fun HeldLine(h: TowerSession.HeldAnswer, onUndo: () -> Unit) = Line(
 fun WrongLine(d: dev.herdertower.phone.api.Decision, onOpen: () -> Unit) = Line(
     lead = { Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text) },
     text = "An answer didn't go in", about = FaceModel.face(d).head,
-) { TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open", color = tc.text, fontWeight = FontWeight.SemiBold) } }
+) { TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Open its card" }) { Text("Open", color = tc.text, fontWeight = FontWeight.SemiBold) } }
+
+/** What the user asked on a card that isn't open now ([d]): that it was taken for a question, then that its answer is there. */
+@Composable
+fun AskedLine(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere, onOpen: () -> Unit) = Line(
+    lead = { Icon(if (d.news != null) Icons.Filled.Info else Icons.Filled.Check, null, Modifier.size(18.dp), tint = if (d.news != null) tc.live else tc.ok) },
+    // With very large letters only a few words fit beside "Open".
+    text = if (d.news != null) (if (LocalDensity.current.fontScale > 1.3f) "Answer ready" else "Your question is answered") else AnswerLineModel.done(a, DecisionModel.Went.Asked), about = if (d.news != null) FaceModel.face(d).head else "The answer comes on its card",
+) { TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Open its card" }) { Text("Open", color = tc.text, fontWeight = FontWeight.SemiBold) } }
 
 /**
  * The last answer the tower took, and "Make it a rule" when it can be one.
@@ -111,7 +121,7 @@ fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: Tower
     if (back != null && host != null && a.over == null) {
         val large = LocalDensity.current.fontScale > 1.3f
         return Line(
-            lead = { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live) },
+            lead = { if (waits == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live) else WaitsIcon() },
             text = if (waits == null) AnswerLineModel.done(a, went) else (if (large) "Goes in later: " else "") + a.answer.trim().replace(Regex("\\s+"), " "),
             about = if (waits == null) FaceModel.face(a.decision).head else AnswerLineModel.waits(waits), aboutLines = 2,
         ) { UndoWaiting(back, host, onBack) }
@@ -136,13 +146,17 @@ fun WaitsRow(w: WaitingAnswer, host: DecisionHost, onBack: (String) -> Unit) = R
     Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).heightIn(min = 56.dp).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
 ) {
-    CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = tc.live)
+    WaitsIcon()
     Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(AnswerLineModel.waits(w), style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.Medium)
         Text(AnswerLineModel.says(w), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     UndoWaiting(w, host, onBack, row = true)
 }
+
+/** It can wait for an hour: nothing turns that long. */
+@Composable
+private fun WaitsIcon() = Icon(Icons.Filled.Schedule, null, Modifier.size(18.dp), tint = tc.live)
 
 /** [row]: it can take another one's place by itself, so a tap counts only for the one that stood there. Above the card it is always the last answer's. */
 @Composable

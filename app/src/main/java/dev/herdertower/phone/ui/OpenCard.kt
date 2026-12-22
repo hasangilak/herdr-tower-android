@@ -303,7 +303,7 @@ private fun FaceOf(
                     // Words that came late are said here too when the row that says it is out of view.
                     if (onMore != null && !under) (if (answered) "Answer ▾" else "New ▾") else if (short || big) "More ↓" else "More to read ↓",
                     Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp)).background(tc.screen)
-                        .then(if (onMore != null && !under) Modifier.clickable(role = Role.Button, onClickLabel = "Show the new details", onClick = showLate).semantics { contentDescription = "New details" } else Modifier.semantics { contentDescription = "More to read" })
+                        .then(if (onMore != null && !under) Modifier.clickable(role = Role.Button, onClickLabel = if (answered) "Show the answer" else "Show the new details", onClick = showLate).semantics { contentDescription = if (answered) "Your question is answered" else "New details" } else Modifier.semantics { contentDescription = "More to read" })
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium, color = tc.screenText,
                 )
