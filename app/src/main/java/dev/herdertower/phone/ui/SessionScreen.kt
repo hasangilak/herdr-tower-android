@@ -70,7 +70,16 @@ fun SessionScreen(session: TowerSession, address: String, onBack: () -> Unit, on
             status = stateAgent?.status?.takeIf { it.isNotBlank() } ?: ms.status.ifBlank { agent?.status.orEmpty() },
         )
     }
-    val mine = decisions.filter { d -> d.live && d.sessions.any { it.address == address } }
+    // In the order they came up here: a new one goes under those shown, never between the thumb and an answer.
+    var order by remember(address) { mutableStateOf(emptyList<String>()) }
+    // (Without one whose answer waits for its Undo on the queue: it isn't to be answered a second time here.)
+    val held by session.heldAnswers.collectAsStateWithLifecycle()
+    val mine = DecisionModel.steady(decisions.filter { d -> d.live && d.sessions.any { it.address == address } && held.none { it.decision.id == d.id } }, order)
+    val ids = mine.map { it.id }
+    LaunchedEffect(ids) {
+        if (order.any { it !in ids }) host.tookPlace(null)
+        order = ids
+    }
     val said = SessionModel.said(s, history, jobs).ifBlank { agent?.doing.orEmpty() }
     val now = rememberNow(mine.isNotEmpty())
 

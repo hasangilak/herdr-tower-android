@@ -1172,7 +1172,17 @@ class TowerSession(
         }
     }
 
-    private suspend fun sendDecision(id: String, d: Decision? = null, words: String? = null, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> {
+    /**
+     * An answer to [id] is on its way, or went in a moment ago. A screen that
+     * still shows an older copy of the card asks here before it sends another.
+     */
+    fun taken(id: String): Boolean = decisionHold[id]?.let { it.second > System.currentTimeMillis() } == true
+
+    /** Sent for the session, not for the screen it was tapped on: that one may go (a turned phone, another tab) before the tower has it. */
+    private suspend fun sendDecision(id: String, d: Decision? = null, words: String? = null, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> =
+        scope.async { sendDecisionNow(id, d, words, call) }.await()
+
+    private suspend fun sendDecisionNow(id: String, d: Decision?, words: String?, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> {
         decisionHold[id] = DecisionsApi.SENDING to Long.MAX_VALUE
         decisionErrors.remove(id)
         showDecisions()
@@ -1338,9 +1348,21 @@ class TowerSession(
      * An answer given here that the tower doesn't have yet. For a few seconds
      * it can be taken back; then it is on its way ([going]). [index]: the
      * option's place when it was tapped (its words decide); null: the user's
-     * own words.
+     * own words, or the answers to a question set ([set]).
      */
-    data class HeldAnswer(val decision: Decision, val answer: String, val index: Int?, val fromMs: Long, val forMs: Long, val going: Boolean = false)
+    data class HeldAnswer(
+        val decision: Decision, val answer: String, val index: Int?, val fromMs: Long, val forMs: Long, val going: Boolean = false,
+        val set: SetAnswer? = null,
+    ) {
+        /** The user typed it: it is kept for them when it doesn't go in, or is taken back. */
+        val typed: Boolean get() = index == null && set == null
+    }
+
+    /** What answers the question set [question], as it was when it was tapped. */
+    data class SetAnswer(val question: Question, val answers: List<TabAnswer>)
+
+    /** Words typed as an answer that aren't in yet, by decision: taken back or refused, they are there again to change. */
+    val typedAnswers = mutableMapOf<String, String>()
 
     private val _heldAnswers = MutableStateFlow<List<HeldAnswer>>(emptyList())
     /** Answers waiting to be sent or on their way, the last one given last: their cards are off the queue already. */
@@ -1353,10 +1375,12 @@ class TowerSession(
      * answer is never lost to a changed screen, and never sent twice. If the
      * app is killed first nothing was sent, and the card is still there.
      */
-    fun answerSoon(d: Decision, index: Int?, answer: String, undoMs: Long = UNDO_MS) {
+    fun answerSoon(d: Decision, index: Int?, answer: String, undoMs: Long = UNDO_MS, set: SetAnswer? = null) {
         if (_heldAnswers.value.any { it.decision.id == d.id }) return
         sendHeld()
-        _heldAnswers.value += HeldAnswer(d, answer, index, System.currentTimeMillis(), undoMs)
+        val h = HeldAnswer(d, answer, index, System.currentTimeMillis(), undoMs, set = set)
+        if (h.typed) typedAnswers[d.id] = answer
+        _heldAnswers.value += h
         heldJob = scope.launch {
             delay(undoMs)
             sendHeld()
@@ -1364,11 +1388,11 @@ class TowerSession(
     }
 
     /** The answer that waits, taken back: nothing was sent. Null when it is too late. */
-    fun takeBack(): Decision? {
+    fun takeBack(): HeldAnswer? {
         val h = _heldAnswers.value.lastOrNull { !it.going } ?: return null
         heldJob?.cancel()
         _heldAnswers.value -= h
-        return h.decision
+        return h
     }
 
     /** What waits is sent now. */
@@ -1377,19 +1401,40 @@ class TowerSession(
         heldJob?.cancel()
         _heldAnswers.value = _heldAnswers.value.map { if (it === h) it.copy(going = true) else it }
         scope.launch {
-            val r = if (h.index == null) answerDecisionOther(h.decision, h.answer) else {
-                // By its words: the tower may have sorted its answers anew since.
-                val d = queue.firstOrNull { it.id == h.decision.id } ?: h.decision
-                val at = if (d.options.getOrNull(h.index)?.label == h.answer) h.index else d.options.indexOfFirst { it.label == h.answer }
-                if (at >= 0) answerDecision(d, at) else {
-                    decisionErrors[d.id] = "its answers changed meanwhile. Look again."
-                    showDecisions()
-                    Result.failure(IllegalStateException("changed"))
-                }
+            fun notSent(why: String): Result<Unit> {
+                decisionErrors[h.decision.id] = why
+                showDecisions()
+                return Result.failure(IllegalStateException(why))
             }
+            val d = queue.firstOrNull { it.id == h.decision.id } ?: h.decision
+            // By its words: the tower may have sorted its answers anew since.
+            val at = h.index?.let { i -> if (d.options.getOrNull(i)?.label == h.answer) i else d.options.indexOfFirst { it.label == h.answer } }
+            val r = when {
+                // Answered elsewhere and asked anew within the seconds: the same card to the tower, another question to the user, who may have said no on the Mac.
+                d.again?.atMs != h.decision.again?.atMs -> notSent("it was answered meanwhile and is asked again. Look again.")
+                h.set != null -> sendSet(h, h.set, ::notSent)
+                at == null -> answerDecisionOther(h.decision, h.answer)
+                at >= 0 -> answerDecision(d, at)
+                else -> notSent("its answers changed meanwhile. Look again.")
+            }
+            if (r.isSuccess) typedAnswers.remove(h.decision.id)
             (r.exceptionOrNull() as? DecisionOver)?.let { _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis(), over = it.message) }
             _heldAnswers.value = _heldAnswers.value.filterNot { it.decision.id == h.decision.id }
         }
+    }
+
+    /** The answers to a question set, for the card they were given on: only while it still asks the same. */
+    private suspend fun sendSet(h: HeldAnswer, set: SetAnswer, notSent: (String) -> Result<Unit>): Result<Unit> {
+        fun asks(q: Question) = q.tabs.map { t -> t.question to t.options.map { it.label } }
+        val q = _questions.value.firstOrNull { it.id == set.question.id } ?: return Result.failure(DecisionOver(DecisionsApi.closedWords("answered")))
+        if (asks(q) != asks(set.question)) return notSent("its questions changed meanwhile. Look again.")
+        return answerQuestion(q.id, set.answers).onSuccess {
+            _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis())
+            // Its card closes on the tower once the session's dialog is gone.
+            decisionHold[h.decision.id] = "answered" to System.currentTimeMillis() + ANSWERED_HOLD_MS
+            showDecisions()
+            decisionNotices.answered(h.decision.id)
+        }.onFailure { notSent(notIn(it)) }
     }
 
     /** An answer that can become a rule: [text] is what the tower would be asked; [answer] the words given. */
@@ -1851,7 +1896,9 @@ class TowerSession(
         act { it.setQuestionPolicy(policy) }.onSuccess { _questionPolicy.value = it }
 
     /** Answers a question set; the tower types it into the session's dialog. */
-    suspend fun answerQuestion(id: String, answers: List<TabAnswer>): Result<Unit> {
+    suspend fun answerQuestion(id: String, answers: List<TabAnswer>): Result<Unit> = scope.async { answerQuestionNow(id, answers) }.await()
+
+    private suspend fun answerQuestionNow(id: String, answers: List<TabAnswer>): Result<Unit> {
         localStatus[id] = "answering" to Long.MAX_VALUE
         _questions.value = _questions.value.map { if (it.id == id) it.copy(status = "answering", error = null) else it }
         // A tower without the queue: the question's card there follows.
