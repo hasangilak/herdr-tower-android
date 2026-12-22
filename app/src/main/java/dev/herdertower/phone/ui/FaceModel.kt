@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionPr
 import dev.herdertower.phone.api.Pr
@@ -82,6 +83,19 @@ object FaceModel {
     fun pickWhy(why: String): String = why.trim().removePrefix("the tower's pick").removePrefix("The tower's pick").trimStart(':', '.', ',', ' ').replaceFirstChar { it.uppercase() }
 
     /** One that waits, in the list: what is asked; for a merge what its PR does ("Merge 2: …" what the first of two does). */
+    /** The user's questions on [d] that have their answer, as the card's face shows them: the last two; its details have them all. */
+    fun exchange(d: Decision): List<AskedBack> = d.askedBack.filter { it.answered }.sortedBy { it.n }.takeLast(2)
+
+    /**
+     * The tower's own line on how the card came back, as it stands: while a
+     * question of the user's waits it says that (or that it reached nobody),
+     * with every one of them. Null when [exchange] says it all.
+     */
+    fun cameBack(d: Decision): String? = if (d.news != null && d.askedBack.all { it.answered }) null else DecisionModel.againLine(d)
+
+    /** What [cameBack] says of the answered ones already isn't shown a second time. */
+    fun shownExchange(d: Decision): List<AskedBack> = if (d.askedBack.any { !it.answered } && d.againIsTheirQuestion) emptyList() else exchange(d)
+
     fun row(d: Decision): String =
         if (d.kind != "merge" || d.prs.isEmpty()) face(d).head
         else "Merge${if (d.prs.size > 1) " ${d.prs.size}" else ""}: ${pr(d.prs.first()).head}"

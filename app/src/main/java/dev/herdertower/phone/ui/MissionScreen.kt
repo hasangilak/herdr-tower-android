@@ -1,5 +1,7 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.runtime.key
+import dev.herdertower.phone.api.DecisionsApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -158,7 +160,7 @@ fun MissionScreen(
     }
     // (Without one whose answer waits for its Undo on the queue: it isn't to be answered a second time here.)
     val heldAnswers by session.heldAnswers.collectAsStateWithLifecycle()
-    val listed = (own ?: queue.filter { it.space == name }).filter { d -> d.live && !d.held && heldAnswers.none { it.decision.id == d.id } }
+    val listed = session.marked(own ?: queue.filter { it.space == name }).filter { d -> d.live && !d.held && heldAnswers.none { it.decision.id == d.id } }
     var order by remember(name) { mutableStateOf(emptyList<String>()) }
     val decisions = DecisionModel.steady(listed, order)
     val ids = decisions.map { it.id }
@@ -210,7 +212,8 @@ fun MissionScreen(
             // The new layout has room for one thing there: its sessions. The release has its own card below.
             (track?.summary?.takeIf { it.isNotBlank() && !new }?.let { "$it · " } ?: "") +
                 MissionsApi.sessionsLine(m) + (if (m.ownTower) " · its own tower" else "") + (if (m.state == "closed") " · closed" else ""),
-            onBack = onBack,
+            // (One line in the new layout: with very large letters its card needs the room.)
+            onBack = onBack, tall = !new,
         )
         // How long its sessions have been at work (a tower that counts it): cyan while at work, live between reads.
         val activeNow = rememberNow(m.active != null)
@@ -286,8 +289,10 @@ fun MissionScreen(
         Column(Modifier.fillMaxSize().verticalScroll(at).padding(start = 14.dp, end = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // What needs the user here comes first; what the space is and does, under it.
             if (new) {
-                ReplyCard(session, space = name, onChat = onChat, followed = m.follow)
-                SpaceCards(session, name, decisions, held, done, now, host, room = (view - 34.dp).coerceAtLeast(200.dp), onQuestion, onSession, onTop = { scope.launch { at.animateScrollTo(0) } })
+                SpaceCards(session, name, decisions, held, done, now, host, room = (view - UNDER_CARD).coerceAtLeast(200.dp), onQuestion, onSession, onTop = { scope.launch { at.animateScrollTo(0) } }) {
+                    // Under the open card: it comes by itself, and the answers must not move by it. With no card open it is the first thing here.
+                    ReplyCard(session, space = name, onChat = onChat, followed = m.follow)
+                }
             }
             if (new) ending()
             // Where the space is, in plain parts (a tower that keeps briefs); the goal is in its own card below.
@@ -326,7 +331,9 @@ fun MissionScreen(
             val acts by session.acts.collectAsStateWithLifecycle()
             acts.values.filter { it.space == name && it.kind == "launch" && !it.undone && it.undo.possible }.maxByOrNull { it.atMs }?.let { ActCard(it, session) }
 
-            if (done != null && !new) AnsweredRow(done, DecisionModel.went(done, decisions))
+            val later = if (new) emptyList() else DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value, name)
+            if (done != null && !new && later.none { it.target == done.decision.id }) AnsweredRow(done, DecisionModel.went(done, decisions), told = done.asked && decisions.any { it.id == done.decision.id && it.news != null })
+            later.forEach { w -> key(w.target) { WaitsRow(w, host) {} } }
             if (!new) decisions.forEachIndexed { i, d ->
                 if (d.yours) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false, tag = if (i == 0 && decisions.count { it.open } > 1) "Next" else null)
                 else DecisionDone(d)
@@ -421,23 +428,24 @@ fun MissionScreen(
     )
     busy?.let { b ->
         CoversCards()
-        AlertDialog(
+        SaysAbove(b) { AlertDialog(
             onDismissRequest = { busy = null },
             title = { Text("Sessions are still at work") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     b.sessions.forEach { s -> Text("${s.label}: ${SessionModel.statusWord(s.status)}", style = MaterialTheme.typography.bodyMedium) }
                     Text("Closing now cuts their work in progress off.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                    NotSentAbove()
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                FinalButton("Close anyway") {
                     busy = null
                     close(force = true)
-                }) { Text("Close anyway", color = tc.failed) }
+                }
             },
             dismissButton = { TextButton(onClick = { busy = null }) { Text("Wait for them") } },
-        )
+        ) }
     }
 }
 
@@ -563,29 +571,24 @@ fun SessionSign(status: String) {
     }
 }
 
+/** Under the open card, always kept: the line of the answer just given, with its Undo, is in view also when the next card is a long one. */
+private val UNDER_CARD = 82.dp
+
 @Composable
 private fun GoalDialog(m: Mission, onDismiss: () -> Unit, onSave: (goal: String, doneWhen: String?, standing: Boolean) -> Unit) {
     var goal by remember { mutableStateOf(m.goal.orEmpty()) }
     var doneWhen by remember { mutableStateOf(m.doneWhen.orEmpty()) }
     var standing by remember { mutableStateOf(m.standing) }
     CoversCards()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("What ${m.name} is for") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(goal, { goal = it }, Modifier.fillMaxWidth(), label = { Text("Goal") }, minLines = 2, maxLines = 5)
-                OutlinedTextField(doneWhen, { doneWhen = it }, Modifier.fillMaxWidth(), label = { Text("Done when") }, placeholder = { Text("the change is live and checked") }, maxLines = 4)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Standing", style = MaterialTheme.typography.bodyLarge)
-                        Text("It has no end: it never asks to be closed.", style = MaterialTheme.typography.bodySmall, color = tc.muted)
-                    }
-                    Switch(standing, { standing = it }, colors = SwitchDefaults.colors(checkedTrackColor = tc.main, checkedThumbColor = tc.onMain))
-                }
+    WordsDialog("What ${m.name} is for", onClose = onDismiss, confirm = { TextButton(enabled = goal.isNotBlank(), onClick = { onSave(goal.trim(), doneWhen.trim().ifEmpty { null }, standing) }) { Text("Save") } }) {
+        OutlinedTextField(goal, { goal = it }, Modifier.fillMaxWidth(), label = { Text("Goal") }, minLines = 2, maxLines = 5)
+        OutlinedTextField(doneWhen, { doneWhen = it }, Modifier.fillMaxWidth(), label = { Text("Done when") }, placeholder = { Text("the change is live and checked") }, maxLines = 4)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Standing", style = MaterialTheme.typography.bodyLarge)
+                Text("It has no end: it never asks to be closed.", style = MaterialTheme.typography.bodySmall, color = tc.muted)
             }
-        },
-        confirmButton = { TextButton(enabled = goal.isNotBlank(), onClick = { onSave(goal.trim(), doneWhen.trim().ifEmpty { null }, standing) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+            Switch(standing, { standing = it }, colors = SwitchDefaults.colors(checkedTrackColor = tc.main, checkedThumbColor = tc.onMain))
+        }
+    }
 }

@@ -402,21 +402,15 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
     }
     if (renaming) {
         var text by remember { mutableStateOf(name) }
-        AlertDialog(
-            onDismissRequest = { renaming = false },
-            title = { Text("Name this tower") },
-            text = { OutlinedTextField(text, { text = it.take(40) }, singleLine = true, label = { Text("The Mac's name") }) },
-            confirmButton = { TextButton(onClick = { session.renameTower(text); renaming = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
-        )
+        WordsDialog("Name this tower", onClose = { renaming = false }, confirm = { TextButton(onClick = { session.renameTower(text); renaming = false }) { Text("Save") } }) {
+            OutlinedTextField(text, { text = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("The Mac's name") })
+        }
     }
     if (renamingPhone) {
         var text by remember { mutableStateOf(creds?.deviceName.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { renamingPhone = false },
-            title = { Text("This phone's name on the Mac") },
-            text = { OutlinedTextField(text, { text = it.take(40) }, singleLine = true, label = { Text("As Settings → Phone on the Mac lists it") }) },
-            confirmButton = {
+        WordsDialog(
+            "This phone's name on the Mac", onClose = { renamingPhone = false },
+            confirm = {
                 TextButton(enabled = text.isNotBlank(), onClick = {
                     renamingPhone = false
                     scope.launch {
@@ -426,8 +420,9 @@ fun SettingsScreen(session: TowerSession, theme: String, onTheme: (String) -> Un
                     }
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { renamingPhone = false }) { Text("Cancel") } },
-        )
+        ) {
+            OutlinedTextField(text, { text = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("As Settings → Phone on the Mac lists it") })
+        }
     }
     if (confirmUnpair) {
         AlertDialog(

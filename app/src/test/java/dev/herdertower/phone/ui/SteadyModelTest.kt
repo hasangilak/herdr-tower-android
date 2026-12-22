@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionBack
 import dev.herdertower.phone.api.DecisionOption
@@ -40,5 +41,16 @@ class SteadyModelTest {
         assertTrue("asked again", SteadyModel.asksAnew(card, card.copy(again = DecisionBack(atMs = 5))))
         assertTrue("found risky meanwhile", SteadyModel.asksAnew(card, card.copy(scores = Scores(risk = "high"))))
         assertTrue("another card", SteadyModel.asksAnew(card, card.copy(id = "b")))
+    }
+
+    @Test fun theAnswerToTheUsersQuestionWaitsUntilItIsAskedFor() {
+        val waits = card.copy(askedBack = listOf(AskedBack(1, "is it tested?", 10)), again = DecisionBack("Waiting for the answer to it, asked", 10))
+        val told = waits.copy(askedBack = listOf(AskedBack(1, "is it tested?", 10, "Yes.", "the tower", 20)), again = DecisionBack("You asked it: Yes.", 20))
+        assertFalse("nothing moves", SteadyModel.asksAnew(waits, told))
+        assertEquals(waits, SteadyModel.keep(waits, told))
+        assertTrue(SteadyModel.answered(waits, told))
+        assertFalse(SteadyModel.answered(told, told))
+        assertEquals("a press on what it shows still counts, as on the Mac", SteadyModel.asks(waits, emptyMap(), null), SteadyModel.asks(SteadyModel.keep(waits, told), emptyMap(), null))
+        assertNotEquals("shown, the answers rest a moment", SteadyModel.asks(waits, emptyMap(), null), SteadyModel.asks(told, emptyMap(), null))
     }
 }

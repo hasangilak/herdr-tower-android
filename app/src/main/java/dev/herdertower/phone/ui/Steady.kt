@@ -23,18 +23,21 @@ object SteadyModel {
 
     /** [now] with the words the card had: its state, its error and its PRs' checks are always the ones of now. */
     fun keep(shown: Decision, now: Decision): Decision = now.copy(
-        titleFull = shown.titleFull, summary = shown.summary, detail = shown.detail, full = shown.full, scores = shown.scores,
+        again = shown.again, askedBack = shown.askedBack, titleFull = shown.titleFull, summary = shown.summary, detail = shown.detail, full = shown.full, scores = shown.scores,
         options = now.options.mapIndexed { i, o -> o.copy(why = shown.options.getOrNull(i)?.why ?: o.why) },
         prs = now.prs.mapIndexed { i, p -> shown.prs.getOrNull(i)?.let { p.copy(title = it.title, summary = it.summary, body = it.body) } ?: p },
     )
+
+    /** The user's question on the card has its answer since the card shows it: more than [shown] does. */
+    fun answered(shown: Decision, now: Decision): Boolean = now.askedBack.count { it.answered } > shown.askedBack.count { it.answered }
 
     /** What an answer on this card answers: when any of it changes, the finger was meant for something else. */
     fun asks(d: Decision, known: Map<String, dev.herdertower.phone.api.Pr>, set: String?): Any =
         listOf(d.id, d.title, d.again?.atMs, d.scores?.high == true, d.detail, d.full, set, d.prs.map { p -> known[p.key]?.let(PrModel::mergePrint) ?: p.checks })
 }
 
-/** A card as it is shown: [more] when words came since that wait, [showAll] shows them. */
-class Steady(val shown: Decision, val more: Boolean, val showAll: () -> Unit)
+/** A card as it is shown: [more] when words came since that wait ([answer]: the one to the user's question on it is among them), [showAll] shows them. */
+class Steady(val shown: Decision, val more: Boolean, val answer: Boolean, val showAll: () -> Unit)
 
 @Composable
 fun rememberSteady(d: Decision): Steady {
@@ -44,5 +47,5 @@ fun rememberSteady(d: Decision): Steady {
     val anew = remember(base, d) { android.os.SystemClock.uptimeMillis() - since < STILL_MS || SteadyModel.asksAnew(base, d) }
     val shown = if (anew) d else SteadyModel.keep(base, d)
     SideEffect { if (anew && base != d) base = d }
-    return Steady(shown, more = shown != d) { base = d }
+    return Steady(shown, more = shown != d, answer = SteadyModel.answered(shown, d)) { base = d }
 }

@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.herdertower.phone.data.DecisionNotices
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionPr
 import dev.herdertower.phone.api.MergesApi
@@ -129,7 +131,7 @@ fun OpenCard(
     CompositionLocalProvider(
         LocalAsks provides SteadyModel.asks(steady.shown, known, DecisionModel.blockedSet(steady.shown, sets)?.id),
         LocalNotSent provides { notSent = it to android.os.SystemClock.uptimeMillis() },
-    ) { FaceOf(steady.shown, now, host, onQuestion, onSession, room, least, modifier, showSpace, answers, steady.showAll.takeIf { steady.more }, notSent?.first) }
+    ) { FaceOf(steady.shown, now, host, onQuestion, onSession, room, least, modifier, showSpace, answers, steady.showAll.takeIf { steady.more }, steady.answer, notSent?.first) }
 }
 
 @Composable
@@ -146,6 +148,8 @@ private fun FaceOf(
     answers: Boolean,
     /** Words came since the card opened: shows them. */
     onMore: (() -> Unit)?,
+    /** The answer to the user's question is among them. */
+    answered: Boolean,
     /** Why the last press didn't count, for a moment. */
     notSent: String?,
 ) {
@@ -161,6 +165,8 @@ private fun FaceOf(
     var headCut by remember(d.id) { mutableStateOf(false) }
     var aboutCut by remember(d.id) { mutableStateOf(false) }
     val words = rememberScrollState()
+    // Not before it is measured: a card that has just come up would say "More to read" for a moment whatever it holds.
+    val goesOn = words.maxValue != Int.MAX_VALUE && words.canScrollForward
     // Details open under what is read already: they come into view, the headline stays reachable above.
     var detailsAt by remember(d.id) { mutableIntStateOf(0) }
     // Opened for what came late: that can be the summary, so it reads on right under the question.
@@ -172,7 +178,8 @@ private fun FaceOf(
     val showLate = {
         onMore?.invoke()
         late++
-        open = true
+        // (What the user asked stands on the face, not in the details.)
+        if (!answered) open = true
     }
     val big = LocalDensity.current.fontScale > 1.3f
     // A short screen: a smaller headline and a reason of one line, so a line or two of what it is about still show above the answers.
@@ -202,7 +209,7 @@ private fun FaceOf(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        listOfNotNull(FaceModel.line(d, now, showSpace).ifEmpty { null }, if (d.back != null) "back from hold" else if (d.again != null) "asked again" else null).joinToString(" · "),
+                        listOfNotNull(FaceModel.line(d, now, showSpace).ifEmpty { null }, if (d.back != null) "back from hold" else null).joinToString(" · "),
                         Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     CardMenu(d, host, onQuestion, onSession)
@@ -214,6 +221,7 @@ private fun FaceOf(
                     }.semantics { heading() }, style = headStyle, color = tc.text,
                     maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
+                Exchange(d, onAnswer = showLate.takeIf { answered && onMore != null })
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
                 if (d.kind == "merge") CompositionLocalProvider(LocalInText provides true) { MergeFace(d, host, known) { aboutCut = it } }
                 else if (face.summary.isNotEmpty()) Text(
@@ -272,7 +280,7 @@ private fun FaceOf(
                             val strong = FontWeight.SemiBold
                             Box(contentAlignment = if (wrapped) Alignment.CenterStart else Alignment.CenterEnd) {
                                 Text(if (big) "Details ▾" else "New details ▾", Modifier.alpha(0f).clearAndSetSemantics {}, fontWeight = strong, maxLines = 1)
-                                Text(if (onMore != null) (if (big) "New ▾" else "New details ▾") else if (open) "Less ▴" else "Details ▾", color = if (onMore != null) tc.text else tc.muted, fontWeight = if (onMore != null) strong else null, maxLines = 1)
+                                Text(if (onMore != null) (if (answered) "Answer ▾" else if (big) "New ▾" else "New details ▾") else if (open) "Less ▴" else "Details ▾", color = if (onMore != null) tc.text else tc.muted, fontWeight = if (onMore != null) strong else null, maxLines = 1)
                             }
                         }
                     }
@@ -290,12 +298,12 @@ private fun FaceOf(
                 says(Modifier)
                 // Over the words where there is no room for it below: it takes none, so nothing moves by it.
                 if (notSent != null && !under) NotSentWords(notSent, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 4.dp))
-                else if (words.canScrollForward || onMore != null && !under) Text(
+                else if (goesOn || onMore != null && !under) Text(
                     // Short where there is little room: it must not lie on the question itself.
                     // Words that came late are said here too when the row that says it is out of view.
-                    if (onMore != null && !under) "New ▾" else if (short || big) "More ↓" else "More to read ↓",
+                    if (onMore != null && !under) (if (answered) "Answer ▾" else "New ▾") else if (short || big) "More ↓" else "More to read ↓",
                     Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp)).background(tc.screen)
-                        .then(if (onMore != null && !under) Modifier.clickable(role = Role.Button, onClickLabel = "Show the new details", onClick = showLate).semantics { contentDescription = "New details" } else Modifier.semantics { contentDescription = "More to read" })
+                        .then(if (onMore != null && !under) Modifier.clickable(role = Role.Button, onClickLabel = if (answered) "Show the answer" else "Show the new details", onClick = showLate).semantics { contentDescription = if (answered) "Your question is answered" else "New details" } else Modifier.semantics { contentDescription = "More to read" })
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium, color = tc.screenText,
                 )
@@ -312,7 +320,7 @@ private fun FaceOf(
             if (answers) {
                 warns()
                 // More of the words below: a line says so, where they go under the answers.
-                HorizontalDivider(color = if (words.canScrollForward || words.canScrollBackward) tc.edge else Color.Transparent)
+                HorizontalDivider(color = if (goesOn || words.canScrollBackward) tc.edge else Color.Transparent)
                 taps(Modifier.heightIn(max = most))
             }
         }
@@ -375,7 +383,7 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
     val still = rememberStill(a.label to a.why, on)
     val fg = if (!on) tc.muted else if (a.pick) tc.onDecision else tc.text
     Row(
-        modifier.still(still).fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+        modifier.still(still).alpha(if (!on || still.ready()) 1f else WAITS).fillMaxWidth().heightIn(min = 48.dp).clip(shape)
             .then(if (a.pick && on) Modifier.background(tc.decision) else Modifier.background(tc.text.copy(alpha = 0.06f)).border(1.dp, tc.text.copy(alpha = 0.22f), shape))
             .clickable(enabled = on, role = Role.Button, onClickLabel = a.label, onClick = still.tap(a.act))
             .semantics { if (!on) disabled(); a.said?.let { stateDescription = it } }.padding(horizontal = 14.dp, vertical = if (short) 7.dp else 10.dp),
@@ -453,10 +461,40 @@ private fun Minds(p: DecisionPr, broken: Boolean = true) {
     if (scoreShown(p.score, p.impact)) PrModel.scoreShort(p.score)?.takeIf { it.second }?.let { (line, _) -> Text(line, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 }
 
+/**
+ * How the card came back, right under the question: what the user asked on it
+ * with its answer, or the tower's line while it waits. An answer that comes
+ * while the card is open takes the line's own place ([onAnswer] shows it), so
+ * nothing under it moves.
+ */
+@Composable
+private fun Exchange(d: Decision, onAnswer: (() -> Unit)?) {
+    FaceModel.cameBack(d)?.let { line ->
+        val style = MaterialTheme.typography.bodyMedium
+        if (onAnswer == null) Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.decisionInk)
+        else Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Show the answer", onClick = onAnswer)) {
+            Text(line, Modifier.alpha(0f).clearAndSetSemantics {}, style = style)
+            Text("Your question is answered. Show it ▾", Modifier.matchParentSize().semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.live, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    FaceModel.shownExchange(d).forEach { Asked(it) }
+}
+
+/** A question of the user's on a card, and what it was answered. */
+@Composable
+private fun Asked(a: AskedBack) = Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(DecisionNotices.asked(a), style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+    Text(if (a.answered) DecisionNotices.says(a) else "No answer yet.", style = MaterialTheme.typography.bodyMedium, color = if (a.answered) tc.text else tc.muted, fontWeight = if (a.answered) FontWeight.Medium else null)
+}
+
 /** Everything the face leaves out, in sentences: what was cut there, who asks, why it is the user's, the risk, then the message or command whole. */
 @Composable
 private fun CardDetails(d: Decision, face: FaceModel.Face, headCut: Boolean, aboutCut: Boolean) {
-    DecisionModel.topLine(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk) }
+    DecisionModel.backLine(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk) }
+    if (d.askedBack.size > FaceModel.shownExchange(d).size) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Small("What you asked")
+        d.askedBack.sortedBy { it.n }.forEach { Asked(it) }
+    }
     // Cut on the face, and not said again by the full message below.
     val rest = if (d.summary.isBlank()) "" else DecisionModel.unshown(d).orEmpty()
     if (headCut && face.head !in rest) Detail("The whole question", face.head)
@@ -506,9 +544,11 @@ private fun Detail(what: String, text: String) = Column(Modifier.semantics(merge
 @Composable
 private fun CardMenu(d: Decision, host: DecisionHost, onQuestion: (String) -> Unit, onSession: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    // Meant for the card that stood here a moment ago, it would put another one away.
+    val still = rememberStill(d.id, true)
     Box(Modifier.size(MENU), contentAlignment = Alignment.Center) {
         Box(
-            Modifier.requiredSize(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "More for this decision") { menu = true }.semantics { contentDescription = "More for this decision" },
+            Modifier.still(still).requiredSize(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "More for this decision") { if (still.left() == 0L) menu = true }.semantics { contentDescription = "More for this decision" },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filled.MoreVert, null, Modifier.size(20.dp), tint = tc.muted) }
         DropdownMenu(menu, { menu = false }) {

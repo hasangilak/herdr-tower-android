@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import dev.herdertower.phone.MainActivity
 import dev.herdertower.phone.R
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionsApi
 import dev.herdertower.phone.tower
@@ -77,13 +78,15 @@ class DecisionNotices internal constructor(
             val new = known.add(d.id)
             // Back from hold: notified once, as a new one is, for each time it came back (the mark is kept with the seen ids).
             val back = d.back?.takeIf { it.atMs > 0 }?.let { known.add(backMark(d.id, it.atMs)) } == true
-            changed = changed || new || back
+            // The user asked something on it and has the answer: news, once for each answer (another one to the same question can follow).
+            val told = d.askedBack.filter { it.answered && known.add(askedMark(d.id, it)) }.isNotEmpty()
+            changed = changed || new || back || told
             if (!d.open || d.muted || d.held) {
                 if (!new) out.cancel(d.id)
                 continue
             }
             val showing = out.active()
-            if ((new || back) && background && canPost()) {
+            if ((new || back || told && d.news != null) && background && canPost()) {
                 out.post(d)
                 shownAs[d.id] = face(d)
             } else if (d.id in showing && shownAs[d.id] != face(d) && canPost()) {
@@ -168,13 +171,14 @@ class DecisionNotices internal constructor(
                 Intent(context, MainActivity::class.java).setAction(ACTION_OPEN).putExtra(EXTRA_ID, d.id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val text = failure?.let { dev.herdertower.phone.ui.DecisionModel.said("Couldn't answer", it) } ?: brief(d)
+            val news = d.news.takeIf { failure == null }
+            val text = failure?.let { dev.herdertower.phone.ui.DecisionModel.said("Couldn't answer", it) } ?: news?.let(::says) ?: brief(d)
             val b = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_tower)
-                .setContentTitle(d.title.ifBlank { "A decision waits for you" })
+                .setContentTitle(news?.let(::asked) ?: d.title.ifBlank { "A decision waits for you" })
                 .setContentText(text)
                 // Opened out: the whole decision once (the title's one line cuts a long one short), what it's about, what waits on it.
-                .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(bigTitle(d)).bigText(bigText(d, failure?.let { text })))
+                .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(if (news != null) "Your question is answered" else bigTitle(d)).bigText(if (news != null) newsText(d) else bigText(d, failure?.let { text })))
                 .setSubText(d.space.takeIf { it.isNotBlank() })
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 // On a locked screen: that a decision waits, not which (it can be about private work),
@@ -182,7 +186,7 @@ class DecisionNotices internal constructor(
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(
                     NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_tower)
-                        .setContentTitle("A decision waits for you").setCategory(NotificationCompat.CATEGORY_REMINDER).build(),
+                        .setContentTitle(if (news != null) "Your question is answered" else "A decision waits for you").setCategory(NotificationCompat.CATEGORY_REMINDER).build(),
                 )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 // Replaced (a failure said, the card changed): no sound, no buzz, no peek.
@@ -200,8 +204,9 @@ class DecisionNotices internal constructor(
                 b.addAction(NotificationCompat.Action.Builder(0, label, answer).setAuthenticationRequired(true).build())
             }
             b.addAction(0, "Open", open)
-            // Swiped away (or Clear all): the decision is dismissed on the tower too, so it doesn't wait there.
-            b.setDeleteIntent(
+            // Swiped away (or Clear all): the decision is dismissed on the tower too, so it doesn't wait there. An answer that was read is
+            // only read: its card stays.
+            if (swipeDismisses(d)) b.setDeleteIntent(
                 PendingIntent.getBroadcast(
                     context, (d.id + "#discard").hashCode(),
                     Intent(context, Receiver::class.java).setAction(ACTION_DISCARD).putExtra(EXTRA_ID, d.id),
@@ -282,6 +287,19 @@ class DecisionNotices internal constructor(
                 ?: d.again?.why?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() }
                 ?: listOf(d.why.trim().replaceFirstChar { it.uppercase() }, if (d.waiting > 0 || d.why.isBlank()) DecisionsApi.stake(d) else "", if (d.count > 1) "asked ${d.count}×" else "").filter { it.isNotBlank() }.joinToString(" · ")
 
+        /** Whether swiping [d]'s notification away dismisses [d]: not when it tells the user what they asked. They read it, that is all. */
+        fun swipeDismisses(d: Decision): Boolean = d.news == null
+
+        /** "You asked: is it tested?" */
+        fun asked(a: AskedBack): String = "You asked: ${a.words.trim().replace(Regex("\\s+"), " ")}"
+
+        /** "The tower: Yes, on two phones." */
+        fun says(a: AskedBack): String = (a.by.trim().replaceFirstChar { it.uppercase() }.takeIf { it.isNotEmpty() }?.let { "$it: " } ?: "") + a.answer.trim()
+
+        /** Opened out: every question of the user's that has its answer, the latest first, then the card it is about. */
+        fun newsText(d: Decision): String =
+            (d.askedBack.filter { it.answered }.sortedByDescending { it.answeredMs ?: 0 }.take(3).map { asked(it) + "\n" + says(it) } + d.title.trim()).filter { it.isNotEmpty() }.joinToString("\n\n")
+
         /** Under the title, in one line: what it is about when the tower says it (a command: what it does, else the command), else why and what waits. */
         fun brief(d: Decision): String =
             if (d.back != null || d.again != null) line(d)
@@ -303,16 +321,20 @@ class DecisionNotices internal constructor(
         internal fun face(d: Decision): String =
             listOf(d.title, d.detail, d.summary, d.why, d.count, d.waiting, d.again?.why, d.again?.atMs, d.back?.why, d.options.map { it.label }, actions(d)).joinToString("\u0000")
 
+        /** The seen set's mark for the answer to a question of the user's: by its number and when it was answered. */
+        internal fun askedMark(id: String, a: AskedBack) = "$id@asked:${a.n}:${a.answeredMs}"
+
         /** The seen set's mark for a decision back from hold at [atMs]. */
         internal fun backMark(id: String, atMs: Long) = "$id@back:$atMs"
 
         /**
          * The answers a notification offers: the first two as the card shows
          * them (the tower's pick first), each with its index. None for one that needs a look first (its card says
-         * what it would do first, in the app) or for a decision with nothing to pick.
+         * what it would do first, in the app), for a decision with nothing to pick, or for one that answers a question of
+         * the user's: who asked first reads that, then decides.
          */
         fun actions(d: Decision): List<Pair<Int, String>> =
-            if (!DecisionsApi.answerable(d) || DecisionsApi.needsLook(d)) emptyList()
+            if (!DecisionsApi.answerable(d) || DecisionsApi.needsLook(d) || d.news != null) emptyList()
             else DecisionsApi.answerOrder(d).filter { d.options[it].label.isNotBlank() }.take(2).map { it to short(d.options[it].label) }
                 // Two that begin alike would be the same button twice.
                 .let { two -> if (two.distinctBy { it.second }.size == two.size) two else emptyList() }

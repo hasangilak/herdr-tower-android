@@ -1,5 +1,7 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.DecisionsApi
+import androidx.compose.runtime.DisposableEffect
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -38,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +64,7 @@ import dev.herdertower.phone.data.Link
 import dev.herdertower.phone.data.TowerSession
 import dev.herdertower.phone.tower
 import dev.herdertower.phone.orb.OrbGlyph
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** A line above the open card with its gap, also in large letters. */
@@ -141,16 +146,29 @@ fun OpenQueue(
     }
     val answered by session.answeredHere.collectAsStateWithLifecycle()
     val done = answered?.takeIf { it.atMs >= cameAt }
-    val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } }
+    val later = DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value)
+    // The last one given here has its Undo above the card already (in large letters that line is too short to say it all).
+    val doneWaits = done?.let { a -> later.firstOrNull { it.target == a.decision.id } }
+    var saidAbove by remember { mutableStateOf(false) }
+    val laterBelow = if (saidAbove && LocalDensity.current.fontScale <= 1.3f) later - setOfNotNull(doneWaits) else later
+    val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }
     val focus = DecisionModel.focus(waiting, picked, showing).first
-    val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
+    val missed = waiting.lastOrNull { (it.error != null || done?.lost == true && it.id == done.decision.id) && it.id != focus?.id }
     val rest = waiting.filter { it.id != focus?.id }
+    if (focus != null) LaunchedEffect(focus.id, focus.news != null, done) { session.backSeen(focus) }
+    val place = remember { Place() }
+    val gone = place.now(session, waiting, focus, picked)
     LaunchedEffect(focus?.id, picked) {
         val before = showing
         showing = focus?.id
         if (focus == null || before == focus.id) return@LaunchedEffect
         if (before == null) return@LaunchedEffect
         if (picked == focus.id) list.animateScrollToItem(0) else if (list.canScrollBackward) list.scrollToItem(0)
+    }
+    var stood by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(focus?.id) {
+        picked = DecisionModel.stillPicked(picked, stood, focus?.id)
+        stood = focus?.id
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -171,6 +189,8 @@ fun OpenQueue(
                         // A lost connection is a line at the top; only what the user has to do something about stands here.
                         if (LinkModel.connectionNotice(link)?.action == NoticeAction.Repair || rememberLocalNetwork { }.needed) ConnectionNotice(link, session, onRepair)
                         val last = held.lastOrNull()
+                        val undo = remember { UndoStood() }
+                        if (last != null) SideEffect { undo.stands(last) }
                         // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
                         val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
                         // On its side a small phone (or any with large letters) has room for that line or for a question of two lines, not for both:
@@ -180,15 +200,26 @@ fun OpenQueue(
                             val snack = LocalSnack.current
                             LaunchedEffect(done) { snack(AnswerLineModel.done(done, DecisionModel.went(done, decisions))) }
                         }
+                        val asked = if (done?.asked == true) rest.firstOrNull { it.id == done.decision.id } else null
+                        // Whether the last answer has a line at all: not while its card is the open one.
+                        val says = !tiny && done != null && (asked != null || waiting.none { it.id == done.decision.id })
                         val went: @Composable () -> Unit = {
-                            if (!tiny && done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+                            if (says && asked != null) AskedLine(asked, done!!) { picked = asked.id }
+                            else if (says && done != null) {
+                                SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host, undo, tight) { picked = it }
+                                DisposableEffect(Unit) {
+                                    saidAbove = true
+                                    onDispose { saidAbove = false }
+                                }
+                            }
                         }
+                        val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, asked?.takeIf { it.news != null || it.unheard }?.again?.atMs)
                         val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
-                        // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does.
+                        // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does (what a command did is said for a moment, with its Undo).
                         val risky = LocalDensity.current.fontScale > 1.3f && focus?.let { FaceModel.warning(it, LocalImpact.current) } != null
-                        if (tight && last == null && (LocalLinkSays.current != null || risky)) below()
+                        if (tight && last == null && LocalLinkSays.current != null) below()
                         else if (!tight || last == null) ReplySlot(
-                            session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), wrongAt = if (tight && missed != null) wrongAt else 0, otherwise = { if (tight) below() },
+                            session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), wrongAt = if (!tight) 0 else if (missed != null) wrongAt else wantsAt, short = tight, onlyUndo = risky, otherwise = { if (tight) below() },
                         )
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
@@ -198,13 +229,16 @@ fun OpenQueue(
                             }
                         } else if (!tight) below()
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
-                        if (focus != null) key(focus.id) {
-                            OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.weight(1f, fill = false), answers = (!typing || view > 300.dp) && !(tiny && last != null))
-                        } else {
-                            Text(
-                                if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
-                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
-                            )
+                        Box(Modifier.weight(1f, fill = false).keeping(place, last), contentAlignment = Alignment.BottomCenter) {
+                            if (gone != null) Receipt(gone, session, host)
+                            else if (focus != null) key(focus.id) {
+                                OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.onSizeChanged { place.high = it.height }, answers = (!typing || view > 300.dp) && !(tiny && last != null))
+                            } else {
+                                Text(
+                                    if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
+                                )
+                            }
                         }
                     }
                 }
@@ -212,6 +246,7 @@ fun OpenQueue(
                     item(key = "more") { SectionLabel("${rest.size} more waiting") }
                     items(rest, key = { "r" + it.id }) { d -> WaitingRow(d, now) { picked = d.id } }
                 }
+                items(laterBelow, key = { "w" + it.target }) { w -> WaitsRow(w, host) { picked = it } }
                 // Answered elsewhere, or by the tower.
                 items(busy, key = { "b" + it.id }) { DecisionDone(it) }
                 if (onHold.isNotEmpty()) {
@@ -260,6 +295,8 @@ fun SpaceCards(
     onQuestion: (String) -> Unit,
     onSession: (String) -> Unit,
     onTop: () -> Unit,
+    /** What the space's tower says, under the open card and its line. */
+    reply: @Composable () -> Unit = {},
 ) {
     val feel = rememberFeel()
     UndoFor(host, feel)
@@ -278,11 +315,25 @@ fun SpaceCards(
     }
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val rest = waiting.filter { it.id != focus?.id }
-    LaunchedEffect(focus?.id) { showing = focus?.id }
-    if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room), showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
-    // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
+    LaunchedEffect(focus?.id) {
+        picked = DecisionModel.stillPicked(picked, showing, focus?.id)
+        showing = focus?.id
+    }
+    if (focus != null) LaunchedEffect(focus.id, focus.news != null, done) { session.backSeen(focus) }
+    val place = remember(space) { Place() }
+    val gone = place.now(session, waiting, focus, picked)
     val last = held.lastOrNull { it.decision.space == space }
-    val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
+    val undo = remember(space) { UndoStood() }
+    if (last != null) SideEffect { undo.stands(last) }
+    if (gone != null || focus != null || last != null) Box(Modifier.fillMaxWidth().keeping(place, last)) {
+        if (gone != null) Receipt(gone, session, host)
+        else if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room).onSizeChanged { place.high = it.height }, showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
+    }
+    // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
+    val missed = waiting.lastOrNull { (it.error != null || done?.lost == true && it.id == done.decision.id) && it.id != focus?.id }
+    val later = DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value, space)
+    val doneWaits = done?.let { a -> later.firstOrNull { it.target == a.decision.id } }
+    val sent = last == null && missed == null && done != null && waiting.none { it.id == done.decision.id }
     if (last != null) HeldLine(last) {
         session.takeBack()?.let {
             feel(Feel.Back)
@@ -292,7 +343,14 @@ fun SpaceCards(
     } else if (missed != null) WrongLine(missed) {
         picked = missed.id
         onTop()
-    } else if (done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+    } else if (done?.asked == true && rest.any { it.id == done.decision.id }) AskedLine(rest.first { it.id == done.decision.id }, done) {
+        picked = done.decision.id
+        onTop()
+    } else if (sent) SentLine(done!!, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session, doneWaits, host, undo) {
+        picked = it
+        onTop()
+    }
+    reply()
     if (rest.isNotEmpty()) SectionLabel("${rest.size} more waiting")
     rest.forEach { d ->
         key(d.id) {
@@ -302,7 +360,15 @@ fun SpaceCards(
             }
         }
     }
-    decisions.filter { d -> !d.yours && d.id != done?.decision?.id && held.none { it.decision.id == d.id } }.forEach { DecisionDone(it) }
+    (if (sent && LocalDensity.current.fontScale <= 1.3f) later - setOfNotNull(doneWaits) else later).forEach { w ->
+        key(w.target) {
+            WaitsRow(w, host) {
+                picked = it
+                onTop()
+            }
+        }
+    }
+    decisions.filter { d -> !d.yours && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }.forEach { DecisionDone(it) }
     if (onHold.isNotEmpty()) SectionLabel(DecisionModel.holdLabel(onHold.size))
     onHold.forEach { d -> key(d.id) { HeldRow(d, now, host, onQuestion, onSession, room, showSpace = false) } }
 }
@@ -345,7 +411,9 @@ private fun WaitingRow(d: Decision, now: Long, showSpace: Boolean = true, onClic
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(head, style = MaterialTheme.typography.bodyLarge, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(FaceModel.line(d, now, showSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The user asked something on it: that the answer is there is what they look for.
+        if (d.news != null) Text("Your question is answered", style = MaterialTheme.typography.bodySmall, color = tc.live, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else Text(FaceModel.line(d, now, showSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -364,13 +432,23 @@ private fun rememberExchange(session: TowerSession): ReplyModel.Exchange? {
 
 /** The tower's last reply in one line; a tap opens it where it is, above the card. */
 @Composable
-private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** When an answer didn't go in that wants the same line; 0 = none. */ wrongAt: Long = 0, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
+private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** Since when a line with something to press wants the same place (an answer that didn't go in, one with Undo, a question asked); 0 = none. */ wrongAt: Long = 0, /** Room for one line. */ short: Boolean = false, /** Only what a command just did, while it can be undone. */ onlyUndo: Boolean = false, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
     var open by rememberSaveable { mutableLongStateOf(0L) }
     var closedAt by rememberSaveable { mutableLongStateOf(0L) }
     val x = rememberExchange(session)
     val now = rememberNow(x != null)
-    if (x == null || !ReplyModel.shows(x, closedAt, now) || !ReplyModel.first(x, wrongAt)) return otherwise()
-    if (open == x.askedAt && open != 0L || x.act != null) {
+    val acts by session.acts.collectAsStateWithLifecycle()
+    val act = x?.act?.let { acts[it.id] ?: it }
+    val taking = act?.let { rememberActUndo(it, session) }
+    var fresh by remember(act?.id) { mutableStateOf(act != null && ReplyModel.newAct(x.at, System.currentTimeMillis()) > 0) }
+    LaunchedEffect(act?.id) {
+        if (x != null) delay(ReplyModel.newAct(x.at, System.currentTimeMillis()))
+        fresh = false
+    }
+    if (x == null || !ReplyModel.shows(x, closedAt, now) || !ReplyModel.first(x, wrongAt) || onlyUndo && !(act?.undoable == true && (fresh || taking?.open == true))) return otherwise()
+    // Read whole in the conversation: here it would have two lines, and take the card's question away.
+    if (act != null && taking != null && short) return ActLine(act, taking, onRead = onChat)
+    if (open == x.askedAt && open != 0L || act != null) {
         Box(modifier.clip(RoundedCornerShape(22.dp)).nestedScroll(TextScroll).verticalScroll(rememberScrollState())) { ReplyCard(session, space = null, onChat = onChat, onClosed = { closedAt = System.currentTimeMillis() }) }
         return
     }

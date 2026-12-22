@@ -20,6 +20,9 @@ open class TowerApiException(
     /** A word the error carries beside its code (`state`, `action`). */
     fun word(key: String): String? = (extra?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
+    /** A number the error carries (`at_ms`); null when it has none. */
+    fun number(key: String): Long? = (extra?.get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
+
     /** A list the error carries (`sessions`, `prs`), decoded with [read]; empty when it has none. */
     fun <T> list(key: String, read: (kotlinx.serialization.json.JsonElement) -> T?): List<T> =
         (extra?.get(key) as? JsonArray)?.mapNotNull { runCatching { read(it) }.getOrNull() }.orEmpty()

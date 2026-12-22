@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.DecisionsApi
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,7 +105,8 @@ fun QueueScreen(
     val waiting = decisions.filter { it.yours }
     val answered by session.answeredHere.collectAsStateWithLifecycle()
     val done = answered?.takeIf { it.atMs >= cameAt }
-    val busy = decisions.filter { (it.state == "answering" || it.state == "answered") && it.id != done?.decision?.id }
+    val later = DecisionsApi.waitingAnswers(session.answersWaiting.collectAsStateWithLifecycle().value)
+    val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && later.none { it.target == d.id } }
     val (focus, tag) = DecisionModel.focus(waiting, picked, showing)
     val rest = waiting.filter { it.id != focus?.id }
     val (need, line) = DecisionModel.status(waiting.size, MissionsApi.working(missions), reach, current)
@@ -116,6 +118,11 @@ fun QueueScreen(
         // (0 is the notices and the reply above them: a long one would leave the card off the screen.)
         if (picked == focus.id && before != focus.id) list.animateScrollToItem(1)
         else if (before != null && before != focus.id && list.canScrollBackward) list.scrollToItem(1)
+    }
+    var stood by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(focus?.id) {
+        picked = DecisionModel.stillPicked(picked, stood, focus?.id)
+        stood = focus?.id
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -129,13 +136,14 @@ fun QueueScreen(
                     RuleOffers(session)
                 }
             }
-            if (done != null) item(key = "done") { AnsweredRow(done, DecisionModel.went(done, decisions), onOpen = { picked = done.decision.id }) }
+            if (done != null && later.none { it.target == done.decision.id }) item(key = "done") { AnsweredRow(done, DecisionModel.went(done, decisions), told = done.asked && decisions.any { it.id == done.decision.id && it.news != null }, onOpen = if (rest.any { it.id == done.decision.id }) ({ picked = done.decision.id }) else null) }
             // By its own key: what was unfolded in one card isn't unfolded in the next.
             if (focus != null) item(key = "o" + focus.id) {
                 DecisionCard(focus, now, host, onQuestion, onSession, tag = tag)
             }
             // Answered elsewhere, or by the tower: under the open card, which they'd push down and pull up again.
             items(busy, key = { "b" + it.id }) { DecisionDone(it) }
+            items(later, key = { "w" + it.target }) { w -> WaitsRow(w, host) { picked = it } }
             if (waiting.isEmpty() && busy.isEmpty()) item(key = "empty") {
                 EmptyBox(if (current) "Nothing needs you." else if (readAt > 0) "Can't tell right now. Nothing waited at ${dayClock(readAt)}." else "Can't tell right now: your queue wasn't read yet.")
             }
@@ -242,11 +250,16 @@ object ReplyModel {
     fun shows(x: Exchange?, closedAt: Long, now: Long, freshMs: Long = FRESH_MS): Boolean =
         x != null && x.at > closedAt && now - x.at < freshMs
 
-    /** Whether it has the one line there is room for, over an answer that didn't go in at [wrongAt] (0 = none): the newer of the two. */
+    /** Whether it has the one line there is room for, over a line with something to press, there since [wrongAt] (0 = none): the newer of the two. */
     fun first(x: Exchange, wrongAt: Long): Boolean = x.at >= wrongAt
 
     /** "You, to the main tower", "You, to the sandbox tower". */
     fun who(space: String?): String = if (space == null) "You, to the main tower" else "You, to the $space tower"
+
+    /** How much longer (ms) what a command did at [at] is said over a card with a warning, where they don't both fit: long enough to see it and take it back. */
+    fun newAct(at: Long, now: Long): Long = (at + NEW_ACT_MS - now).coerceIn(0, NEW_ACT_MS)
+
+    const val NEW_ACT_MS = 20_000L
 
     /** How long a reply stays on the queue; after that the queue is the queue again, and the reply is in the conversation. */
     const val FRESH_MS = 10 * 60_000L

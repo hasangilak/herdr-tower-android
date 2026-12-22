@@ -302,7 +302,8 @@ object DecisionModel {
 
     /** The snack once it went: "Sent to its session: …" (several: "to 2 sessions"). */
     fun noteSent(r: dev.herdertower.phone.api.DecisionAnswered): String =
-        if (r.to.size > 1) "Sent to ${r.to.size} sessions. The card stays here for the merge." else "Sent to its session. The card stays here for the merge."
+        if (r.reading) "Being read first. A question gets its answer here on the card, a change goes to the session that wrote it."
+        else if (r.to.size > 1) "Sent to ${r.to.size} sessions. The card stays here for the merge." else "Sent to its session. The card stays here for the merge."
 
     /**
      * What a card without answers to tap offers instead: the stepper for a
@@ -378,15 +379,25 @@ object DecisionModel {
         return list.sortedBy { at[it.id] ?: Int.MAX_VALUE }
     }
 
+    /**
+     * The card the user [picked] stays theirs until another one took its place
+     * ([stood] there before, [now] it is another, or none): when it comes back
+     * later (it was answered and asks something, say), it doesn't push the
+     * one that is open then out of its place.
+     */
+    fun stillPicked(picked: String?, stood: String?, now: String?): String? = if (picked != null && stood == picked && now != picked) null else picked
+
     /** What became of the last answer given here. */
-    enum class Went { OnItsWay, In, Failed }
+    enum class Went { Reading, Asked, OnItsWay, In, Failed }
 
     /**
      * Where the answer [a] is now, by the queue's [list]: the tower takes an
      * answered decision off it, keeps one whose answer it is still typing
      * into the session, and opens it again when that failed.
      */
-    fun went(a: TowerSession.AnsweredHere, list: List<Decision>): Went = when (list.firstOrNull { it.id == a.decision.id }?.state) {
+    fun went(a: TowerSession.AnsweredHere, list: List<Decision>): Went = if (a.asked) Went.Asked else if (a.lost) Went.Failed
+    // (Its card can be on hold meanwhile, and off the queue: that doesn't make it answered.)
+    else if (a.reading) Went.Reading else when (list.firstOrNull { it.id == a.decision.id }?.state) {
         "answering" -> Went.OnItsWay
         "open", DecisionsApi.SENDING -> Went.Failed
         else -> Went.In
@@ -395,7 +406,7 @@ object DecisionModel {
     /** "Answered: Allow once", "On its way: Allow once", "Didn't go in: Allow once". */
     fun wentLine(a: TowerSession.AnsweredHere, went: Went): String {
         val words = a.answer.trim().replace(Regex("""\s+"""), " ")
-        val head = when (went) { Went.OnItsWay -> "On its way"; Went.In -> "Answered"; Went.Failed -> "Didn't go in" }
+        val head = when (went) { Went.Reading -> "Reading"; Went.Asked -> "Asked"; Went.OnItsWay -> "On its way"; Went.In -> "Answered"; Went.Failed -> "Didn't go in" }
         return if (words.isEmpty()) head else "$head: $words"
     }
 
@@ -617,6 +628,31 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         snack(if (e is DecisionOver) e.message.orEmpty() else DecisionModel.said("Couldn't answer", TowerSession.describe(e)))
     }
 
+    /** Answers being taken back now, by their card (or question). */
+    var takingBack by mutableStateOf(emptySet<String>())
+        private set
+
+    /**
+     * Takes an answer back that the tower has and that isn't in yet. Its card
+     * opens when that is quick ([onBack]); later the user may be at another
+     * one, which stays: then a line says where it is.
+     */
+    fun takeBack(w: dev.herdertower.phone.api.WaitingAnswer, onBack: (String) -> Unit) {
+        if (w.target in takingBack) return
+        takingBack = takingBack + w.target
+        val from = android.os.SystemClock.uptimeMillis()
+        scope.launch {
+            session.takeBack(w).onSuccess { r ->
+                feel(Feel.Back)
+                val partly = AnswerLineModel.back(r) { a -> r.decision?.sessions?.firstOrNull { it.address == a }?.label ?: a }
+                if (r.decision?.held == false && android.os.SystemClock.uptimeMillis() - from < 1_000) onBack(r.decision.id)
+                else if (partly == null) snack(if (r.decision?.held == true) "Taken back. Its card is on hold." else "Taken back. Its card waits in your queue again.")
+                partly?.let(snack)
+            }.onFailure { snack(AnswerLineModel.notBack(it)) }
+            takingBack = takingBack - w.target
+        }
+    }
+
     fun dismiss(d: Decision) {
         if (!canAnswer()) return
         scope.launch { session.dismissDecision(d).onSuccess { snack("Dismissed.") }.onFailure { snack(TowerSession.describe(it)) } }
@@ -636,22 +672,17 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             var text by remember(d.id) { mutableStateOf(session.typedAnswers[d.id].orEmpty()) }
             // What is typed answers the question the field opened with: it was in view since then.
             val since = remember(d.id) { android.os.SystemClock.uptimeMillis() }
-            AlertDialog(
-                onDismissRequest = { words = null },
-                title = { Text("Your answer") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
-                        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("Say what should happen") })
-                    }
-                },
-                confirmButton = {
+            WordsDialog(
+                "Your answer", onClose = { words = null },
+                confirm = {
                     TextButton(enabled = text.isNotBlank(), onClick = {
                         if (sendWords(d, text.trim(), android.os.SystemClock.uptimeMillis() - since)) words = null
                     }) { Text("Send") }
                 },
-                dismissButton = { TextButton(onClick = { words = null }) { Text("Cancel") } },
-            )
+            ) {
+                Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("Say what should happen") })
+            }
         }
         merging?.let { p ->
             val prs by session.prs.collectAsStateWithLifecycle()
@@ -709,49 +740,39 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             var going by remember(d.id) { mutableStateOf(false) }
             // Which PR, when the card has several; null: all of them.
             var which by remember(d.id) { mutableStateOf<String?>(null) }
-            AlertDialog(
-                onDismissRequest = { asking = null },
-                title = { Text("Ask for a change") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (d.prs.size > 1 && which == null) "It goes to the sessions that wrote them. The card stays here for the merge." else "It goes to the session that wrote it. The card stays here for the merge.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
-                        if (d.prs.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Toggle("All ${d.prs.size}", on = which == null) { which = null }
-                            d.prs.forEach { p -> Toggle("#${p.number}", on = which == p.key) { which = p.key } }
-                        }
-                        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
-                    }
-                },
-                confirmButton = {
+            WordsDialog(
+                "Ask for a change", onClose = { asking = null },
+                confirm = {
                     TextButton(enabled = text.isNotBlank() && !going, onClick = {
                         going = true
                         askMore(d, text.trim(), which) { ok -> going = false; if (ok) asking = null }
                     }) { Text(if (going) "Sending…" else "Send") }
                 },
-                dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } },
-            )
+            ) {
+                Text(if (d.prs.size > 1 && which == null) "It goes to the sessions that wrote them. The card stays here for the merge." else "It goes to the session that wrote it. The card stays here for the merge.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                if (d.prs.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Toggle("All ${d.prs.size}", on = which == null) { which = null }
+                    d.prs.forEach { p -> Toggle("#${p.number}", on = which == p.key) { which = p.key } }
+                }
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
+            }
         }
         holding?.let { d ->
             CoversCards()
             var reason by remember(d.id) { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { holding = null },
-                title = { Text("Put it on hold") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        Text("It stays open, off your queue and uncounted, and comes back by itself when it changes.", style = MaterialTheme.typography.bodySmall, color = tc.faint)
-                        OutlinedTextField(reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 1, maxLines = 4, placeholder = { Text("What it waits for (optional)") })
-                    }
-                },
-                confirmButton = {
+            WordsDialog(
+                "Put it on hold", onClose = { holding = null },
+                confirm = {
                     TextButton(onClick = {
                         hold(d, reason.trim())
                         holding = null
                     }) { Text("Hold") }
                 },
-                dismissButton = { TextButton(onClick = { holding = null }) { Text("Cancel") } },
-            )
+            ) {
+                Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text("It stays open, off your queue and uncounted, and comes back by itself when it changes.", style = MaterialTheme.typography.bodySmall, color = tc.faint)
+                OutlinedTextField(reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 1, maxLines = 4, placeholder = { Text("What it waits for (optional)") })
+            }
         }
     }
 }
@@ -785,7 +806,7 @@ fun DecisionCard(
     val known by host.prs.collectAsStateWithLifecycle()
     val sets by host.questions.collectAsStateWithLifecycle()
     val asks = SteadyModel.asks(steady.shown, known, DecisionModel.blockedSet(steady.shown, sets)?.id)
-    CompositionLocalProvider(LocalAsks provides asks) { CardOf(steady.shown, now, host, onQuestion, onSession, modifier, tag, showSpace, steady.showAll.takeIf { steady.more }) }
+    CompositionLocalProvider(LocalAsks provides asks) { CardOf(steady.shown, now, host, onQuestion, onSession, modifier, tag, showSpace, steady.showAll.takeIf { steady.more }, steady.answer) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -801,6 +822,8 @@ private fun CardOf(
     showSpace: Boolean,
     /** Words came since the card opened: shows them. */
     onMore: (() -> Unit)?,
+    /** They answer what the user asked on it. */
+    answered: Boolean,
 ) {
     val context = LocalContext.current
     val snack = LocalSnack.current
@@ -947,7 +970,7 @@ private fun CardOf(
                         Text("Other answer", color = tc.muted)
                     }
                     // Under the answers: it moves none of them.
-                    if (onMore != null) TextButton(onClick = onMore, modifier = Modifier.heightIn(min = 48.dp)) { Text("There is more on this card now. Show it", color = tc.text) }
+                    if (onMore != null) TextButton(onClick = onMore, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (answered) "Your question is answered. Show it" else "There is more on this card now. Show it", color = tc.text) }
                 } }
             }
         }
@@ -1058,7 +1081,11 @@ internal fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Un
                 maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (onStop != null) Row(Modifier.padding(top = 4.dp)) { PillButton("Stop merging", onClick = onStop) }
+        // It comes where "Merge" stood when the merge was started somewhere else: a finger on its way there must not stop it.
+        if (onStop != null) Row(Modifier.padding(top = 4.dp)) {
+            val still = rememberStill(c.id)
+            PillButton("Stop merging", Modifier.still(still), onClick = still.tap(JUST_HERE) { onStop() })
+        }
     }
 }
 
@@ -1142,22 +1169,22 @@ private fun Sending(sending: Boolean, inButton: Boolean, answers: @Composable ()
  * ([onOpen]), where that isn't on screen already.
  */
 @Composable
-fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
+fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, /** The answer to what they asked is on its card. */ told: Boolean = false, onOpen: (() -> Unit)? = null) {
     val failed = went == DecisionModel.Went.Failed
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card)
-            .then(if (failed && onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open this decision", onClick = onOpen) else Modifier)
+            .then(if ((failed && !a.onHold || told) && onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open this decision", onClick = onOpen) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (went) {
-            DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
-            DecisionModel.Went.In -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
+            DecisionModel.Went.Reading, DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
+            DecisionModel.Went.In, DecisionModel.Went.Asked -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             DecisionModel.Went.Failed -> Icon(Icons.Filled.ErrorOutline, null, Modifier.size(18.dp), tint = tc.failed)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(DecisionModel.wentLine(a, went), style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (told) "Your question is answered" else DecisionModel.wentLine(a, went), style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(a.decision.title, style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

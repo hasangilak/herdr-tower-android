@@ -1,5 +1,9 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.TakenBack
+import dev.herdertower.phone.api.WaitingAnswer
+import dev.herdertower.phone.api.DecisionBack
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionOption
 import dev.herdertower.phone.api.DecisionPr
@@ -92,6 +96,21 @@ class FaceModelTest {
         assertEquals("Yes. The shelf plan is ready.", FaceModel.replyLine("Yes.\nThe shelf plan is ready."))
         assertEquals("the first of a list", FaceModel.replyLine("- the first of a list\n- the second"))
         assertEquals("Sent a picture", FaceModel.replyLine("  "))
+    }
+
+    @Test
+    fun `a line with something to press stands before an older reply, not before a newer one`() {
+        val a = TowerSession.AnsweredHere(Decision(id = "a", title = "Which green?"), "is it tested?", 1_000)
+        val reply = ReplyModel.Exchange("status?", 400, "All quiet.", 500)
+        fun line(went: DecisionModel.Went, waits: Boolean = false, news: Long? = null, over: String? = null) = AnswerLineModel.wantsAt(a.copy(over = over), went, waits, news)
+        for (at in listOf(line(DecisionModel.Went.Reading), line(DecisionModel.Went.Asked), line(DecisionModel.Went.Failed), line(DecisionModel.Went.OnItsWay, waits = true))) {
+            assertFalse("Undo and Open aren't hidden by what the tower said before", ReplyModel.first(reply, at))
+            assertTrue("what it said since is shown", ReplyModel.first(reply.copy(at = 1_500), at))
+        }
+        assertFalse("the answer to one's question came after that", ReplyModel.first(reply.copy(at = 1_500), line(DecisionModel.Went.Asked, news = 2_000)))
+        assertTrue("an answer that is in has nothing to press", ReplyModel.first(reply, line(DecisionModel.Went.In)))
+        assertTrue(ReplyModel.first(reply, line(DecisionModel.Went.OnItsWay)))
+        assertTrue("settled on another screen", ReplyModel.first(reply, line(DecisionModel.Went.In, waits = true, over = "Answered on your Mac: Green")))
     }
 
     @Test fun theAnswerLineNeverSaysAnsweredTooEarly() {
@@ -198,5 +217,82 @@ class FaceModelTest {
         assertNull(FaceModel.failedCheck(v("passed", "not_run")))
         assertEquals("A planned check failed: Check number 1", FaceModel.failedCheck(v("passed", "failed")))
         assertEquals("2 planned checks failed: Check number 0, and 1 more", FaceModel.failedCheck(v("failed", "passed", "failed")))
+    }
+
+    /** Every way the tower says how a card came back: its line stands as it is, or the exchange says it all; never both, never neither. */
+    @Test fun howACardCameBackIsSaidOnce() {
+        fun line(why: String, at: Long) = DecisionBack(why, at)
+        val one = AskedBack(1, "is it tested?", 10)
+        val told = one.copy(answer = "Yes.", by = "the tower", answeredMs = 20)
+        val two = AskedBack(2, "who made it?", 15)
+        val d = Decision(id = "d", kind = "question", title = "Ship it?")
+        fun says(x: Decision) = (FaceModel.cameBack(x) != null) to FaceModel.shownExchange(x).map { it.n }
+
+        assertEquals("never asked", false to emptyList<Int>(), says(d))
+        assertEquals("it waits: the tower's line", true to emptyList<Int>(), says(d.copy(askedBack = listOf(one), again = line("Waiting for the answer to it, asked", 10))))
+        assertEquals("answered: the exchange", false to listOf(1), says(d.copy(askedBack = listOf(told), again = line("You asked it: Yes.", 20))))
+        assertEquals("one answered, one waits: the line has both", true to emptyList<Int>(), says(d.copy(askedBack = listOf(told, two), again = line("2. Waiting\n1. You asked", 20))))
+        assertEquals("both answered", false to listOf(1, 2), says(d.copy(askedBack = listOf(told, two.copy(answer = "Anna.", answeredMs = 30)), again = line("1. You asked\n2. You asked", 30))))
+        assertEquals("it reached nobody: that is said, with what was answered before", true to listOf(1), says(d.copy(askedBack = listOf(told, two), again = line("Your question reached nobody", 40))))
+        assertEquals("taken back after the exchange", true to listOf(1), says(d.copy(askedBack = listOf(told), again = line("Your answer was taken back", 40))))
+        assertEquals("on hold while it was read", true to emptyList<Int>(), says(d.copy(again = line("Your answer didn't go in: this was put on hold meanwhile. Typed", 9))))
+        assertEquals("the last two on the face", listOf(2, 3), FaceModel.exchange(d.copy(askedBack = (1..3).map { told.copy(n = it) })).map { it.n })
+        assertTrue("its line breaks stay", FaceModel.cameBack(d.copy(askedBack = listOf(told, two), again = line("2. Waiting\n1. You asked", 20)))!!.contains("\n"))
+    }
+
+    @Test fun theLineOfAnAnswerThatIsNotInYet() {
+        val w = WaitingAnswer("q", "d", "t5", "shop", "Shop", "T", "Yes,\n open it.")
+        assertEquals("Your answer goes in when shop's turn ends", AnswerLineModel.waits(w))
+        assertEquals("Your answer goes in when t5's turn ends", AnswerLineModel.waits(w.copy(name = "")))
+        assertEquals("Goes in after shop's turn", AnswerLineModel.waitsShort(w))
+        assertEquals("“Yes, open it.”", AnswerLineModel.says(w))
+        assertNull(AnswerLineModel.back(TakenBack(takenBack = listOf("t5"))) { it })
+        assertEquals("Taken back, but shop had it already.", AnswerLineModel.back(TakenBack(takenBack = listOf("t6"), wentIn = listOf("t5"))) { "shop" })
+        assertEquals("Too late: your answer went in at 10:31.", AnswerLineModel.notBack(TowerSession.WentIn(5)) { "10:31" })
+        assertEquals("Too late: your answer went in already.", AnswerLineModel.notBack(TowerSession.WentIn(null)))
+        assertEquals("Too late: this is over already.", AnswerLineModel.notBack(dev.herdertower.phone.api.TowerApiException(404, "no_decision", "no")))
+    }
+
+    /** Typed on A, then B answered, which sends A, then B's Undo tapped twice: the second tap finds A's Undo in the same place, and that isn't meant. */
+    @Test fun aSecondTapOnUndoDoesNotTakeTheAnswerBeforeBackToo() {
+        val a = TowerSession.AnsweredHere(Decision(id = "a"), "is it tested?", atMs = 1_000)
+        assertEquals("its own Undo stood there until it was sent", 1_000L, AnswerLineModel.sameUndo("a", a))
+        assertEquals("another answer's Undo stood there", 0L, AnswerLineModel.sameUndo("b", a))
+        assertEquals("none did", 0L, AnswerLineModel.sameUndo(null, a))
+        // As it goes: A's Undo, B's Undo, then A's own line for a moment, on its way and without one.
+        fun held(id: String, going: Boolean = false) = TowerSession.HeldAnswer(Decision(id = id), "Yes", 0, fromMs = 0, forMs = 4_000, going = going)
+        val undo = UndoStood()
+        undo.stands(held("a"))
+        undo.stands(held("a", going = true))
+        assertEquals("its own time ran out", 1_000L, AnswerLineModel.sameUndo(undo.of, a))
+        undo.stands(held("b"))
+        undo.stands(held("a", going = true))
+        assertEquals("B's was the last Undo there", 0L, AnswerLineModel.sameUndo(undo.of, a))
+    }
+
+    @Test fun aQuestionNobodyGotIsNotSaidToBeAnswered() {
+        val q = AskedBack(1, "is it tested?", 10)
+        val a = TowerSession.AnsweredHere(Decision(id = "d"), "is it tested?", 1, asked = true)
+        fun says(q: AskedBack, at: Long, large: Boolean = false) = AnswerLineModel.asked(Decision(id = "d", askedBack = listOf(q), again = DecisionBack("why", at)), a, large)
+        assertEquals("Asked: is it tested?", says(q, 10))
+        assertEquals("Your question reached nobody", says(q, 40))
+        assertEquals("Nobody got it", says(q, 40, large = true))
+        val told = q.copy(answer = "Yes.", answeredMs = 20)
+        assertEquals("Your question is answered", says(told, 20))
+        assertFalse("answered, and something else happened since", Decision(askedBack = listOf(told), again = DecisionBack("taken back", 40)).unheard)
+        assertFalse("nothing asked", Decision(again = DecisionBack("asked again", 40)).unheard)
+    }
+
+    /** A card from further down is answered and asks something back: it waits its turn, the card that is open by then stays. */
+    @Test fun aPickedCardThatComesBackDoesNotTakeThePlace() {
+        val (a, b) = listOf("a", "b").map { Decision(id = it, kind = "question", title = it) }
+        var picked: String? = "b"
+        assertEquals("b", DecisionModel.focus(listOf(a, b), picked, "b").first?.id)
+        picked = DecisionModel.stillPicked(picked, stood = "b", now = "a")
+        assertNull(picked)
+        assertEquals("a", DecisionModel.focus(listOf(a, b), picked, "a").first?.id)
+        assertNull("the queue was empty in between", DecisionModel.stillPicked("b", stood = "b", now = null))
+        assertEquals("opened from its notification before it is on the list", "b", DecisionModel.stillPicked("b", stood = "a", now = "a"))
+        assertEquals("b", DecisionModel.stillPicked("b", stood = "b", now = "b"))
     }
 }

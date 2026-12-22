@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -33,9 +34,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +49,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -79,7 +88,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
  * talks, the orb (tap: mute the tower) and Settings.
  */
 @Composable
-fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (() -> Unit)? = null, settings: Boolean = true) {
+fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (() -> Unit)? = null, settings: Boolean = true, /** Large letters get a second line for [sub]. */ tall: Boolean = true) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack != null) 6.dp else 20.dp, end = 6.dp, top = 6.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -99,7 +108,7 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
                         append(sub.orEmpty())
                     },
                     // Large letters get a second line: the end of it is often what matters ("Mac out of reach").
-                    style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = if (LocalDensity.current.fontScale > 1.2f) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = if (tall && LocalDensity.current.fontScale > 1.2f) 2 else 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -122,11 +131,19 @@ fun TopBar(title: String, sub: String? = null, strong: String? = null, onBack: (
 @Composable
 fun SlimBar(title: String, amber: Boolean, rest: String) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 6.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        FlowRow(Modifier.weight(1f).padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = if (amber) tc.decisionInk else tc.text, fontWeight = FontWeight.SemiBold)
-            if (rest.isNotEmpty()) Text(rest, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+        // Stop comes over the end of the words' room and takes none of it: a title that needed another line would push the open card about.
+        val stop = LocalStop.current
+        var room by remember { mutableIntStateOf(0) }
+        Box(Modifier.weight(1f).onSizeChanged { room = it.width }, contentAlignment = Alignment.CenterStart) {
+            // One line, whatever the letters: where the rest doesn't fit beside the title it is left out, for it comes and goes by itself too.
+            FlowRow(Modifier.fillMaxWidth().padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically, maxLines = 1) {
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = if (amber) tc.decisionInk else tc.text, fontWeight = FontWeight.SemiBold)
+                var end by remember { mutableIntStateOf(0) }
+                val under = stop.talking && end > room - with(LocalDensity.current) { 48.dp.roundToPx() }
+                if (rest.isNotEmpty()) Text(rest, Modifier.onPlaced { end = it.boundsInParent().right.toInt() }.alpha(if (under) 0f else 1f), style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+            }
+            if (stop.talking) HeaderButton(Icons.Filled.Stop, "Stop the tower talking", modifier = Modifier.align(Alignment.CenterEnd), strong = true, onClick = stop.onStop)
         }
-        StopSlot()
         val reach = LocalReach.current
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             MuteOrb(30.dp, status = if (reach) "Tower, Mac in reach. " else "Tower, Mac out of reach. ")

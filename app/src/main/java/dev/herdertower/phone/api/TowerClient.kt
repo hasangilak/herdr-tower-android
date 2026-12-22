@@ -393,6 +393,10 @@ class TowerClient(
     suspend fun unholdDecision(id: String, why: String? = null): Decision =
         post(DecisionResponse.serializer(), DecisionsApi.unholdBody(why).toRequestBody(JSON), "decisions", id, "unhold").decision
 
+    /** `POST /v1/decisions/{id}/take-back` (or a question's, without a card): an answer that still waits never goes in. `409 went_in` (`at_ms`): it did already. */
+    suspend fun takeBack(w: WaitingAnswer): TakenBack =
+        post(TakenBack.serializer(), "{}".toRequestBody(JSON), if (w.decision != null) "decisions" else "questions", w.target, "take-back")
+
     /** `POST /v1/decisions/{id}/merge-all`: the tower merges [prs] (keys, in order) of that merge card itself. `409 running`: one runs already. */
     suspend fun mergeAll(id: String, prs: List<String>, shownMs: Long? = null): MergeChain =
         post(MergeChainResponse.serializer(), json(MergeAllRequest.serializer(), MergeAllRequest(prs, shownMs)), "decisions", id, "merge-all").merge

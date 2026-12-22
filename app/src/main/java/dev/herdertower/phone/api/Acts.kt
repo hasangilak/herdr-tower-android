@@ -49,6 +49,10 @@ data class Act(
     @SerialName("undone_ms") val undoneMs: Long? = null,
 ) {
     val undone: Boolean get() = state == "undone"
+    val undoable: Boolean get() = !undone && undo.possible
+
+    /** What it did, or what the undo did. */
+    val said: String get() = if (undone) closing?.takeIf { it.isNotBlank() } ?: "Undone." else line
 }
 
 @Serializable

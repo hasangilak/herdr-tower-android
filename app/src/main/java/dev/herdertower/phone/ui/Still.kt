@@ -10,9 +10,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -85,11 +88,21 @@ class Still(private val stage: Stage = Stage, /** So much of a tall answer in vi
 
     private class Down(val changes: Int, val stood: Press, var lifted: Long? = null)
 
+    /** Since when nothing covers it. */
+    val clearAt: Long get() = stage.clearAt
+
+    /** Told whenever its own time starts again. */
+    var onAgain: (() -> Unit)? = null
+
+    /** So long until a press counts. */
+    fun left(): Long = (STILL_MS - (clock() - maxOf(since, stage.clearAt))).coerceAtLeast(0)
+
     private fun again(cause: NotSent) {
         // One that is still finding its place and its words only just came up: that is the truer reason.
         if (why != NotSent.Came || clock() - since >= STILL_MS) why = cause
         since = clock()
         changes++
+        onAgain?.invoke()
     }
 
     /** It is an answer to [card] (what it asks now), says [says], and can be tapped ([on]) or not. */
@@ -156,7 +169,7 @@ class Still(private val stage: Stage = Stage, /** So much of a tall answer in vi
 /** What happens to the whole screen the answers stand on. */
 open class Stage {
     /** Since when nothing covers the answers: a menu or dialog closed, the app came to the front. */
-    var clearAt = -STILL_MS
+    var clearAt by mutableLongStateOf(-STILL_MS)
         private set
     /** A step of the user's scroll: how far (down is more than 0) lists took it, and how much of that a text took that scrolls by itself. */
     private class Step(val n: Int, val at: Long, var all: Float, var text: Float = 0f)
@@ -239,6 +252,26 @@ fun rememberStill(says: Any?, on: Boolean = true): Still {
     return still
 }
 
+/** Whether a press on it counts by now: until then it is drawn paler ([WAITS]). */
+@Composable
+fun Still.ready(): Boolean {
+    var turn by remember(this) { mutableIntStateOf(0) }
+    var ready by remember(this) { mutableStateOf(false) }
+    DisposableEffect(this) {
+        onAgain = { turn++ }
+        onDispose { onAgain = null }
+    }
+    LaunchedEffect(this, turn, clearAt) {
+        ready = false
+        delay(left())
+        ready = true
+    }
+    return ready
+}
+
+/** How strong an answer is drawn that doesn't take a press yet. Its words must still be read easily. */
+const val WAITS = 0.8f
+
 /** Watches where the answer stands and when a finger comes down on it. Before `clickable`, with [tap] as its click. */
 fun Modifier.still(still: Still): Modifier = this
     .onGloballyPositioned { val p = it.positionInWindow(); still.stands(p.x.toInt(), p.y.toInt(), it.size.height, it.boundsInWindow().height.toInt()) }
@@ -251,15 +284,34 @@ fun Modifier.still(still: Still): Modifier = this
         }
     }
 
+/** Why a press didn't count on a button that sends no answer. */
+const val JUST_HERE = "That button had only just come up. Please look and tap again."
+
+/**
+ * A dialog's button that ends or undoes what can't be got back. The dialog
+ * opens by itself, when the tower has answered: a second tap meant for the
+ * button that asked for it must not press this one. Inside [SaysAbove], with
+ * [NotSentAbove] at the end of the dialog's text.
+ */
+@Composable
+fun FinalButton(text: String, onClick: () -> Unit) {
+    val still = rememberStill(text)
+    TextButton(onClick = still.tap(JUST_HERE) { onClick() }, modifier = Modifier.still(still)) { Text(text, color = tc.failed) }
+}
+
 /** The answer's click: [act] with how long it had stood still, or the words why the press didn't count. */
 @Composable
-fun Still.tap(act: (Long) -> Unit): () -> Unit {
+fun Still.tap(act: (Long) -> Unit): () -> Unit = tap(null, act)
+
+/** The same with [words] of its own for a press that didn't count. */
+@Composable
+fun Still.tap(words: String?, act: (Long) -> Unit): () -> Unit {
     val snack = LocalSnack.current
     val say = LocalNotSent.current ?: snack
     return {
         when (val p = press()) {
             is Press.Counts -> act(p.ms)
-            is Press.Not -> say(p.why.words)
+            is Press.Not -> say(words ?: p.why.words)
         }
     }
 }
