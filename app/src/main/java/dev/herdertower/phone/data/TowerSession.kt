@@ -1115,7 +1115,7 @@ class TowerSession(
             val choice = DecisionsApi.legacyChoice(q, option.label) ?: return Result.failure(IllegalStateException("The question changed: open it to answer."))
             return answerQuestion(qid, listOf(TabAnswer(0, choice)))
         }
-        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index)) }
+        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index, option.label)) }
     }
 
     /** Answers [d] in the user's own words. */
@@ -1201,15 +1201,31 @@ class TowerSession(
         }
     }
 
+    /** [label], as a notification offered it, for [d] as it is now: only if that is still one of its answers, and none that needs a look first. */
+    private suspend fun answerSeen(d: Decision, label: String): Result<Unit> {
+        if (!d.live) return Result.failure(DecisionOver(DecisionsApi.closedWords(d.state)))
+        val i = DecisionsApi.optionNamed(d, label)
+        if (i == null || DecisionsApi.needsLook(d)) return Result.failure(IllegalStateException("the question changed. Open it to answer."))
+        return answerDecision(d, i)
+    }
+
+    /** Decisions whose notification's answer is on its way: a second tap on it sends nothing. */
+    private val fromNotice = mutableSetOf<String>()
+
     /** An answer tapped on a decision's notification (the app may not be on screen, or even running). */
-    suspend fun answerFromNotice(id: String, index: Int, label: String) {
-        val d = _decisions.value.firstOrNull { it.id == id }
-        val result = when {
-            d != null -> answerDecision(d, d.options.indexOfFirst { it.label.take(40) == label }.takeIf { it >= 0 } ?: index)
-            // The process was started for this tap: no queue yet. The tower's own ids answer by index; one made here by its label.
-            DecisionsApi.legacyQuestionId(id) != null -> answerDecision(Decision(id = id, options = List(index + 1) { dev.herdertower.phone.api.DecisionOption(label) }), index)
-            else -> sendDecision(id) { it.answerDecision(id, DecisionsApi.choiceBody(index)) }
+    suspend fun answerFromNotice(id: String, label: String) {
+        if (!fromNotice.add(id)) return
+        try {
+            answerNotice(id, label)
+        } finally {
+            fromNotice -= id
         }
+    }
+
+    private suspend fun answerNotice(id: String, label: String) {
+        // As it is on the tower now: the phone's own copy can be minutes old with the app away, and the question another one by then.
+        val now = DecisionsApi.legacyQuestionId(id)?.let { qid -> act { it.question(qid) }.map { DecisionsApi.ofQuestion(it, "") } } ?: act { it.decision(id) }
+        val result = now.fold({ answerSeen(it, label) }, { Result.failure(it) })
         // Over already (answered elsewhere): nothing left to say on it.
         result.onSuccess { decisionNotices.answered(id) }.onFailure { if (it is DecisionOver) decisionNotices.answered(id) else noticeFailed(id, describe(it)) }
     }

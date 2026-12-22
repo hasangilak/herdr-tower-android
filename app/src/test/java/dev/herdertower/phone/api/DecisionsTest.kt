@@ -100,6 +100,7 @@ class DecisionsTest {
 
     @Test fun theAnswerBodies() {
         assertEquals("""{"choice":1}""", DecisionsApi.choiceBody(1))
+        assertEquals("""{"choice":1,"label":"Not yet"}""", DecisionsApi.choiceBody(1, "Not yet"))
         assertEquals("""{"other":"only the read, \"once\""}""", DecisionsApi.otherBody("only the read, \"once\""))
     }
 

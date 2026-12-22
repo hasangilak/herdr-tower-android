@@ -968,6 +968,72 @@ class TowerSessionTest {
         assertTrue(calls.none { it.contains("legacy-m") })
     }
 
+    /** The answers changed while the notification was showing: the one tapped is sent, wherever it is now, or nothing is. */
+    @Test fun anAnswerFromANotificationIsTheOneThatWasRead() = runBlocking {
+        fun card(vararg labels: String, title: String = "Which colour?") =
+            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","scores":{"risk":"low"},"options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
+        var now = card("Blue", "Green")
+        extra = { r ->
+            when {
+                r.url.encodedPath == "/v1/decisions" -> json("""{"decisions":[]}""")
+                r.url.encodedPath == "/v1/decisions/d1" -> json("""{"decision":$now}""")
+                r.url.encodedPath == "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answered"}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "live") { s.decisionsSupported.value == true }
+        fun sent() = calls.filter { it.startsWith("POST /v1/decisions/d1/answer") }
+        // It was the first answer when the notification came; it is the second now.
+        s.answerFromNotice("d1", "Green")
+        assertEquals(listOf("""POST /v1/decisions/d1/answer {"choice":1,"label":"Green"}"""), sent())
+        // Not among the answers any more: nothing is sent for it.
+        now = card("Blue", "Red")
+        s.answerFromNotice("d1", "Green")
+        // The question became one to look at first.
+        now = card("Green", "Blue", title = "Deploy with which colour?")
+        s.answerFromNotice("d1", "Green")
+        // Over meanwhile.
+        now = card("Green", "Blue").replace("\"open\"", "\"dismissed\"")
+        s.answerFromNotice("d1", "Green")
+        assertEquals(1, sent().size)
+    }
+
+    /** With the app away the phone's copy is minutes old: what counts is the card as the tower has it when the button is tapped. */
+    @Test fun aNotificationsAnswerGoesByTheCardAsItIsNow() = runBlocking {
+        fun card(title: String, vararg labels: String) =
+            """{"id":"d1","kind":"question","space":"notes","title":"$title","state":"open","scores":{"risk":"low"},"options":[${labels.joinToString(",") { """{"label":"$it"}""" }}]}"""
+        val old = card("Waits for you: the shelf map is done", "Go ahead", "Not yet")
+        var now = card("Waits for you: the shelf map is done", "Wait for the labels", "Print it now")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/hello" -> json("""{"api":1,"features":["quiet"]}""")
+                "/v1/decisions" -> json("""{"decisions":[$old]}""")
+                "/v1/decisions/d1" -> json("""{"decision":$now}""")
+                "/v1/decisions/d1/answer" -> { gate.await(3, TimeUnit.SECONDS); json("""{"ok":true,"id":"d1","state":"answered"}""") }
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        Thread.sleep(300)
+        assertEquals("1 open", withContext(Dispatchers.Main) { s.checkInBackground() })
+        fun sent() = calls.filter { it.startsWith("POST /v1/decisions/d1/answer") }
+        // Other answers stand there by now; then the same ones, for a question that deploys.
+        withContext(Dispatchers.Main) { s.answerFromNotice("d1", "Not yet") }
+        now = card("Print the labels and deploy the map now?", "Go ahead", "Not yet")
+        withContext(Dispatchers.Main) { s.answerFromNotice("d1", "Go ahead") }
+        assertEquals(emptyList<String>(), sent())
+        // As it was read: it goes in, with its words, and a second tap meanwhile sends nothing.
+        now = old
+        val one = launch(Dispatchers.Main) { s.answerFromNotice("d1", "Not yet") }
+        until(what = "on its way") { sent().size == 1 }
+        withContext(Dispatchers.Main) { s.answerFromNotice("d1", "Go ahead") }
+        gate.countDown(); one.join()
+        assertEquals(listOf("""POST /v1/decisions/d1/answer {"choice":1,"label":"Not yet"}"""), sent())
+    }
+
     @Test fun anAnswerThatCanBeARuleIsOfferedOnce() = runBlocking {
         extra = { r ->
             when (r.url.encodedPath) {
@@ -1024,7 +1090,7 @@ class TowerSessionTest {
         until(what = "the queue") { s.decisions.value.size == 1 }
         val d = s.decisions.value.single()
         s.answerDecision(d, 0).getOrThrow()
-        assertTrue(calls.any { it == """POST /v1/decisions/d1/answer {"choice":0}""" })
+        assertTrue(calls.any { it.startsWith("""POST /v1/decisions/d1/answer {"choice":0,"label":""") })
         // The tower still lists it open for a moment (a state sent before the answer landed): the card doesn't offer its answers again.
         assertEquals("answered", s.decisions.value.single().state)
         assertFalse(s.decisions.value.single().open)
