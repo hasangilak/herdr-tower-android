@@ -1490,7 +1490,7 @@ class TowerSession(
                 when {
                     // Answered elsewhere and asked anew within the seconds: the same card to the tower, another question to the user, who may have said no on the Mac.
                     d.again?.atMs != h.decision.again?.atMs -> notSent("it was answered meanwhile and is asked again. Look again.")
-                    !DecisionsApi.sameQuestion(h.decision, d) -> notSent("it changed meanwhile. Look again.")
+                    h.set == null && !DecisionsApi.sameQuestion(h.decision, d) -> notSent("it changed meanwhile. Look again.")
                     h.set != null -> sendSet(h, h.set, ::notSent)
                     at == null -> answerDecisionOther(h.decision, h.answer)
                     at >= 0 -> answerDecision(d, at)

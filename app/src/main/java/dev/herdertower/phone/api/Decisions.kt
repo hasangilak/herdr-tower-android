@@ -498,7 +498,6 @@ object DecisionsApi {
      */
     fun closedBy(e: Throwable): String? = (e as? TowerApiException)?.takeIf { it.status == 409 && it.code == "closed" }?.let { it.word("state") ?: "answered" }
 
-    /** "It was answered already, on another screen or in its session." */
     /**
      * Whether [now] still asks what [seen] asked when its answer was tapped.
      * The same id can ask something else a moment later: closed and asked
@@ -513,6 +512,7 @@ object DecisionsApi {
             (now.scores?.high != true || seen.scores?.high == true)
     }
 
+    /** "It was answered already, on another screen or in its session." */
     fun closedWords(state: String): String = when (state) {
         "dismissed" -> "It was dismissed already."
         "stopped" -> "It's over: its sessions moved on."

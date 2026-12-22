@@ -1909,4 +1909,49 @@ class TowerSessionTest {
         until(15_000, "the third stream") { streams.size >= 3 }
         until(what = "current again") { two.current() }
     }
+
+    /** The tower brings a blocked card's title up to date with every new status line of its session: its dialog still asks the same. */
+    @Test fun aBlockedCardsNewStatusLineDoesNotStopItsAnswer() = runBlocking {
+        val q = """{"id":"q1","session":"s1","kind":"claude-ask","title":"Green?","status":"open","decision":"escalate","tabs":[{"title":"","question":"Green?","options":[{"label":"Yes"},{"label":"No"}]}]}"""
+        fun card(title: String) = """{"id":"b1","kind":"blocked","space":"notes","title":"$title","state":"open","sessions":[{"address":"s1","name":"api","waiting":true}]}"""
+        for (later in listOf("Asks to use Frobnicate", "Asks to use Frobnicate: step 2")) {
+            calls.clear()
+            var now = card("Asks to use Frobnicate")
+            extra = { r ->
+                when (r.url.encodedPath) {
+                    "/v1/questions" -> json("""{"questions":[$q]}""")
+                    "/v1/questions/q1", "/v1/questions/q1/answer" -> json(q)
+                    "/v1/decisions/b1" -> json("""{"decision":$now}""")
+                    "/v1/decisions" -> json("""{"decisions":[$now]}""")
+                    else -> null
+                }
+            }
+            val s = session(voice = false)
+            s.setForeground(true)
+            until(what = "card and question") { s.current() && s.decisions.value.size == 1 && s.questions.value.any { it.id == "q1" } }
+            val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}.apply { undoMs = 60_000 }
+            withContext(Dispatchers.Main) { host.answerSet(s.decisions.value.single(), s.questions.value.single(), "Yes") }
+            now = card(later)
+            withContext(Dispatchers.Main) { s.refreshLists() }
+            withContext(Dispatchers.Main) { s.sendHeld() }
+            until(what = "over") { s.heldAnswers.value.isEmpty() }
+            assertEquals("$later: ${s.decisions.value.firstOrNull()?.error}", 1, calls.count { it.startsWith("POST /v1/questions/q1/answer") })
+        }
+    }
+
+    /** Only its age, its count, who waits, the reasons and a low risk are new: the same question. */
+    @Test fun aCardThatOnlyGotOlderTakesItsAnswer() = runBlocking {
+        val s = queueOf("d1")
+        val before = extra
+        val older = decision("d1").replace("\"first_ms\":1000,\"last_ms\":1000,\"count\":1", "\"first_ms\":500,\"last_ms\":99000,\"count\":4,\"scores\":{\"risk\":\"low\"},\"does\":[],\"summary\":\"Reads one row.\",\"title_full\":\"Allow d1\"")
+            .replace("\"waiting\":1", "\"waiting\":3").replace("Production data", "it waits for you")
+        assertTrue(older != decision("d1"))
+        extra = { r -> if (r.url.encodedPath == "/v1/decisions" && r.method == "GET") json("""{"decisions":[$older]}""") else before(r) }
+        withContext(Dispatchers.Main) { s.soon("d1") }
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "older") { s.decisions.value.firstOrNull()?.count == 4 }
+        withContext(Dispatchers.Main) { s.sendHeld() }
+        until(what = "over") { s.heldAnswers.value.isEmpty() }
+        assertEquals(1, sentAnswers().size)
+    }
 }
