@@ -461,7 +461,7 @@ fun MergeSheet(
         if (new) Column(Modifier.fillMaxWidth().onSizeChanged { tall = it.height }.navigationBarsPadding()) {
             // What it does and what to mind first, the rest on request; what can be done stays at the bottom, under the thumb.
             Column(
-                Modifier.weight(1f, fill = false).nestedScroll(OwnScroll).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // The warnings before the summary: with large letters only this much shows above the button.

@@ -217,6 +217,8 @@ object PrModel {
             if (c == '(') deep++ else if (c == ')') deep--
             if (c == ';' && deep <= 0) reasons += StringBuilder() else reasons.last().append(c)
         }
+        // A bracket that never closes (words cut at their length): where the reason ends can't be told, so all of it stays.
+        if (deep > 0) return@mapNotNull w
         val rest = reasons.map { it.trim().toString() }.filterNot { it.startsWith("a breaking change") }
         if (rest.isEmpty()) null else head + rest.joinToString("; ")
     }

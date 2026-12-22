@@ -145,6 +145,13 @@ class FaceModelTest {
         assertEquals(listOf("It merges into main: that ships to production."), PrModel.withoutBreaking(listOf("It merges into main: that ships to production.")))
     }
 
+    /** The tower cuts a reviewer's words at a length, and that can fall inside a bracket: no reason after it may vanish. */
+    @Test fun aWarningAfterAnUnclosedBracketStays() {
+        val cut = "Needs review: a breaking change (total is gone, used by shop-web (src/Tot); deletes or overwrites data (old orders)"
+        assertEquals(listOf(cut), PrModel.withoutBreaking(listOf(cut)))
+        assertEquals(listOf("Needs review: deletes or overwrites data (old orders)"), PrModel.withoutBreaking(listOf("Needs review: a breaking change (total is gone); deletes or overwrites data (old orders)")))
+    }
+
     @Test fun theTowersPickIsNotSaidTwice() {
         assertEquals("It reads at small sizes", FaceModel.pickWhy("the tower's pick: it reads at small sizes"))
         assertEquals("You said go for prod.", FaceModel.pickWhy("You said go for prod."))
