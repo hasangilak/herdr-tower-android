@@ -117,6 +117,12 @@ object PrModel {
         else -> "Checking for conflicts" to Tone.Pending
     }
 
+    /** Its checks and its conflicts for the merge sheet, without the one that [look]'s red notice says already. */
+    fun stand(pr: Pr, look: MergeConfirm?): List<Pair<String, Tone>> = listOfNotNull(
+        checks(pr).takeUnless { it.second == Tone.Bad && look?.needsOverride != null },
+        mergeable(pr)?.takeUnless { it.second == Tone.Bad && look?.blocked?.contains("conflict", ignoreCase = true) == true },
+    )
+
     /** "Merged into main from the Mac", "Closed". */
     fun closedLine(pr: Pr): String? = when (pr.state) {
         "merged" -> "Merged" + (if (pr.base.isNotBlank()) " into ${pr.base}" else "") + when {
@@ -194,6 +200,25 @@ object PrModel {
     fun warnings(base: String, given: List<String>): List<String> {
         val prod = isProd(base) && given.none { it.contains("into $base", ignoreCase = true) }
         return (if (prod) listOf("It merges into $base: that ships to production.") else emptyList()) + given
+    }
+
+    /**
+     * [warnings] without what a breaking change's own box says already: its
+     * line goes, and "Needs review" keeps its other reasons ("a migration
+     * (…); a breaking change (…)" -> "a migration (…)"), or goes with its only one.
+     */
+    fun withoutBreaking(warnings: List<String>): List<String> = warnings.mapNotNull { w ->
+        if (w.trimStart().startsWith("Breaking change", ignoreCase = true)) return@mapNotNull null
+        val head = "Needs review: "
+        if (!w.startsWith(head)) return@mapNotNull w
+        val reasons = mutableListOf(StringBuilder())
+        var deep = 0
+        w.removePrefix(head).forEach { c ->
+            if (c == '(') deep++ else if (c == ')') deep--
+            if (c == ';' && deep <= 0) reasons += StringBuilder() else reasons.last().append(c)
+        }
+        val rest = reasons.map { it.trim().toString() }.filterNot { it.startsWith("a breaking change") }
+        if (rest.isEmpty()) null else head + rest.joinToString("; ")
     }
 
     /**

@@ -41,12 +41,28 @@ object FaceModel {
     }
 
     /** "#318 into dev": under a PR's headline. */
-    fun prLine(p: DecisionPr): String = "#${p.number}" + if (p.base.isBlank()) "" else " into ${p.base}"
+    fun prLine(p: DecisionPr): String = into(p.number, p.base)
+
+    fun into(number: Long, base: String): String = "#$number" + if (base.isBlank()) "" else " into $base"
+
+    /** The merge sheet's headline and the words under it: as its card has them ([about]), else its title in plain words. */
+    fun sheet(title: String, number: Long, about: String?): Face {
+        val (first, rest) = firstSentence(about.orEmpty())
+        return if (first.isNotEmpty()) Face(first, rest) else Face(plainTitle(title).ifEmpty { "Pull request #$number" })
+    }
 
     private val TICKET = Regex("""^\s*\[?[A-Z][A-Z0-9]{1,9}-\d+]?\s*[:·-]?\s*""")
     private val COMMIT = Regex("""^\s*(feat|fix|chore|refactor|docs|test|tests|perf|ci|build|style|revert|release)(\([^)]*\))?!?:\s*""", RegexOption.IGNORE_CASE)
 
     /** A PR's title as a sentence: without its ticket's code and without "feat(checkout):". */
+    /**
+     * Held back, and yet the user can do something about it on its own sheet:
+     * its checks fail (theirs to judge, with the second yes) or it conflicts.
+     * A draft, or one its session or a review is still on, isn't theirs yet.
+     */
+    fun worthALook(pr: Pr?): Boolean = pr != null && pr.open && !pr.draft && pr.review?.running != true && !PrModel.fixing(pr) &&
+        (pr.checks.state == "failing" || pr.mergeable == "conflicting")
+
     /** Why [p] isn't in the merge, under its name: the card's own words for it ([label]) without the number that stands above, else what GitHub says of it ([pr]). */
     fun heldBack(p: DecisionPr, label: String, pr: Pr?): String {
         val into = p.base.ifBlank { "its base" }

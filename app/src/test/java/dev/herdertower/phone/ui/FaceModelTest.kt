@@ -129,4 +129,17 @@ class FaceModelTest {
         assertEquals("Merge: Sort the shelf by colour", FaceModel.row(two.copy(prs = listOf(p))))
         assertEquals("Which colour?", FaceModel.row(Decision(id = "q", kind = "question", title = "Which colour?")))
     }
+
+    @Test fun theMergeSheetIsHeadedLikeItsCard() {
+        assertEquals(FaceModel.Face("Sorts the shelf by colour", "The labels follow."), FaceModel.sheet("feat(shop): sort", 12, "Sorts the shelf by colour. The labels follow."))
+        assertEquals(FaceModel.Face("Sort the shelf"), FaceModel.sheet("ABC-12 feat(shop): sort the shelf", 12, null))
+        assertEquals(FaceModel.Face("Pull request #12"), FaceModel.sheet("", 12, ""))
+    }
+
+    @Test fun aBreakingChangeIsSaidOnce() {
+        val b = "a breaking change (renames a to b, used by shop x.ts:18 in f and 2 more; renames the field c, used by app and 1 more)"
+        assertEquals(emptyList<String>(), PrModel.withoutBreaking(listOf("Needs review: $b", "Breaking change: renames a to b.")))
+        assertEquals(listOf("Needs review: a database migration (x.sql; y.sql); and 1 more"), PrModel.withoutBreaking(listOf("Needs review: a database migration (x.sql; y.sql); $b; and 1 more")))
+        assertEquals(listOf("It merges into main: that ships to production."), PrModel.withoutBreaking(listOf("It merges into main: that ships to production.")))
+    }
 }

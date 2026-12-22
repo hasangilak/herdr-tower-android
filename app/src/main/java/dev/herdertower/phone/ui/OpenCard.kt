@@ -283,16 +283,17 @@ private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, o
         Minds(p)
     } else d.prs.forEachIndexed { i, p ->
         val out = DecisionModel.leftOut(d, i, known)
+        val gone = known[p.key]?.open == false // merged or closed meanwhile: nothing left to mind, and nothing the user has to do
         val f = remember(p) { FaceModel.pr(p) }
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.text.copy(alpha = 0.06f))
-                .then(if (d.open && !out) Modifier.clickable(role = Role.Button, onClickLabel = "Look at #${p.number} alone") { host.merge(p) } else Modifier)
+                .then(if (d.open && (!out || FaceModel.worthALook(known[p.key]))) Modifier.clickable(role = Role.Button, onClickLabel = "Look at #${p.number} alone") { host.merge(p) } else Modifier)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(f.head, style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (out) FaceModel.heldBack(p, DecisionModel.leftOutLabel(d, i, known), known[p.key]) else FaceModel.prLine(p), style = MaterialTheme.typography.bodySmall, color = if (out) tc.decisionInk else tc.muted)
-            Minds(p)
+            Text(if (out) FaceModel.heldBack(p, DecisionModel.leftOutLabel(d, i, known), known[p.key]) else FaceModel.prLine(p), style = MaterialTheme.typography.bodySmall, color = if (gone) (if (known[p.key]?.state == "merged") tc.done else tc.muted) else if (out) tc.decisionInk else tc.muted)
+            if (!gone) Minds(p)
             // Held back by something its session can do: asked for right here.
             if (out) known[p.key]?.let { pr ->
                 val on by host.resolveOn.collectAsStateWithLifecycle()
@@ -312,7 +313,10 @@ private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, o
 @Composable
 private fun Minds(p: DecisionPr) {
     val breaks = if (LocalImpact.current) p.impact?.let { ImpactModel.breaking(it) }.orEmpty() else emptyList()
-    if (breaks.isNotEmpty()) Notice(FaceModel.breaks(breaks.size), Icons.Filled.Warning)
+    if (breaks.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Filled.Warning, null, Modifier.size(16.dp), tint = tc.failed)
+        Text(FaceModel.breaks(breaks.size), style = MaterialTheme.typography.bodySmall, color = tc.failed, fontWeight = FontWeight.Medium)
+    }
     else PrModel.scoreShort(p.score)?.takeIf { it.second }?.let { (line, _) -> Text(line, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 }
 

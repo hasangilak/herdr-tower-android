@@ -116,6 +116,15 @@ class PrModelTest {
         assertEquals(MergeStep.Merging(ready.confirm, override = true), MergeStep.overrideTapped(second as MergeStep.Override, now = 3_000))
     }
 
+    @Test fun theSheetSaysAFailureOnce() {
+        val bad = open.copy(checks = PrChecks("failing", failing = listOf("lint"), passed = 1, total = 2), mergeable = "conflicting")
+        assertEquals(2, PrModel.stand(bad, null).size)
+        assertEquals(listOf("Failing: lint"), PrModel.stand(bad, confirm(can = false, blocked = "It has conflicts with dev: they need resolving first.")).map { it.first })
+        assertEquals(listOf("No conflicts"), PrModel.stand(bad.copy(mergeable = "mergeable"), confirm(needsOverride = "1 check failing: lint.")).map { it.first })
+        // Blocked for something else: what fails is still said.
+        assertEquals(2, PrModel.stand(bad, confirm(can = false, blocked = "It's a draft: mark it ready for review first.")).size)
+    }
+
     @Test fun aDoubleTapIsNeverTheSecondYes() {
         val ready = MergeStep.looked(confirm(needsOverride = "1 check failing: lint."), now = 1_000) as MergeStep.Ready
         // The look came in under the finger: that tap was meant for something else.
