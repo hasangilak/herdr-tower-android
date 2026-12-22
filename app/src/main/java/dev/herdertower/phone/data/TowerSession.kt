@@ -1017,15 +1017,16 @@ class TowerSession(
     /** What closed in the last minute, as the tower says it. Set before the list without them is. */
     val over: StateFlow<List<Decision>> = _over.asStateFlow()
 
-    /** The cards put on hold or away on this phone, and when. */
+    /** The cards put on hold or away and the PRs merged on this phone (by id and key), and when: from the tap on, for the queue without the card can come before the reply does. */
     private val doneHere = mutableMapOf<String, Long>()
-    private val mergedHere = mutableSetOf<String>()
+
+    private fun didHere(vararg keys: String) = keys.forEach { doneHere[it] = System.currentTimeMillis() }
 
     /** Whether [d] is over by what the user just did on this phone (answered, held, put away, merged), its answer on its way included. */
     fun overHere(d: Decision): Boolean {
         val lately = System.currentTimeMillis() - DID_MS
         return _heldAnswers.value.any { it.decision.id == d.id } || _answeredHere.value?.let { it.decision.id == d.id && it.over == null && it.atMs > lately } == true ||
-            (doneHere[d.id] ?: 0) > lately || d.prs.isNotEmpty() && d.prs.all { it.key in mergedHere }
+            (doneHere[d.id] ?: 0) > lately || d.prs.isNotEmpty() && d.prs.all { (doneHere[it.key] ?: 0) > lately }
     }
 
     /** [id] as the tower has it now, also where no list on the screen shows it: its space is muted, it is on hold. */
@@ -1153,11 +1154,11 @@ class TowerSession(
      */
     suspend fun holdDecision(d: Decision, reason: String?): Result<Decision> {
         if (d.legacy) return Result.failure(IllegalStateException("This tower can't hold a decision: answer or dismiss it."))
+        didHere(d.id)
         return act { it.holdDecision(d.id, reason) }.map { got ->
             // The tower's copy, with its hold; one that came back without it is held here all the same.
             val now = (if (got.id.isBlank()) d else got).let { if (it.hold == null) it.copy(hold = dev.herdertower.phone.api.DecisionHold(reason?.trim().orEmpty(), "phone", System.currentTimeMillis())) else it }
             decisionNotices.answered(d.id)
-            doneHere[d.id] = System.currentTimeMillis()
             heldQueue = listOf(now) + heldQueue.filterNot { it.id == d.id }
             queue = queue.filterNot { it.id == d.id }
             showDecisions()
@@ -1165,7 +1166,7 @@ class TowerSession(
             needsIn(d.space, -1)
             deriveMissions()
             now
-        }.recoverCatching { e -> DecisionsApi.closedBy(e)?.let { throw DecisionOver(DecisionsApi.closedWords(it)) } ?: throw e }
+        }.onFailure { doneHere -= d.id }.recoverCatching { e -> DecisionsApi.closedBy(e)?.let { throw DecisionOver(DecisionsApi.closedWords(it)) } ?: throw e }
     }
 
     /** Lets [d] go from hold: back in the queue (counted again), its card saying why. */
@@ -1287,9 +1288,9 @@ class TowerSession(
     suspend fun dismissDecision(d: Decision): Result<Unit> {
         DecisionsApi.legacyQuestionId(d.id)?.let { return dismissQuestion(it) }
         if (d.legacy) return Result.failure(IllegalStateException("Merge or close the pull requests: they wait until then."))
-        return act { it.dismissDecision(d.id) }.onSuccess {
+        didHere(d.id)
+        return act { it.dismissDecision(d.id) }.onFailure { doneHere -= d.id }.onSuccess {
             decisionNotices.answered(d.id)
-            doneHere[d.id] = System.currentTimeMillis()
             // Dismissed while on hold: it leaves On hold too.
             heldQueue = heldQueue.filterNot { it.id == d.id }
             setDecisions(queue.filterNot { it.id == d.id })
@@ -2084,13 +2085,10 @@ class TowerSession(
         }
 
     /** Step two: merges with the token from [confirmMerge]; [override] after the user's second yes to failing checks. */
-    suspend fun merge(ref: PrRef, token: String, override: Boolean = false, shownMs: Long? = null): Result<MergeResult> =
-        act { it.merge(ref, token, override, shownMs) }.onSuccess { r ->
-            r.pr?.let {
-                if (it.state == "merged") mergedHere += it.key
-                setPrs(listOf(it))
-            }
-        }
+    suspend fun merge(ref: PrRef, token: String, override: Boolean = false, shownMs: Long? = null): Result<MergeResult> {
+        didHere(ref.key)
+        return act { it.merge(ref, token, override, shownMs) }.onFailure { doneHere -= ref.key }.onSuccess { r -> r.pr?.let { setPrs(listOf(it)) } }
+    }
 
     // Reading
 
@@ -2458,7 +2456,6 @@ class TowerSession(
         decisionHold.clear()
         decisionErrors.clear()
         doneHere.clear()
-        mergedHere.clear()
         _over.value = emptyList()
         heldJob?.cancel()
         _heldAnswers.value = emptyList()
@@ -2540,7 +2537,7 @@ class TowerSession(
         /** How long an answer sent from here shows as answered while the tower still says open. */
         private const val ANSWERED_HOLD_MS = 5_000L
         /** So long what this phone did to a card is what became of it: the same card can be asked again later. */
-        private const val DID_MS = 10_000L
+        private const val DID_MS = 60_000L
         /** How long an answer can be taken back before it is sent. */
         const val UNDO_MS = 4_000L
         /** How often an action is asked about while it runs, and for how long at most. */

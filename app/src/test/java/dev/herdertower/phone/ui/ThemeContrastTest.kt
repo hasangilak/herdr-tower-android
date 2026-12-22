@@ -65,7 +65,6 @@ class ThemeContrastTest {
         listOf("the pick" to (t.onDecision to t.decision), "an answer" to (t.text to plain), "a reason" to (t.muted to plain)).forEach { (what, p) ->
             val r = ratio(p.first.copy(alpha = WAITS).compositeOver(t.card), p.second.copy(alpha = WAITS).compositeOver(t.card))
             assertTrue("$name: $what that waits is only %.2f:1".format(r), r >= 4.5f)
-            println("$name: $what that waits %.1f:1".format(r))
         }
     }
 

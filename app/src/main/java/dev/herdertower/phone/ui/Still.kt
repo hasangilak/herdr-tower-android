@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.Text
@@ -86,11 +87,14 @@ class Still(private val stage: Stage = Stage, /** So much of a tall answer in vi
 
     private class Down(val changes: Int, val stood: Press, var lifted: Long? = null)
 
-    /** Told whenever its time starts again. */
+    /** Since when nothing covers it. */
+    val clearAt: Long get() = stage.clearAt
+
+    /** Told whenever its own time starts again. */
     var onAgain: (() -> Unit)? = null
 
-    /** So long until a press counts, as far as the answer itself goes. */
-    fun left(): Long = (STILL_MS - (clock() - since)).coerceAtLeast(0)
+    /** So long until a press counts. */
+    fun left(): Long = (STILL_MS - (clock() - maxOf(since, stage.clearAt))).coerceAtLeast(0)
 
     private fun again(cause: NotSent) {
         // One that is still finding its place and its words only just came up: that is the truer reason.
@@ -164,7 +168,7 @@ class Still(private val stage: Stage = Stage, /** So much of a tall answer in vi
 /** What happens to the whole screen the answers stand on. */
 open class Stage {
     /** Since when nothing covers the answers: a menu or dialog closed, the app came to the front. */
-    var clearAt = -STILL_MS
+    var clearAt by mutableLongStateOf(-STILL_MS)
         private set
     /** A step of the user's scroll: how far (down is more than 0) lists took it, and how much of that a text took that scrolls by itself. */
     private class Step(val n: Int, val at: Long, var all: Float, var text: Float = 0f)
@@ -256,7 +260,7 @@ fun Still.ready(): Boolean {
         onAgain = { turn++ }
         onDispose { onAgain = null }
     }
-    LaunchedEffect(this, turn) {
+    LaunchedEffect(this, turn, clearAt) {
         ready = false
         delay(left())
         ready = true

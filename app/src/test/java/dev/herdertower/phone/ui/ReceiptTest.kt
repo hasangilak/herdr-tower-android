@@ -170,5 +170,10 @@ class ReceiptTest {
         s.stands(50, 900, 120, 120)
         assertEquals(2, again)
         assertFalse(s.press() is Press.Counts)
+        now += STILL_MS
+        assertEquals(0, s.left())
+        stage.cleared(now)
+        assertEquals("a menu over it closed: it waits as long as a press does", STILL_MS, s.left())
+        assertFalse(s.press() is Press.Counts)
     }
 }

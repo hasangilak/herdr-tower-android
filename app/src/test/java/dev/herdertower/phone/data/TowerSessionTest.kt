@@ -994,6 +994,36 @@ class TowerSessionTest {
         assertTrue("it is on hold now", s.stands("d2")?.held == true)
     }
 
+    /** The queue without the card can come before the reply does: whose doing it is counts from the tap. */
+    @Test fun whatIsDoneHereIsKnownBeforeTheReply() = runBlocking {
+        val go = java.util.concurrent.CountDownLatch(1)
+        val asked = java.util.concurrent.CountDownLatch(1)
+        extra = { r ->
+            when {
+                r.url.encodedPath == "/v1/decisions" && r.method == "GET" -> json("""{"count":2,"decisions":[${decision("d1")},${decision("d2")}]}""")
+                r.url.encodedPath == "/v1/decisions/d1" && r.method == "DELETE" -> {
+                    asked.countDown()
+                    go.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    json("""{"dismissed":"d1","state":"dismissed"}""")
+                }
+                r.url.encodedPath == "/v1/decisions/d2" && r.method == "DELETE" -> json("""{"error":{"code":"cannot_dismiss","message":"its answer is going in"}}""", 409)
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 }
+        val (d1, d2) = s.decisions.value
+        val sent = async(Dispatchers.IO) { s.dismissDecision(d1) }
+        asked.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertTrue("on its way", s.overHere(d1))
+        go.countDown()
+        sent.await().getOrThrow()
+        assertTrue(s.overHere(d1))
+        assertTrue(s.dismissDecision(d2).isFailure)
+        assertFalse("it didn't go", s.overHere(d2))
+    }
+
     /** The answers changed while the notification was showing: the one tapped is sent, wherever it is now, or nothing is. */
     @Test fun anAnswerFromANotificationIsTheOneThatWasRead() = runBlocking {
         fun card(vararg labels: String, title: String = "Which colour?") =
