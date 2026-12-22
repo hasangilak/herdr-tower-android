@@ -141,16 +141,16 @@ fun GlassScaffold(
 
 /** A round header button: 40dp to see, 48dp to touch. */
 @Composable
-fun HeaderButton(icon: ImageVector, label: String, badge: Int = 0, onClick: () -> Unit) {
+fun HeaderButton(icon: ImageVector, label: String, badge: Int = 0, modifier: Modifier = Modifier, strong: Boolean = false, onClick: () -> Unit) {
     // Not clipped: the badge sits on the circle's corner and must show whole; the ripple stays round on its own.
     Box(
-        Modifier.size(48.dp)
+        modifier.size(48.dp)
             .clickable(interactionSource = null, indication = ripple(bounded = false, radius = 24.dp), role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = if (badge > 0) "$label, $badge" else label },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(tc.card).border(1.dp, tc.edge, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(20.dp), tint = tc.text)
+        Box(Modifier.size(40.dp).clip(CircleShape).background(if (strong) tc.text else tc.card).border(1.dp, if (strong) tc.text else tc.edge, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(20.dp), tint = if (strong) tc.bgTop else tc.text)
         }
         // A pill (round for one digit, wider for "9+"), ringed in the header's colour so it reads apart from the circle.
         if (badge > 0) Box(
