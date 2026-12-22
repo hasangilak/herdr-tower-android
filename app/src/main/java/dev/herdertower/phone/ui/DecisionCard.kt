@@ -433,8 +433,9 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     /** The question sets blocked sessions have open now (a blocked card answers with its session's). */
     val questions get() = session.questions
 
-    /** A blocked card's answer, from its session's question set: typed into the dialog by the tower. */
-    fun answerSet(q: dev.herdertower.phone.api.Question, label: String) {
+    /** The answer of the blocked card [d], from its session's question set: typed into the dialog by the tower. */
+    fun answerSet(d: Decision, q: dev.herdertower.phone.api.Question, label: String) {
+        if (strayTap(d) || q.status == "answering") return
         val choice = DecisionsApi.legacyChoice(q, label) ?: return snack("The question changed: open it to answer.")
         scope.launch {
             session.answerQuestion(q.id, listOf(dev.herdertower.phone.api.TabAnswer(0, choice)))
@@ -499,7 +500,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     }
 
     fun answer(d: Decision, index: Int) {
-        if (d.sending || strayTap(d)) return
+        if (d.sending || session.taken(d.id) || strayTap(d)) return
         sent = d.id to index
         if (d.kind == "merge") {
             // One option per PR, in the order to merge them.
@@ -765,7 +766,7 @@ fun DecisionCard(
                     if (DecisionModel.takesPrWords(d)) PrWords(d, host)
                     if (blocked != null) {
                         val opts = DecisionModel.blockedOptions(blocked)
-                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why) { host.answerSet(blocked, o.label) } }
+                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why) { host.answerSet(d, blocked, o.label) } }
                         else BigAnswer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", primary = true) { onQuestion(blocked.id) }
                         d.sessions.firstOrNull { it.address == blocked.session }?.let { s ->
                             TextButton(onClick = { host.show(s) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(DecisionModel.showLabel(d, s), color = tc.muted) }

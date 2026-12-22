@@ -1162,7 +1162,17 @@ class TowerSession(
         }
     }
 
-    private suspend fun sendDecision(id: String, d: Decision? = null, words: String? = null, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> {
+    /**
+     * An answer to [id] is on its way, or went in a moment ago. A screen that
+     * still shows an older copy of the card asks here before it sends another.
+     */
+    fun taken(id: String): Boolean = decisionHold[id]?.let { it.second > System.currentTimeMillis() } == true
+
+    /** Sent for the session, not for the screen it was tapped on: that one may go (a turned phone, another tab) before the tower has it. */
+    private suspend fun sendDecision(id: String, d: Decision? = null, words: String? = null, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> =
+        scope.async { sendDecisionNow(id, d, words, call) }.await()
+
+    private suspend fun sendDecisionNow(id: String, d: Decision?, words: String?, call: suspend (TowerClient) -> DecisionAnswered): Result<Unit> {
         decisionHold[id] = DecisionsApi.SENDING to Long.MAX_VALUE
         decisionErrors.remove(id)
         showDecisions()
@@ -1779,7 +1789,9 @@ class TowerSession(
         act { it.setQuestionPolicy(policy) }.onSuccess { _questionPolicy.value = it }
 
     /** Answers a question set; the tower types it into the session's dialog. */
-    suspend fun answerQuestion(id: String, answers: List<TabAnswer>): Result<Unit> {
+    suspend fun answerQuestion(id: String, answers: List<TabAnswer>): Result<Unit> = scope.async { answerQuestionNow(id, answers) }.await()
+
+    private suspend fun answerQuestionNow(id: String, answers: List<TabAnswer>): Result<Unit> {
         localStatus[id] = "answering" to Long.MAX_VALUE
         _questions.value = _questions.value.map { if (it.id == id) it.copy(status = "answering", error = null) else it }
         // A tower without the queue: the question's card there follows.

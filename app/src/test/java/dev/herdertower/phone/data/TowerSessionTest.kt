@@ -1458,4 +1458,78 @@ class TowerSessionTest {
         assertEquals("not_in_line", (e as dev.herdertower.phone.api.TowerApiException).code)
         until(what = "the missions read again") { missionsRead.get() > before }
     }
+
+    /** One question open on the tower; [answer] is what answering it says. */
+    private fun oneQuestion(answer: () -> MockResponse) {
+        val d = """{"id":"d1","kind":"question","space":"notes","title":"Which colour?","state":"open","options":[{"label":"Green"},{"label":"Blue"}]}"""
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/hello" -> json("""{"api":1,"features":["quiet"]}""")
+                "/v1/decisions" -> json("""{"decisions":[$d]}""")
+                "/v1/decisions/d1" -> json("""{"decision":$d}""")
+                "/v1/decisions/d1/answer" -> answer()
+                else -> null
+            }
+        }
+    }
+    private fun answersToD1() = calls.filter { it.startsWith("POST /v1/decisions/d1/answer") }
+
+    /** The phone is turned, or another tab opened, while the answer is on its way: it still goes in, and a refused one can be given again. */
+    @Test fun anAnswerOutlivesTheScreenItWasTappedOn() = runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        oneQuestion { gate.await(3, TimeUnit.SECONDS); json("""{"error":{"code":"changed","message":"the dialog moved on"}}""", 409) }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 1 }
+        val d = s.decisions.value.single()
+        val tap = launch(Dispatchers.Main) { s.answerDecision(d, 0) }
+        until(what = "on its way") { answersToD1().size == 1 }
+        tap.cancel(); tap.join()
+        assertTrue("still on its way", s.taken("d1"))
+        gate.countDown()
+        until(what = "open again") { s.decisions.value.single().let { it.state == "open" && it.error != null } }
+        assertFalse(s.taken("d1"))
+    }
+
+    /** A space's cards are the copy of its last read: the card just answered still says "open" there. */
+    @Test fun aSecondTapOnAnOlderCopyOfTheCardSendsNothing() = runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        oneQuestion { gate.await(3, TimeUnit.SECONDS); json("""{"ok":true,"id":"d1","state":"answered"}""") }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 1 }
+        val copy = s.spaceDecisions("notes").single()
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
+        withContext(Dispatchers.Main) { host.tookPlace("another card"); host.answer(copy, 0) }
+        until(what = "the first on its way") { answersToD1().size == 1 }
+        withContext(Dispatchers.Main) { host.answer(copy, 1) }
+        gate.countDown()
+        until(what = "in") { s.decisions.value.none { it.yours } }
+        withContext(Dispatchers.Main) { host.answer(copy, 1) }
+        Thread.sleep(300)
+        assertEquals(answersToD1().toString(), 1, answersToD1().size)
+    }
+
+    /** A blocked card that took another one's place: the second tap on that one's answer types nothing into its dialog. */
+    @Test fun aSecondTapAnswersNoBlockedCardEither() = runBlocking {
+        val set = """{"id":"q1","session":"s1","kind":"claude-permission","title":"Allow this?","status":"open","decision":"escalate","tabs":[{"title":"","question":"Allow this?","options":[{"label":"Yes"},{"label":"No"}]}]}"""
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/questions" -> json("""{"questions":[$set]}""")
+                "/v1/questions/q1", "/v1/questions/q1/answer" -> json(set)
+                "/v1/decisions" -> json("""{"decisions":[]}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "its question") { s.questions.value.any { it.id == "q1" } }
+        val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
+        val blocked = dev.herdertower.phone.api.Decision(id = "b1", kind = "blocked")
+        withContext(Dispatchers.Main) { host.tookPlace("b1"); host.answerSet(blocked, s.questions.value.single(), "Yes") }
+        Thread.sleep(300)
+        assertEquals(emptyList<String>(), calls.filter { it.startsWith("POST /v1/questions/q1/answer") })
+        withContext(Dispatchers.Main) { host.tookPlace("another"); host.answerSet(blocked, s.questions.value.single(), "Yes") }
+        until(what = "a tap of its own goes in") { calls.any { it.startsWith("POST /v1/questions/q1/answer") } }
+    }
 }
