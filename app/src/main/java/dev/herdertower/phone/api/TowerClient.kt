@@ -369,6 +369,9 @@ class TowerClient(
     suspend fun decisions(space: String? = null): DecisionsResponse =
         get(DecisionsResponse.serializer(), "decisions", query = mapOf("space" to space))
 
+    /** `GET /v1/decisions/{id}`: one decision as it is now, open or closed lately. */
+    suspend fun decision(id: String): Decision = get(DecisionResponse.serializer(), "decisions", id).decision
+
     /**
      * `POST /v1/decisions/{id}/answer` with [body]: `{"choice":0}`, `{"other":"…"}`,
      * or a question set's answers. A question's answer is typed in before it

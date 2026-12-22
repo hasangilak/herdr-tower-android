@@ -164,13 +164,23 @@ object FaceModel {
         val runs = prs.fold(emptyList<List<DecisionPr>>()) { all, p -> if (all.lastOrNull()?.last()?.base == p.base) all.dropLast(1) + listOf(all.last() + p) else all + listOf(listOf(p)) }
         return listOfNotNull(
             if (breaking.isEmpty()) null else "${names(breaking)} break${if (breaking.size == 1) "s" else ""} something other code uses.",
-            if (runs.size < 2) null else runs.joinToString(", then ") { names(it) + " into " + it.first().base.ifBlank { "its base" } } + ".",
+            // All to one branch: the button has its name.
+            if (runs.size < 2) names(prs) + "." else runs.joinToString(", then ") { names(it) + " into " + it.first().base.ifBlank { "its base" } } + ".",
             "In this order, after you confirm.",
         ).joinToString(" ")
     }
 
-    /** On the face of a card whose risk is high: "High risk: it deletes rows in the live database." */
-    fun warning(d: Decision): String? = if (d.kind != "merge" && d.scores?.high == true) risk(d) else null
+    /**
+     * What makes answering [d] dangerous, above its answers, where it doesn't
+     * scroll away with the words: "High risk: it deletes rows in the live
+     * database.", or that its one PR breaks something ([impact]: the tower
+     * looks for that). Several PRs have it on their button ([mergeWhy]).
+     */
+    fun warning(d: Decision, impact: Boolean = true): String? = when {
+        d.kind != "merge" -> if (d.scores?.high == true) risk(d) else null
+        d.prs.size == 1 && impact -> d.prs.first().impact?.let(ImpactModel::breaking)?.takeIf { it.isNotEmpty() }?.let { breaks(it.size) }
+        else -> null
+    }
 
     /** The whole text of [d], when its [face] doesn't say all of it (the tower's own summary has its full message by its side already); else null. */
     fun more(d: Decision, face: Face): String? {
@@ -181,6 +191,9 @@ object FaceModel {
     }
 
     fun breaks(n: Int): String = if (n == 1) "Breaks something other code uses" else "Breaks $n things other code uses"
+
+    /** Over an empty queue that wasn't read in this connection. */
+    const val CANT_TELL = "Can't tell right now"
 
     /** "3 need you", "1 needs you", "Nothing needs you": the queue's title says it itself. */
     fun title(open: Int): String = if (open == 0) "Nothing needs you" else "$open need${if (open == 1) "s" else ""} you"

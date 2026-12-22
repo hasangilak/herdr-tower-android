@@ -103,6 +103,12 @@ data class Decision(
     val full: String = "",
     /** A question's risk and confidence, and what they decided (a tower with `scoring`). */
     val scores: Scores? = null,
+    /**
+     * What an answer does that can't be taken back: `merge`, `deploy`,
+     * `delete`, `spend`, `secrets`, or a word this app doesn't know. Only what
+     * is certain, so an empty list promises nothing; null: a tower from before it.
+     */
+    val does: List<String>? = null,
     /** On hold: the user took it off their plate until it changes (it is listed apart, never counted or notified). */
     val hold: DecisionHold? = null,
     /** Back from hold: why it came back (it stays on the card until it is answered or held again). */
@@ -239,7 +245,11 @@ object DecisionsApi {
     }
 
     /** `{"choice": 1}`. */
-    fun choiceBody(index: Int): String = buildJsonObject { put("choice", index) }.toString()
+    /** `{"choice": 1, "label": "Not yet"}`: with the words that were read, so the tower refuses it when another answer has its place by now. */
+    fun choiceBody(index: Int, label: String = ""): String = buildJsonObject {
+        put("choice", index)
+        if (label.isNotBlank()) put("label", label)
+    }.toString()
 
     /** `{"other": "…"}`. */
     fun otherBody(text: String): String = buildJsonObject { put("other", text) }.toString()
@@ -272,6 +282,57 @@ object DecisionsApi {
 
     /** Whether its answers can be sent from the app: a `blocked` one is answered in the session itself, a kind the app doesn't know isn't answered from here. */
     fun answerable(d: Decision): Boolean = d.kind in ANSWERED_HERE
+
+    /**
+     * Whether [d] is answered from its card only, never from a notification
+     * that says a line of it. A notification answers just what the tower
+     * scored as low risk, says does nothing that can't be taken back
+     * ([Decision.does], there and empty: a tower from before it says nothing),
+     * and has no word that sounds like it. A card without a score is common,
+     * and says nothing about its risk. A word too many costs a tap; one too
+     * few could cost more. Not from [Decision.why]: the rule behind it is
+     * careful, and says "it deploys" of a question that only reads.
+     */
+    fun needsLook(d: Decision): Boolean =
+        d.kind == "merge" || d.scores?.risk != "low" || d.does != emptyList<String>() || severalQuestions(d) ||
+            sequenceOf(d.title, d.titleFull, d.summary, d.detail, d.full, d.scores?.riskWhy, d.scores?.floorWhy)
+                .plus(d.options.asSequence().flatMap { sequenceOf(it.label, it.why) })
+                .filterNotNull().any(::saysSo)
+
+    /** Several questions with one answer to all of them ("Green · Yes"): its title has the words of one only ("Which colour? (and 1 more)"). */
+    fun severalQuestions(d: Decision): Boolean = listOfNotNull(d.title, d.titleFull).any { it.contains(MORE_ASKED) || it.contains(ANSWERED_THERE) }
+    private val MORE_ASKED = Regex("""\(and \d+ more\b""")
+    private val ANSWERED_THERE = Regex("""\banswered in the terminal\b""")
+
+    private fun saysSo(text: String): Boolean = text.lowercase().split(NOT_A_WORD).any { w ->
+        w in LOOK_WORDS || LOOK_STEMS.any { w.startsWith(it) && w.length - it.length <= 5 }
+    }
+
+    private val NOT_A_WORD = Regex("""[^\p{L}\p{N}]+""")
+    private val LOOK_WORDS = setOf(
+        "prod", "production", "key", "keys", "pay", "pays", "paid", "paying", "payment", "payments", "buy", "buying", "spend", "spends", "spending",
+        "drop", "drops", "dropped", "dropping", "wipe", "wipes", "wiped", "wiping", "rm", "rmdir", "unlink", "discard", "discards", "force", "forced", "reset", "resets", "rebase",
+        "ship", "ships", "shipped", "shipping", "live", "main", "master", "env", "apikey", "creds", "passwd", "sudo", "kill", "kills", "pkill", "killall",
+    )
+    /** Words by how they begin: "deploys", "deleting", "merged". */
+    private val LOOK_STEMS = listOf(
+        "merg", "deploy", "redeploy", "releas", "publish", "promot", "delet", "remov", "destroy", "truncat", "overwrit", "eras", "purg", "uninstall", "revok",
+        "secret", "token", "password", "credential", "money", "billing", "invoic", "pric", "charg", "refund", "purchas", "migrat", "rollout", "rollback", "push",
+        "lösch", "veröffentlich",
+    )
+
+    /**
+     * The option of [d] that a notification's answer [label] is. By its
+     * words, never by its place: the answers can have changed while the
+     * notification was showing. A notification from before this version has
+     * the first 40 characters only: good when just one answer begins so.
+     */
+    fun optionNamed(d: Decision, label: String): Int? {
+        d.options.indexOfFirst { it.label == label }.takeIf { it >= 0 }?.let { return it }
+        if (label.length != OLD_LABEL) return null
+        return d.options.indices.singleOrNull { d.options[it].label.take(OLD_LABEL) == label }
+    }
+    private const val OLD_LABEL = 40
 
     /** The main queue: what is shown and counted (a muted space's decisions are in its own view only, one on hold under On hold only). */
     fun main(list: List<Decision>): List<Decision> = list.filterNot { it.muted || it.held }
@@ -436,6 +497,20 @@ object DecisionsApi {
      * how it ended (`answered`, `dismissed`, `stopped`), or null for any other error.
      */
     fun closedBy(e: Throwable): String? = (e as? TowerApiException)?.takeIf { it.status == 409 && it.code == "closed" }?.let { it.word("state") ?: "answered" }
+
+    /**
+     * Whether [now] still asks what [seen] asked when its answer was tapped.
+     * The same id can ask something else a moment later: closed and asked
+     * again ([Decision.again]), another question, another command, or a risk
+     * that turned out high. What was only added since (the whole title, the
+     * message) changes nothing.
+     */
+    fun sameQuestion(seen: Decision, now: Decision): Boolean {
+        fun kept(a: String?, b: String?) = a.isNullOrBlank() || a.trim() == b?.trim()
+        val title = if (!seen.titleFull.isNullOrBlank() && !now.titleFull.isNullOrBlank()) kept(seen.titleFull, now.titleFull) else kept(seen.title, now.title)
+        return seen.kind == now.kind && seen.again?.atMs == now.again?.atMs && title && kept(seen.detail, now.detail) && kept(seen.full, now.full) &&
+            (now.scores?.high != true || seen.scores?.high == true)
+    }
 
     /** "It was answered already, on another screen or in its session." */
     fun closedWords(state: String): String = when (state) {

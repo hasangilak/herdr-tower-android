@@ -12,7 +12,8 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class Scores(
-    val risk: String = "low",
+    /** Not said: never taken for "low", which lets a notification answer it. */
+    val risk: String = "medium",
     @SerialName("risk_why") val riskWhy: String = "",
     val floor: String = "",
     @SerialName("floor_why") val floorWhy: String = "",

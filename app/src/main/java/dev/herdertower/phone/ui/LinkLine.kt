@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,13 +35,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.herdertower.phone.data.Link
 import dev.herdertower.phone.data.TowerSession
+import kotlinx.coroutines.delay
 
-/** What the bar at the top of every screen says of a lost connection; null: nothing, all is well (or the screens are as before). */
+/** What the bar at the top of every screen says of a lost connection; null: nothing, all is well. */
 class LinkSays(val text: String, val action: String, val repair: Boolean, val onWhy: () -> Unit, val onAct: () -> Unit)
 
 val LocalLinkSays = compositionLocalOf<LinkSays?> { null }
 
-/** The lost connection, on one thin line under the bar: it moves nothing below it but the scroll, and says when what is shown is from. */
+/** Whether the queue is the tower's as it is now ([TowerSession.queueCurrent]): answers can be tapped. */
+val LocalCurrent = compositionLocalOf { true }
+
+/** The lost connection, on one thin line under the bar, and when what is shown is from. (Answers it moves take no tap for a moment: [DecisionHost.tookPlace].) */
 @Composable
 fun LinkLine(says: LinkSays?, modifier: Modifier = Modifier) {
     if (says == null) return
@@ -65,14 +70,26 @@ fun LinkLine(says: LinkSays?, modifier: Modifier = Modifier) {
 @Composable
 fun rememberLinkSays(session: TowerSession, onRepair: () -> Unit): LinkSays? {
     val link by session.link.collectAsStateWithLifecycle()
-    val on by session.newLayout.collectAsStateWithLifecycle()
     var open by rememberSaveable { mutableStateOf(false) }
-    val text = if (on) LinkModel.line(link, session.heardAtMs()) else null
+    val current by session.queueCurrent.collectAsStateWithLifecycle()
+    val readAt by session.queueAt.collectAsStateWithLifecycle()
+    // In both layouts: an old card stands under its time in each.
+    val text = LinkModel.line(link, readAt, current)
     val notice = LinkModel.connectionNotice(link)
     // Back again: the next loss starts with its line, not with this open.
     LaunchedEffect(text == null) { if (text == null) open = false }
-    if (text == null || notice == null) return null
-    val repair = notice.action == NoticeAction.Repair
+    // Opening the app connects within a moment: for that one the bar says the time, and nothing flashes by.
+    val quiet = text != null && notice == null
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(quiet) {
+        late = false
+        if (quiet) {
+            delay(QUIET_MS)
+            late = true
+        }
+    }
+    if (text == null || quiet && !late) return null
+    val repair = notice?.action == NoticeAction.Repair
     val context = LocalContext.current
     fun retry() {
         session.reconnect()
@@ -80,12 +97,13 @@ fun rememberLinkSays(session: TowerSession, onRepair: () -> Unit): LinkSays? {
         if (session.voiceOn.value) dev.herdertower.phone.voice.VoiceService.start(context)
     }
     if (open) {
+        CoversCards()
         val search by session.search.collectAsStateWithLifecycle()
         AlertDialog(
             onDismissRequest = { open = false },
-            title = { Text(if (repair) "Pair this phone again" else if (LinkModel.offGrid(link)) "No network" else "Can't reach the Mac") },
+            title = { Text(if (repair) "Pair this phone again" else if (LinkModel.offGrid(link)) "No network" else if (notice == null) "Not connected yet" else "Can't reach the Mac") },
             text = {
-                Text(notice.message + (search?.takeIf { notice.scan }?.let { "\n\nLooked for the Mac on this Wi-Fi at ${clock(it.atMs)}: ${it.note}." } ?: ""))
+                Text((notice?.message ?: LinkModel.NOT_YET) + (search?.takeIf { notice?.scan == true }?.let { "\n\nLooked for the Mac on this Wi-Fi at ${clock(it.atMs)}: ${it.note}." } ?: ""))
             },
             confirmButton = {
                 if (repair) TextButton(onClick = { open = false; onRepair() }) { Text("Scan the QR") }
@@ -93,12 +111,15 @@ fun rememberLinkSays(session: TowerSession, onRepair: () -> Unit): LinkSays? {
             },
             dismissButton = {
                 // On a network the Mac was never seen on, a new pairing is what can help.
-                if (notice.scan) TextButton(onClick = { open = false; onRepair() }) { Text("Scan the QR") }
+                if (notice?.scan == true) TextButton(onClick = { open = false; onRepair() }) { Text("Scan the QR") }
                 TextButton(onClick = { open = false }) { Text("Close") }
             },
         )
     }
     // A try takes a moment: the word says it runs, so a tap is seen to do something.
-    val action = if (repair) "Pair" else if (link is Link.Connecting) "Trying…" else "Retry"
+    val action = if (repair) "Pair" else if (link is Link.Connecting || (link as? Link.Live)?.resuming == true) "Trying…" else "Retry"
     return LinkSays(text, action, repair, onWhy = { open = true }, onAct = { if (repair) onRepair() else retry() })
 }
+
+/** A connection that comes this soon has no line of its own. */
+private const val QUIET_MS = 1_000L

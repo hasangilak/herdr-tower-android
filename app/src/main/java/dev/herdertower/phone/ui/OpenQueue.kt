@@ -121,9 +121,9 @@ fun OpenQueue(
     val reach = link is Link.Live
     // An answer that can still be taken back, or is on its way: its card is off the queue already.
     val held by session.heldAnswers.collectAsStateWithLifecycle()
-    // Before the tower's first word an empty queue means nothing.
-    val quiet by session.decisionsSupported.collectAsStateWithLifecycle()
-    val read = quiet != null
+    // An empty queue means something only when it was read in this connection.
+    val current by session.queueCurrent.collectAsStateWithLifecycle()
+    val readAt by session.queueAt.collectAsStateWithLifecycle()
     val rules by session.ruleOffers.collectAsStateWithLifecycle()
     val waiting = decisions.filter { d -> d.yours && held.none { it.decision.id == d.id } }
     // One that didn't go in comes back to the front, and says why.
@@ -151,7 +151,9 @@ fun OpenQueue(
     }
 
     Column(Modifier.fillMaxSize()) {
-        SlimBar(if (read || waiting.isNotEmpty()) FaceModel.title(waiting.size) else "Your queue", waiting.isNotEmpty(), MissionsApi.working(missions).takeIf { it > 0 }?.let { "$it working" }.orEmpty())
+        // The line under the bar says since when; for the moment before it, and beside the card for a lost pairing, the bar does.
+        val asOf = if (current || LocalLinkSays.current?.repair == false) null else readAt.takeIf { it > 0 }?.let { "as of ${dayClock(it)}" }
+        SlimBar(if (current || waiting.isNotEmpty()) FaceModel.title(waiting.size) else FaceModel.CANT_TELL, waiting.isNotEmpty(), asOf ?: MissionsApi.working(missions).takeIf { it > 0 && current }?.let { "$it working" }.orEmpty())
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val view = maxHeight
             val typing = WindowInsets.isImeVisible
@@ -166,6 +168,13 @@ fun OpenQueue(
                         val last = held.lastOrNull()
                         // Little room, or large letters: one line above the card at a time, so the question under it stays whole.
                         val tight = view < 460.dp || LocalDensity.current.fontScale > 1.3f
+                        // On its side a small phone (or any with large letters) has room for that line or for a question of two lines, not for both:
+                        // the next card's answers wait until Undo is gone, and what went in is not said again.
+                        val tiny = view < if (LocalDensity.current.fontScale > 1.3f) 200.dp else 170.dp
+                        if (tiny && done?.over != null) {
+                            val snack = LocalSnack.current
+                            LaunchedEffect(done) { snack(AnswerLineModel.done(done, DecisionModel.went(done, decisions))) }
+                        }
                         if (!tight || last == null) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f))
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
@@ -173,13 +182,13 @@ fun OpenQueue(
                                 picked = it.decision.id
                                 if (it.typed) host.words = it.decision
                             }
-                        } else if (done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+                        } else if (!tiny && done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
                         if (focus != null) key(focus.id) {
-                            OpenCard(focus, now, host, onQuestion, onSession, room = view, modifier = Modifier.weight(1f, fill = false), answers = !typing || view > 300.dp)
+                            OpenCard(focus, now, host, onQuestion, onSession, room = view, modifier = Modifier.weight(1f, fill = false), answers = (!typing || view > 300.dp) && !(tiny && last != null))
                         } else {
                             Text(
-                                if (read) "The next one shows here." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
+                                if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
                                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
                             )
                         }

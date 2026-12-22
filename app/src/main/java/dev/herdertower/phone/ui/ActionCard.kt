@@ -207,6 +207,7 @@ fun ActCard(act: dev.herdertower.phone.api.Act, session: dev.herdertower.phone.d
     }
     if (framed) Card(modifier) { body() } else Box(modifier) { body() }
     held?.let { h ->
+        CoversCards()
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { held = null },
             title = { Text("Undoing it would lose work") },

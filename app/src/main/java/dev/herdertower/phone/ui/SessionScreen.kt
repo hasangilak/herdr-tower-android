@@ -157,6 +157,7 @@ private fun LegacyApproval(session: TowerSession, address: String) {
     var busy by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf<String?>(null) }
     fun answer(approve: Boolean) {
+        if (!session.current()) return snack(DecisionModel.OLD)
         busy = true
         scope.launch {
             session.act { it.answer(address, approve, note) }

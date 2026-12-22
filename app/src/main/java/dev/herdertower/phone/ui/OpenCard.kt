@@ -111,7 +111,11 @@ fun OpenCard(
     val face = remember(d) { FaceModel.face(d) }
     // The tower can put other answers in the place of these while the card is open: the tap meant for one before does nothing.
     val offered = d.options.map { it.label } to blocked?.id
-    LaunchedEffect(offered, room) { host.tookPlace(d.id) }
+    // Nor in the moment an old card's answers can be tapped again, with what it asks now.
+    val current = LocalCurrent.current
+    LaunchedEffect(offered, room, current, answers, d.title, d.again?.atMs) { host.tookPlace(d.id) }
+    val warning = FaceModel.warning(d, LocalImpact.current)
+    var warned by remember(d.id, warning == null) { mutableIntStateOf(0) }
     var open by rememberSaveable(d.id) { mutableStateOf(false) }
     var headCut by remember(d.id) { mutableStateOf(false) }
     var aboutCut by remember(d.id) { mutableStateOf(false) }
@@ -127,8 +131,8 @@ fun OpenCard(
     var asked by remember(d.id) { mutableIntStateOf(0) }
     BoxWithConstraints(modifier) {
         // On its side the phone has width and no height: the words left, the answers right, both always in view.
-        val sideways = maxWidth > 560.dp && room < 360.dp
-        val most = with(LocalDensity.current) { FaceModel.answersMost(maxHeight.value, room.value, asked.toDp().value, big) }.dp
+        val sideways = maxWidth > 480.dp && room < 360.dp
+        val most = with(LocalDensity.current) { FaceModel.answersMost(maxHeight.value - warned.toDp().value, room.value, asked.toDp().value, big) }.dp
         val frame = Modifier.fillMaxWidth().clip(shape).background(tc.card.copy(alpha = (tc.card.alpha * 1.7f).coerceAtMost(1f)))
             .border(1.5.dp, tc.decisionInk.copy(alpha = 0.55f), shape)
         val says: @Composable (Modifier) -> Unit = { place ->
@@ -147,8 +151,6 @@ fun OpenCard(
                     face.head, Modifier.onPlaced { asked = it.positionInParent().y.toInt() + it.size.height }.semantics { heading() }, style = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }, color = tc.text,
                     fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
-                // What can go wrong stands above the answers, not behind Details.
-                FaceModel.warning(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk, fontWeight = FontWeight.Medium) }
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
                 if (d.kind == "merge") MergeFace(d, host, known) { aboutCut = it }
                 else if (face.summary.isNotEmpty()) Text(
@@ -192,12 +194,31 @@ fun OpenCard(
                 }
             }
         }
+        // What can go wrong stands right above the answers and doesn't scroll away with the words.
+        val warns: @Composable () -> Unit = {
+            if (warning != null) Box(Modifier.fillMaxWidth().onSizeChanged { warned = it.height }.padding(start = 12.dp, end = 12.dp, top = 6.dp)) { Notice(warning, Icons.Filled.Warning, lines = if (short || big) 2 else 3) }
+        }
+        // Words that go on under the edge say so there: what is cut is never taken for the end.
+        val reads: @Composable (Modifier) -> Unit = { place ->
+            Box(place) {
+                says(Modifier)
+                if (words.canScrollForward) Text(
+                    // Short where there is little room: it must not lie on the question itself.
+                    if (short || big) "More ↓" else "More to read ↓", Modifier.semantics { contentDescription = "More to read" }.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp)).background(tc.screen).padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium, color = tc.screenText,
+                )
+            }
+        }
         if (sideways && answers) Row(frame) {
-            says(Modifier.weight(1f))
-            taps(Modifier.weight(1f))
+            reads(Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                warns()
+                taps(Modifier.weight(1f, fill = false))
+            }
         } else Column(frame) {
-            says(Modifier.weight(1f, fill = false))
+            reads(Modifier.weight(1f, fill = false))
             if (answers) {
+                warns()
                 // More of the words below: a line says so, where they go under the answers.
                 HorizontalDivider(color = if (words.canScrollForward || words.canScrollBackward) tc.edge else Color.Transparent)
                 taps(Modifier.heightIn(max = most))
@@ -228,7 +249,7 @@ private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, b
                 val pr = known[d.prs.first().key]
                 val offer = pr?.let { PrModel.resolveOffer(it, host.resolveOn.value, host.resolves[it.id]) }
                 add(Answer(DecisionModel.leftOutLabel(d, 0, known), enabled = false) {})
-                if (pr != null && offer != null) add(Answer(offer, pick = true, why = "Its session does it. It is yours to merge after.", busy = host.resolves[pr.id] is ResolveStep.Asking) { host.resolve(pr) })
+                if (pr != null && offer != null) add(Answer(offer, pick = true, why = "Its session does it. It is yours to merge after.", busy = host.resolves[pr.id] is ResolveStep.Asking) { host.resolve(d, pr) })
             }
         }
         return@buildList
@@ -253,18 +274,20 @@ private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, b
 @Composable
 private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)
-    val fg = if (!a.enabled) tc.muted else if (a.pick) tc.onDecision else tc.text
+    // An old card (no connection, or the queue not read yet): its answers show and can't be tapped.
+    val on = a.enabled && LocalCurrent.current
+    val fg = if (!on) tc.muted else if (a.pick) tc.onDecision else tc.text
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
-            .then(if (a.pick && a.enabled) Modifier.background(tc.decision) else Modifier.background(tc.text.copy(alpha = 0.06f)).border(1.dp, tc.text.copy(alpha = 0.22f), shape))
-            .clickable(enabled = a.enabled, role = Role.Button, onClickLabel = a.label, onClick = a.act)
-            .semantics { if (!a.enabled) disabled() }.padding(horizontal = 14.dp, vertical = if (short) 7.dp else 10.dp),
+            .then(if (a.pick && on) Modifier.background(tc.decision) else Modifier.background(tc.text.copy(alpha = 0.06f)).border(1.dp, tc.text.copy(alpha = 0.22f), shape))
+            .clickable(enabled = on, role = Role.Button, onClickLabel = a.label, onClick = a.act)
+            .semantics { if (!on) disabled() }.padding(horizontal = 14.dp, vertical = if (short) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             // A long answer is whole in smaller letters: what is tapped is always read in full.
             Text(a.label, style = if (a.label.length > 60) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, color = fg, fontWeight = FontWeight.SemiBold)
-            if (a.why.isNotBlank()) Text(a.why, style = MaterialTheme.typography.bodySmall, color = if (a.pick) tc.onDecision else tc.muted, maxLines = if (a.whole) Int.MAX_VALUE else if (short) 1 else 2, overflow = TextOverflow.Ellipsis)
+            if (a.why.isNotBlank()) Text(a.why, style = MaterialTheme.typography.bodySmall, color = if (a.pick && on) tc.onDecision else tc.muted, maxLines = if (a.whole) Int.MAX_VALUE else if (short) 1 else 2, overflow = TextOverflow.Ellipsis)
         }
         if (a.busy) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp, color = fg)
     }
@@ -272,7 +295,7 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
 
 /** Words that must be read whatever is behind them: red is only its sign, on a dark ground of its own. */
 @Composable
-private fun Notice(text: String, icon: ImageVector) {
+private fun Notice(text: String, icon: ImageVector, lines: Int = Int.MAX_VALUE) {
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(tc.screen).border(1.dp, tc.failed, shape).padding(horizontal = 10.dp, vertical = 8.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -280,7 +303,7 @@ private fun Notice(text: String, icon: ImageVector) {
     ) {
         Icon(icon, null, Modifier.size(18.dp), tint = tc.failed)
         Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = tc.screenText)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = tc.screenText, maxLines = lines, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -292,7 +315,8 @@ private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, o
         val f = remember(p) { FaceModel.pr(p) }
         Text(FaceModel.prLine(p), style = MaterialTheme.typography.labelLarge, color = tc.muted)
         if (f.summary.isNotEmpty()) Text(f.summary, style = MaterialTheme.typography.bodyMedium, color = tc.text, onTextLayout = { onCut(it.hasVisualOverflow) })
-        Minds(p)
+        // A break stands right above the answers.
+        Minds(p, broken = false)
     } else d.prs.forEachIndexed { i, p ->
         val out = DecisionModel.leftOut(d, i, known)
         val gone = known[p.key]?.open == false // merged or closed meanwhile: nothing left to mind, and nothing the user has to do
@@ -311,7 +335,7 @@ private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, o
                 val on by host.resolveOn.collectAsStateWithLifecycle()
                 PrModel.resolveOffer(pr, on, host.resolves[pr.id])?.let { offer ->
                     val asking = host.resolves[pr.id] is ResolveStep.Asking
-                    TextButton(onClick = { host.resolve(pr) }, enabled = !asking, modifier = Modifier.heightIn(min = 48.dp).offset(x = (-12).dp)) {
+                    TextButton(onClick = { host.resolve(d, pr) }, enabled = !asking && LocalCurrent.current, modifier = Modifier.heightIn(min = 48.dp).offset(x = (-12).dp)) {
                         Text(if (asking) "Asking its session…" else offer, color = tc.text, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -323,12 +347,9 @@ private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, o
 
 /** What to mind before merging [p], a line each: a break for others, else why a person should read it. */
 @Composable
-private fun Minds(p: DecisionPr) {
+private fun Minds(p: DecisionPr, broken: Boolean = true) {
     val breaks = if (LocalImpact.current) p.impact?.let { ImpactModel.breaking(it) }.orEmpty() else emptyList()
-    if (breaks.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(Icons.Filled.Warning, null, Modifier.size(16.dp), tint = tc.failed)
-        Text(FaceModel.breaks(breaks.size), style = MaterialTheme.typography.bodySmall, color = tc.failed, fontWeight = FontWeight.Medium)
-    }
+    if (broken && breaks.isNotEmpty()) Notice(FaceModel.breaks(breaks.size), Icons.Filled.Warning)
     // Also under a break, unless the break is all that the review is needed for.
     if (scoreShown(p.score, p.impact)) PrModel.scoreShort(p.score)?.takeIf { it.second }?.let { (line, _) -> Text(line, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 }
@@ -392,6 +413,7 @@ private fun CardMenu(d: Decision, host: DecisionHost, onQuestion: (String) -> Un
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filled.MoreVert, null, Modifier.size(20.dp), tint = tc.muted) }
         DropdownMenu(menu, { menu = false }) {
+            CoversCards()
             d.sessions.forEach { s -> DropdownMenuItem(text = { Text("Open ${s.label}") }, onClick = { menu = false; onSession(s.address) }) }
             d.questionId?.let { q -> DropdownMenuItem(text = { Text("Every option") }, onClick = { menu = false; onQuestion(q) }) }
             if (DecisionModel.holdable(d)) DropdownMenuItem(text = { Text("Put on hold…") }, onClick = { menu = false; host.holding = d })

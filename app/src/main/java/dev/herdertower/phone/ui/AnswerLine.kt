@@ -93,6 +93,7 @@ private fun RuleDialog(o: TowerSession.RuleOffer, session: TowerSession, onClose
     val scope = rememberCoroutineScope()
     val snack = LocalSnack.current
     var sending by remember { mutableStateOf(false) }
+    CoversCards()
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Make it a rule?") },

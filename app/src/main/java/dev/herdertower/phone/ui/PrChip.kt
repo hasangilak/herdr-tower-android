@@ -41,6 +41,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -308,6 +309,7 @@ fun MergeSheet(
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
+    CoversCards()
     val snack = LocalSnack.current
     var step by remember(pr.id) { mutableStateOf<MergeStep>(MergeStep.Looking()) }
     // "Resolve conflicts": its session asked (or being asked); the tower's line, or why it couldn't be.
@@ -371,6 +373,8 @@ fun MergeSheet(
         onDismissRequest = { if (step !is MergeStep.Merging) onDismiss() },
         sheetState = sheet,
         containerColor = if (tc.dark) Color(0xFF17110E) else Color(0xFFFFF8F1),
+        // The sheet has a window of its own: without this its status bar turned dark on the dark app.
+        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !tc.dark, isAppearanceLightNavigationBars = !tc.dark),
     ) {
         val shown: MergeConfirm? = MergeStep.shown(step)
         val p = shown?.pr?.takeIf { it.id.isNotBlank() } ?: pr

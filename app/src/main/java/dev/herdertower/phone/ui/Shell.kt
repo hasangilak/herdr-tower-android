@@ -309,7 +309,7 @@ fun Shell(
 
     CompositionLocalProvider(
         LocalSnack provides show, LocalMute provides mute, LocalStop provides stop,
-        LocalOpenSettings provides { go(Route.Settings) }, LocalReach provides connected, LocalLinkSays provides rememberLinkSays(session, onRepair), LocalValidation provides validation, LocalImpact provides impact,
+        LocalOpenSettings provides { go(Route.Settings) }, LocalReach provides connected, LocalLinkSays provides rememberLinkSays(session, onRepair), LocalCurrent provides session.queueCurrent.collectAsStateWithLifecycle().value, LocalValidation provides validation, LocalImpact provides impact,
     ) {
         Backdrop(orbPhase, needsYou = connected && waiting > 0) {
             Column(Modifier.fillMaxSize()) {
