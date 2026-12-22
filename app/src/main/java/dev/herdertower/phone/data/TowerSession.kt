@@ -1264,7 +1264,11 @@ class TowerSession(
             val choice = DecisionsApi.legacyChoice(q, option.label) ?: return Result.failure(IllegalStateException("The question changed: open it to answer."))
             return answerQuestion(qid, listOf(TabAnswer(0, choice)), shownMs)
         }
-        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(index, option.label, shownMs)) }
+        // [d] is the card as it was read; the tower may have sorted or named its answers anew since.
+        val now = (queue + heldQueue).firstOrNull { it.id == d.id }
+        val at = if (now == null) index else DecisionsApi.placeOf(now, option.label, index) ?: return Result.failure(IllegalStateException("its answers changed meanwhile. Look again."))
+        val label = now?.options?.get(at)?.label ?: option.label
+        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(at, label, shownMs)) }
     }
 
     /** Answers [d] in the user's own words. */
@@ -1637,7 +1641,7 @@ class TowerSession(
             // The card as it is now: what was tapped seconds ago, maybe on an old copy, goes only to the same question.
             val r = asItIsNow(h.decision).fold({ d ->
                 // By its words: the tower may have sorted its answers anew since.
-                val at = h.index?.let { i -> if (d.options.getOrNull(i)?.label == h.answer) i else d.options.indexOfFirst { it.label == h.answer } }
+                val at = h.index?.let { i -> DecisionsApi.placeOf(d, h.answer, i) ?: -1 }
                 when {
                     // Answered elsewhere and asked anew within the seconds: the same card to the tower, another question to the user, who may have said no on the Mac.
                     !DecisionsApi.sameAsking(h.decision, d) -> notSent("it was answered meanwhile and is asked again. Look again.")

@@ -21,9 +21,9 @@ data class DecisionSession(
     val label: String get() = name.ifBlank { address }
 }
 
-/** One answer a decision offers; [pick] is the tower's own. */
+/** One answer a decision offers; [pick] is the tower's own. [was]: what it was called before the tower gave it other words (null: nothing else). */
 @Serializable
-data class DecisionOption(val label: String = "", val why: String = "", val pick: Boolean = false)
+data class DecisionOption(val label: String = "", val why: String = "", val pick: Boolean = false, val was: String? = null)
 
 /**
  * A pull request a merge decision lists, in the order to merge them:
@@ -405,6 +405,19 @@ object DecisionsApi {
         return d.options.indices.singleOrNull { d.options[it].label.take(OLD_LABEL) == label }
     }
     private const val OLD_LABEL = 40
+
+    /**
+     * Where the answer the user read as [label], the [at]th on the card then,
+     * stands in [now]: by its words, wherever it is, or by what it was called
+     * first ([DecisionOption.was]), only at its own place, as the tower takes
+     * it. Null when it is no answer any more, or could be two of them.
+     */
+    fun placeOf(now: Decision, label: String, at: Int?): Int? {
+        val named = now.options.indices.filter { now.options[it].label == label }
+        val was = at?.takeIf { now.options.getOrNull(it)?.was == label }
+        val all = (named + listOfNotNull(was)).distinct()
+        return all.singleOrNull() ?: at?.takeIf { it in named && was == null }
+    }
 
     /** The main queue: what is shown and counted (a muted space's decisions are in its own view only, one on hold under On hold only). */
     fun main(list: List<Decision>): List<Decision> = list.filterNot { it.muted || it.held }

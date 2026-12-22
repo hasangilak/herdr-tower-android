@@ -1662,6 +1662,17 @@ class TowerSessionTest {
         until(what = "done") { s.heldAnswers.value.isEmpty() }
     }
 
+    /** The open card keeps the answers it came up with; with no Undo to wait for, the press goes out at once. */
+    @Test fun sentAtOnceAnAnswerGoesByItsWordsToo() = runBlocking {
+        val s = queueOf("d1")
+        val d = s.decisions.value.single()
+        val before = d.copy(options = listOf(dev.herdertower.phone.api.DecisionOption("An answer it had")) + d.options.reversed())
+        assertTrue("it has that answer no more", s.answerDecision(before, 0).isFailure)
+        assertEquals(emptyList<String>(), sentAnswers())
+        s.answerDecision(before, 1).getOrThrow()
+        assertTrue(sentAnswers().single(), sentAnswers().single().contains(DecisionsApi.choiceBody(d.options.lastIndex, d.options.last().label)))
+    }
+
     @Test fun anAnswerThatIsNoLongerThereIsNotSent() = runBlocking {
         val s = queueOf("d1")
         val d = s.decisions.value.single()

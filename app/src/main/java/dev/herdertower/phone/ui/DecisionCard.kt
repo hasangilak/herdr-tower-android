@@ -813,17 +813,17 @@ fun DecisionCard(
     tag: String? = null,
     showSpace: Boolean = true,
 ) {
-    val steady = rememberSteady(d)
     val known by host.prs.collectAsStateWithLifecycle()
     val sets by host.questions.collectAsStateWithLifecycle()
-    val asks = SteadyModel.asks(steady.shown, known, DecisionModel.blockedSet(steady.shown, sets)?.id)
-    CompositionLocalProvider(LocalAsks provides asks) { CardOf(steady.shown, now, host, onQuestion, onSession, modifier, tag, showSpace, steady.showAll.takeIf { steady.more }, steady.answer) }
+    val steady = rememberSteady(d, DecisionModel.blockedSet(d, sets))
+    val asks = SteadyModel.asks(steady.shown, known, steady.set?.id)
+    CompositionLocalProvider(LocalAsks provides asks) { CardOf(steady, now, host, onQuestion, onSession, modifier, tag, showSpace) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardOf(
-    d: Decision,
+    steady: Steady,
     now: Long,
     host: DecisionHost,
     onQuestion: (String) -> Unit,
@@ -831,21 +831,19 @@ private fun CardOf(
     modifier: Modifier,
     tag: String?,
     showSpace: Boolean,
-    /** Words came since the card opened: shows them. */
-    onMore: (() -> Unit)?,
-    /** They answer what the user asked on it. */
-    answered: Boolean,
 ) {
+    val d = steady.shown
     val context = LocalContext.current
     val snack = LocalSnack.current
+    // What sends something goes only while the card still says what is so.
+    fun sends(label: String? = null, act: (Long) -> Unit): (Long) -> Unit = { ms -> if (steady.takes(label)) act(ms) else snack(SteadyModel.notSent(steady.news).substringBefore('\n')) }
     var menu by remember { mutableStateOf(false) }
     val known by host.prs.collectAsStateWithLifecycle()
-    val sets by host.questions.collectAsStateWithLifecycle()
     // Its "Merge all" the tower runs, if any: each PR's place in it, and Stop.
     val towerState by host.state.collectAsStateWithLifecycle()
     val chain = if (d.kind == "merge") remember(towerState?.merges, d.id) { dev.herdertower.phone.api.MergesApi.of(dev.herdertower.phone.api.MergesApi.parse(towerState?.merges), d.id) } else null
     // A blocked session whose dialog the tower has read since: answered here, with its own options.
-    val blocked = DecisionModel.blockedSet(d, sets)
+    val blocked = steady.set
     Card(modifier, strong = true) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Back from hold, or asked again: in amber, above the rest.
@@ -933,7 +931,7 @@ private fun CardOf(
                     chain?.let { ChainBox(it, onStop = null) }
                     // Several go in: one button names exactly those, merged in order (each still shows what it does first).
                     val all = if (perPr(d) && !d.legacy) DecisionModel.mergeAllLabel(d, known) else null
-                    if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known), enabled = current) { host.mergeAllTapped(d, DecisionModel.goes(d, known)) }
+                    if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known), enabled = current, onClick = sends { host.mergeAllTapped(d, DecisionModel.goes(d, known)) })
                     // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
                     val order = DecisionModel.answerOrder(d)
                     val small = DecisionModel.smallAnswers(d)
@@ -952,19 +950,19 @@ private fun CardOf(
                             QuietImpactLine(p.impact)
                         }
                         val label = if (out) DecisionModel.leftOutLabel(d, i, known) else if (all != null) d.prs.getOrNull(i)?.let { "Merge only #${it.number} into ${it.base.ifBlank { "its base" }}" } ?: o.label else o.label
-                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, enabled = !out && current, busy = going(i)) { host.answer(d, i, it) }
+                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, enabled = !out && current, busy = going(i), onClick = sends(o.label.takeIf { d.kind != "merge" }) { host.answer(d, i, it) })
                     }
                     if (small.isNotEmpty()) FlowRow(if (small.any(::going)) Modifier else back(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         small.forEach { i ->
                             val still = rememberStill(d.options[i].label, current)
-                            PillButton(d.options[i].label, Modifier.still(still), enabled = current, onClick = still.tap { host.answer(d, i, it) })
+                            PillButton(d.options[i].label, Modifier.still(still), enabled = current, onClick = still.tap(sends(d.options[i].label) { host.answer(d, i, it) }))
                         }
                     }
                     // Under the Merge button: more for its PRs, in the user's words, and what was asked already.
                     if (DecisionModel.takesPrWords(d)) PrWords(d, host)
                     if (blocked != null) {
                         val opts = DecisionModel.blockedOptions(blocked)
-                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why, enabled = current) { host.answerSet(d, blocked, o.label, it) } }
+                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why, enabled = current, onClick = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) }) }
                         else BigAnswer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", primary = true) { onQuestion(blocked.id) }
                         d.sessions.firstOrNull { it.address == blocked.session }?.let { s ->
                             TextButton(onClick = { host.show(s) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(DecisionModel.showLabel(d, s), color = tc.muted) }
@@ -981,7 +979,14 @@ private fun CardOf(
                         Text("Other answer", color = tc.muted)
                     }
                     // Under the answers: it moves none of them.
-                    if (onMore != null) TextButton(onClick = onMore, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (answered) "Your question is answered. Show it" else "There is more on this card now. Show it", color = tc.text) }
+                    if (steady.more) TextButton(onClick = steady.showAll, modifier = Modifier.heightIn(min = 48.dp)) { Text(
+                        when {
+                            steady.news == SteadyModel.News.Changed -> "This card has changed. Show it"
+                            steady.answer -> "Your question is answered. Show it"
+                            steady.news == SteadyModel.News.Answers -> "There are new answers now. Show them"
+                            else -> "There is more on this card now. Show it"
+                        }, color = tc.text,
+                    ) }
                 } }
             }
         }
