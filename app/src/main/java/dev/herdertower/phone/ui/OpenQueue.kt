@@ -201,14 +201,16 @@ fun OpenQueue(
                             }
                         } else if (!tight) below()
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
-                        if (gone != null) Receipt(gone, session, host, Modifier.weight(1f, fill = false))
-                        else if (focus != null) key(focus.id) {
-                            OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.weight(1f, fill = false).onSizeChanged { place.high = it.height }, answers = (!typing || view > 300.dp) && !(tiny && last != null))
-                        } else {
-                            Text(
-                                if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
-                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
-                            )
+                        Box(Modifier.weight(1f, fill = false).keeping(place, last), contentAlignment = Alignment.BottomCenter) {
+                            if (gone != null) Receipt(gone, session, host)
+                            else if (focus != null) key(focus.id) {
+                                OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.onSizeChanged { place.high = it.height }, answers = (!typing || view > 300.dp) && !(tiny && last != null))
+                            } else {
+                                Text(
+                                    if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
+                                )
+                            }
                         }
                     }
                 }
@@ -285,10 +287,12 @@ fun SpaceCards(
     LaunchedEffect(focus?.id) { showing = focus?.id }
     val place = remember(space) { Place() }
     val gone = place.now(session, waiting, focus, picked)
-    if (gone != null) Receipt(gone, session, host)
-    else if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room).onSizeChanged { place.high = it.height }, showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
-    // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
     val last = held.lastOrNull { it.decision.space == space }
+    if (gone != null || focus != null || last != null) Box(Modifier.fillMaxWidth().keeping(place, last)) {
+        if (gone != null) Receipt(gone, session, host)
+        else if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room).onSizeChanged { place.high = it.height }, showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
+    }
+    // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
     val missed = waiting.lastOrNull { it.error != null && it.id != focus?.id }
     if (last != null) HeldLine(last) {
         session.takeBack()?.let {

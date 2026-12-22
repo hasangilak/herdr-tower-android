@@ -53,6 +53,21 @@ class ReceiptTest {
         assertNull(turn(null))
     }
 
+    /** Undo stands beside the place: a lower card, or none, doesn't move it. */
+    @Test fun thePlaceStaysAsHighWhileUndoIsOnOffer() {
+        reading()
+        turn(b, b, own = true)
+        place.high = 200
+        now += Place.HERE_MS
+        assertNull(turn(b, b, own = true))
+        assertEquals(640, place.keeps("a"))
+        assertEquals("sent, or taken back", 0, place.keeps(null))
+        assertEquals("another card's", 0, place.keeps("b"))
+        now += 1_000
+        assertEquals("the next one is settled on the Mac meanwhile", "b", turn(null)?.d?.id)
+        assertEquals("Undo for the first still stands there", 640, place.keeps("a"))
+    }
+
     @Test fun aPickedCardComesAtOnce() {
         reading()
         assertNull("the user asked for it", turn(b, a, b, picked = true))

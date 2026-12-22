@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -90,8 +91,17 @@ class Place(private val clock: () -> Long = SystemClock::uptimeMillis) {
     private var openedAt = 0L
     private var gone: Gone? = null
 
+    private val highs = HashMap<String, Int>()
+
     /** The open card's height now. */
     var high = 0
+
+    /**
+     * So high at least while Undo for [answered] is on offer: its line stands
+     * beside this place, and a lower card (or none) would move it away from a
+     * finger that is on its way to it.
+     */
+    fun keeps(answered: String?): Int = highs[answered] ?: 0
 
     /**
      * What stands here: null: [focus], the next card (or none). [current]:
@@ -103,7 +113,10 @@ class Place(private val clock: () -> Long = SystemClock::uptimeMillis) {
         gone?.let { if (picked || isOpen(it.d.id) || now - it.since >= it.ms) gone = null }
         val was = open
         // Seen for a moment first: one that went while the app was away, or that nobody had time to read, is no news.
-        if (gone == null && was != null && was.id != focus?.id && !picked && !isOpen(was.id) && now - openedAt >= STILL_MS) gone = Gone(was, high, now, own(was))
+        if (gone == null && was != null && was.id != focus?.id && !picked && !isOpen(was.id) && now - openedAt >= STILL_MS) {
+            gone = Gone(was, high, now, own(was))
+            highs[was.id] = high
+        }
         val shown = focus.takeIf { current && gone == null }
         if (shown == null || shown.id != open?.id) openedAt = now
         open = shown
@@ -137,6 +150,11 @@ fun Place.now(session: TowerSession, waiting: List<Decision>, focus: Decision?, 
 }
 
 private fun TowerSession.became(d: Decision, merged: Boolean, over: Decision?) = ReceiptModel.became(d, saidHere(d.id), didHere(d.id) ?: "Merged".takeIf { mergedHere(d) }, stands(d.id), over, merged)
+
+/** The least height of [place]: [Place.keeps]. */
+@Composable
+fun Modifier.keeping(place: Place, held: TowerSession.HeldAnswer?): Modifier =
+    heightIn(min = with(LocalDensity.current) { place.keeps(held?.takeIf { !it.going }?.decision?.id).toDp() })
 
 /** What became of the card that stood here. Nothing on it can be pressed. */
 @Composable
