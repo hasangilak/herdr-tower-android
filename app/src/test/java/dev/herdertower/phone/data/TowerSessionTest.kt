@@ -2246,7 +2246,7 @@ class TowerSessionTest {
         // Each stream here ends soon, and a read that a busy machine didn't finish by then waits for the next one: 1, 2, then 5 s later.
         until(15_000, "the queue") { s.decisions.value.size == 1 }
         ready = false
-        // One read after the other: once one is refused, none from before is on its way any more.
+        // Once one is refused, one from before has had its time to come in.
         until(15_000, "a read that is refused") { refused > 0 }
         val read = s.queueAt.value
         val before = streams.size

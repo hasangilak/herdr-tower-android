@@ -141,6 +141,9 @@ class TowerSession(
     private val _creds = MutableStateFlow(store.load())
     val credentials: StateFlow<Credentials?> = _creds.asStateFlow()
 
+    /** Read once, with the first call. */
+    private val appVersion by lazy { dev.herdertower.phone.api.AppVersion.of(context) }
+
     /** The client for the route in use (the last that worked, until a connect picks again). */
     @Volatile private var client: TowerClient? = _creds.value?.let { c -> clientAt(c, c.hosts.firstOrNull { it.id == settings.lastRoute } ?: c.hosts.first()) }
 
@@ -545,9 +548,6 @@ class TowerSession(
     }
 
     private fun clientAt(c: Credentials, h: TowerHost) = TowerClient(c.endpointAt(h), { _creds.value?.token }, app = { appVersion })
-
-    /** Read once, with the first call. */
-    private val appVersion by lazy { dev.herdertower.phone.api.AppVersion.of(context) }
 
     // Routes: the LAN, then Tailscale
 
@@ -1542,6 +1542,13 @@ class TowerSession(
 
     /** Words typed as an answer that aren't in yet, by decision: taken back or refused, they are there again to change. */
     val typedAnswers = mutableMapOf<String, String>()
+    /** The same for a change asked of a merge card's sessions ("ask:" and its id) and for why a card is put on hold ("hold:"). */
+    val typedElse = mutableMapOf<String, String>()
+
+    /** The words for the card [id] arrived: used up, unless the tower still reads them (they may be a question). */
+    fun wordsWentIn(id: String) {
+        if (_answeredHere.value?.let { it.reading && it.decision.id == id } != true) typedAnswers.remove(id)
+    }
 
     private val _heldAnswers = MutableStateFlow<List<HeldAnswer>>(emptyList())
     /** Answers waiting to be sent or on their way, the last one given last: their cards are off the queue already. */
@@ -1655,7 +1662,7 @@ class TowerSession(
                     else -> notSent("its answers changed meanwhile. Look again.")
                 }
             }, { if (it is DecisionOver) Result.failure(it) else notSent(notIn(it)) })
-            if (r.isSuccess && _answeredHere.value?.let { it.reading && it.decision.id == h.decision.id } != true) typedAnswers.remove(h.decision.id)
+            if (r.isSuccess) wordsWentIn(h.decision.id)
             (r.exceptionOrNull() as? DecisionOver)?.let { _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis(), over = it.message) }
             _heldAnswers.value = _heldAnswers.value.filterNot { it.decision.id == h.decision.id }
         }
