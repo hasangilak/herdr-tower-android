@@ -48,6 +48,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.offset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -84,13 +86,7 @@ fun OpenQueue(
     val link by session.link.collectAsStateWithLifecycle()
     val host = rememberDecisionHost(session)
     val feel = rememberFeel()
-    val context = LocalContext.current
-    LaunchedEffect(host, feel) {
-        host.feel = feel
-        // Whoever asked Android for more time to act gets it here too.
-        val most = context.getSystemService(AccessibilityManager::class.java)
-        host.undoMs = most?.getRecommendedTimeoutMillis(TowerSession.UNDO_MS.toInt(), AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT)?.toLong() ?: TowerSession.UNDO_MS
-    }
+    UndoFor(host, feel)
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(open) {
         if (open != null) {
@@ -192,7 +188,7 @@ fun OpenQueue(
                             Text(DecisionModel.holdLabel(onHold.size) + if (heldOpen) "  ▴" else "  ▾", color = tc.muted)
                         }
                     }
-                    if (heldOpen) items(onHold, key = { "h" + it.id }) { d -> HeldCard(d, now, host, onQuestion, onSession) }
+                    if (heldOpen) items(onHold, key = { "h" + it.id }) { d -> HeldRow(d, now, host, onQuestion, onSession, room = view) }
                 }
             }
         }
@@ -200,12 +196,114 @@ fun OpenQueue(
     host.Dialogs()
 }
 
+/** Answers from [host] can be taken back for a moment, and are felt. */
+@Composable
+fun UndoFor(host: DecisionHost, feel: (Feel) -> Unit, on: Boolean = true) {
+    val context = LocalContext.current
+    LaunchedEffect(host, feel, on) {
+        if (!on) return@LaunchedEffect
+        host.feel = feel
+        // Whoever asked Android for more time to act gets it here too.
+        val most = context.getSystemService(AccessibilityManager::class.java)
+        host.undoMs = most?.getRecommendedTimeoutMillis(TowerSession.UNDO_MS.toInt(), AccessibilityManager.FLAG_CONTENT_CONTROLS or AccessibilityManager.FLAG_CONTENT_TEXT)?.toLong() ?: TowerSession.UNDO_MS
+    }
+}
+
+/**
+ * A space's own decisions in its view, as the queue shows them: the open
+ * card, the line of the answer just given, the others a row each, and those
+ * on hold. [onTop] is asked when another card opens, to bring it into view.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SpaceCards(
+    session: TowerSession,
+    space: String,
+    decisions: List<Decision>,
+    onHold: List<Decision>,
+    done: TowerSession.AnsweredHere?,
+    now: Long,
+    host: DecisionHost,
+    room: Dp,
+    onQuestion: (String) -> Unit,
+    onSession: (String) -> Unit,
+    onTop: () -> Unit,
+) {
+    val feel = rememberFeel()
+    UndoFor(host, feel)
+    val held by session.heldAnswers.collectAsStateWithLifecycle()
+    val rules by session.ruleOffers.collectAsStateWithLifecycle()
+    var picked by rememberSaveable(space) { mutableStateOf<String?>(null) }
+    var showing by rememberSaveable(space) { mutableStateOf<String?>(null) }
+    val waiting = decisions.filter { d -> d.yours && held.none { it.decision.id == d.id } }
+    val wrong = waiting.lastOrNull { it.error != null }?.id
+    LaunchedEffect(wrong) {
+        if (wrong != null) {
+            picked = wrong
+            feel(Feel.Wrong)
+        }
+    }
+    val focus = DecisionModel.focus(waiting, picked, showing).first
+    val rest = waiting.filter { it.id != focus?.id }
+    LaunchedEffect(focus?.id) {
+        val before = showing
+        showing = focus?.id
+        if (focus != null && before != null && before != focus.id) host.tookPlace(focus.id)
+    }
+    if (focus != null) key(focus.id) { OpenCard(focus, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room), showSpace = false, answers = !WindowInsets.isImeVisible || room > 300.dp) }
+    // Under the card, so the next one stands where this one stood and its answers stay under the thumb.
+    val last = held.lastOrNull { it.decision.space == space }
+    if (last != null) HeldLine(last) {
+        session.takeBack()?.let {
+            feel(Feel.Back)
+            picked = it.id
+        }
+    } else if (done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
+    if (rest.isNotEmpty()) SectionLabel("${rest.size} more waiting")
+    rest.forEach { d ->
+        key(d.id) {
+            WaitingRow(d, now, showSpace = false) {
+                picked = d.id
+                onTop()
+            }
+        }
+    }
+    decisions.filter { d -> !d.yours && d.id != done?.decision?.id && held.none { it.decision.id == d.id } }.forEach { DecisionDone(it) }
+    if (onHold.isNotEmpty()) SectionLabel(DecisionModel.holdLabel(onHold.size))
+    onHold.forEach { d -> key(d.id) { HeldRow(d, now, host, onQuestion, onSession, room, showSpace = false) } }
+}
+
+/**
+ * One on hold: what is asked, why it was held and since when, all quiet, for
+ * nothing here needs the user now. A tap opens its card under it (it can be
+ * answered while held).
+ */
+@Composable
+private fun HeldRow(d: Decision, now: Long, host: DecisionHost, onQuestion: (String) -> Unit, onSession: (String) -> Unit, room: Dp, showSpace: Boolean = true) {
+    var open by rememberSaveable(d.id) { mutableStateOf(false) }
+    val head = remember(d) { FaceModel.row(d) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card)
+                .clickable(role = Role.Button, onClickLabel = if (open) "Close it" else "Open it") { open = !open }
+                .heightIn(min = 56.dp).padding(start = 16.dp, end = 16.dp, top = 11.dp, bottom = if (DecisionModel.unholdable(d)) 0.dp else 11.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(head, style = MaterialTheme.typography.bodyLarge, color = tc.muted, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            DecisionModel.holdReason(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.text) }
+            Text(listOfNotNull(d.space.trim().takeIf { showSpace && it.isNotEmpty() }, DecisionModel.holdLine(d)).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (DecisionModel.unholdable(d)) TextButton(onClick = { host.unhold(d) }, modifier = Modifier.heightIn(min = 48.dp).offset(x = (-12).dp)) { Text("Back to waiting", color = tc.text, fontWeight = FontWeight.SemiBold) }
+        }
+        if (open) OpenCard(d, now, host, onQuestion, onSession, room = room, modifier = Modifier.heightIn(max = room), showSpace = showSpace)
+    }
+}
+
 /** Away this long, the queue starts from its head again. */
 private const val AWAY_MS = 5 * 60_000L
 
 /** One that waits: what is asked, where from and since when. A tap opens it. */
 @Composable
-private fun WaitingRow(d: Decision, now: Long, onClick: () -> Unit) {
+private fun WaitingRow(d: Decision, now: Long, showSpace: Boolean = true, onClick: () -> Unit) {
     val head = remember(d) { FaceModel.row(d) }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card).clickable(role = Role.Button, onClickLabel = "Open it", onClick = onClick)
@@ -213,7 +311,7 @@ private fun WaitingRow(d: Decision, now: Long, onClick: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(head, style = MaterialTheme.typography.bodyLarge, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(FaceModel.line(d, now), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(FaceModel.line(d, now, showSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

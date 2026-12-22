@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -136,7 +137,8 @@ fun DraftField(composer: Composer, placeholder: String, minLines: Int, onSend: (
         onKeyboardAction = { onSend() },
         decorator = { inner ->
             Box {
-                if (empty) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = tc.faint)
+                // One line whatever its length: at large letters a space's name took four, and the card above lost its answers.
+                if (empty) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = tc.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 inner()
             }
         },

@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -76,7 +77,7 @@ import dev.herdertower.phone.api.Pr
 private val SHORT = 460.dp
 
 /** One answer of the open card. The [pick] is first and the only filled one; [why] stands under its words. */
-private class Answer(val label: String, val pick: Boolean = false, val why: String = "", val enabled: Boolean = true, val busy: Boolean = false, val act: () -> Unit)
+private class Answer(val label: String, val pick: Boolean = false, val why: String = "", val enabled: Boolean = true, val busy: Boolean = false, val said: String? = null, val act: () -> Unit)
 
 /**
  * The decision that is open now, one layout for every kind: where it is from,
@@ -215,7 +216,8 @@ private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, b
             d.prs.size == 1 -> {
                 val pr = known[d.prs.first().key]
                 val offer = pr?.let { PrModel.resolveOffer(it, host.resolveOn.value, host.resolves[it.id]) }
-                add(Answer(DecisionModel.leftOutLabel(d, 0, known), enabled = false) {})
+                // Merged or closed meanwhile, its card about to go: that is said, not a button that can't be pressed.
+                add(Answer(pr?.let(PrModel::closedLine) ?: DecisionModel.leftOutLabel(d, 0, known), enabled = false) {})
                 if (pr != null && offer != null) add(Answer(offer, pick = true, why = "Its session does it. It is yours to merge after.", busy = host.resolves[pr.id] is ResolveStep.Asking) { host.resolve(pr) })
             }
         }
@@ -223,11 +225,11 @@ private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, b
     }
     if (DecisionModel.answerable(d)) DecisionModel.answerOrder(d).forEach { i ->
         val o = d.options[i]
-        add(Answer(o.label, o.pick, if (o.pick) o.why else "", busy = d.sending && host.sent == d.id to i) { host.answer(d, i) })
+        add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(o.why) else "", busy = d.sending && host.sent == d.id to i, said = if (o.pick) "The tower's pick" else null) { host.answer(d, i) })
     }
     if (blocked != null) {
         val opts = DecisionModel.blockedOptions(blocked)
-        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> add(Answer(o.label, o.pick, if (o.pick) o.why else "") { host.answerSet(blocked, o.label) }) }
+        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(o.why) else "", said = if (o.pick) "The tower's pick" else null) { host.answerSet(blocked, o.label) }) }
         else add(Answer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", pick = true) { onQuestion(blocked.id) })
         d.sessions.firstOrNull { it.address == blocked.session }?.let { s -> add(Answer(DecisionModel.showLabel(d, s)) { host.show(s) }) }
     } else when (DecisionModel.fallback(d)) {
@@ -246,7 +248,7 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
         modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
             .then(if (a.pick && a.enabled) Modifier.background(tc.decision) else Modifier.background(tc.text.copy(alpha = 0.06f)).border(1.dp, tc.text.copy(alpha = 0.22f), shape))
             .clickable(enabled = a.enabled, role = Role.Button, onClickLabel = a.label, onClick = a.act)
-            .semantics { if (!a.enabled) disabled() }.padding(horizontal = 14.dp, vertical = if (short) 7.dp else 10.dp),
+            .semantics { if (!a.enabled) disabled(); a.said?.let { stateDescription = it } }.padding(horizontal = 14.dp, vertical = if (short) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

@@ -78,6 +78,9 @@ object FaceModel {
         return "Not in this merge: ${why.trimEnd('.')}"
     }
 
+    /** Why the tower picks it, without saying again that it does: the one filled answer is its pick. */
+    fun pickWhy(why: String): String = why.trim().removePrefix("the tower's pick").removePrefix("The tower's pick").trimStart(':', '.', ',', ' ').replaceFirstChar { it.uppercase() }
+
     /** One that waits, in the list: what is asked; for a merge what its PR does ("Merge 2: …" what the first of two does). */
     fun row(d: Decision): String =
         if (d.kind != "merge" || d.prs.isEmpty()) face(d).head

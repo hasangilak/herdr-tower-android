@@ -1982,7 +1982,7 @@ def quiet_route(h, method, seg, q, b):
     body = json.loads(b or b"{}") if method in ("POST", "PUT") and not h.headers.get("Content-Type", "").startswith("multipart/") else {}
     if seg == ["decisions"] and method == "GET":
         space = q.get("space")
-        r = {"space": space, "count": len(d_queue(space)) if space else d_count(), "decisions": d_queue(space), "on_hold": [] if space else d_held()}
+        r = {"space": space, "count": len(d_queue(space)) if space else d_count(), "decisions": d_queue(space), "on_hold": [d for d in d_held() if not space or d["space"] == space]}
         if q.get("all") == "1":
             r["closed"] = [d_view(d) for d in CLOSED_DECISIONS[:50]]
         h.send(200, r)

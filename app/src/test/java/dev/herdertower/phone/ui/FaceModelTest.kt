@@ -142,4 +142,10 @@ class FaceModelTest {
         assertEquals(listOf("Needs review: a database migration (x.sql; y.sql); and 1 more"), PrModel.withoutBreaking(listOf("Needs review: a database migration (x.sql; y.sql); $b; and 1 more")))
         assertEquals(listOf("It merges into main: that ships to production."), PrModel.withoutBreaking(listOf("It merges into main: that ships to production.")))
     }
+
+    @Test fun theTowersPickIsNotSaidTwice() {
+        assertEquals("It reads at small sizes", FaceModel.pickWhy("the tower's pick: it reads at small sizes"))
+        assertEquals("You said go for prod.", FaceModel.pickWhy("You said go for prod."))
+        assertEquals("", FaceModel.pickWhy("the tower's pick"))
+    }
 }

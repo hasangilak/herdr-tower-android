@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -175,7 +176,7 @@ fun TalkBar(
             Spacer(Modifier.weight(1f))
         }
         if (hasDraft) SendButton(sending, enabled = live, onSend = actions.send)
-        else HoldToTalk(voice, target, enabled = live || phase is Phase.Recording, compact = input && expanded)
+        else HoldToTalk(voice, target, enabled = live || phase is Phase.Recording, compact = input && (expanded || LocalDensity.current.fontScale > 1.6f))
     }
 }
 
