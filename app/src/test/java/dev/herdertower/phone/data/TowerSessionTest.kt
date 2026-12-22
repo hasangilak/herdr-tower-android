@@ -1742,7 +1742,7 @@ class TowerSessionTest {
         }
         val s = session(voice = false)
         s.setForeground(true)
-        until(what = "its question") { s.questions.value.any { it.id == "q1" } }
+        until(what = "its question") { s.current() && s.questions.value.any { it.id == "q1" } }
         fun typed() = calls.filter { it.startsWith("POST /v1/questions/q1/answer") }
         val card = dev.herdertower.phone.api.Decision(id = "b1", kind = "blocked")
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}.apply { undoMs = 60_000 }
@@ -2304,7 +2304,7 @@ class TowerSessionTest {
         oneQuestion { gate.await(3, TimeUnit.SECONDS); json("""{"ok":true,"id":"d1","state":"answered"}""") }
         val s = session(voice = false)
         s.setForeground(true)
-        until(what = "the queue") { s.decisions.value.size == 1 }
+        until(what = "the queue") { s.current() && s.decisions.value.size == 1 }
         val copy = s.spaceDecisions("notes").single()
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
         withContext(Dispatchers.Main) { host.answer(copy, 0, 900) }
@@ -2340,7 +2340,7 @@ class TowerSessionTest {
         }
         val s = session(voice = false)
         s.setForeground(true)
-        until(what = "its question") { s.questions.value.any { it.id == "q1" } }
+        until(what = "its question") { s.current() && s.questions.value.any { it.id == "q1" } }
         val host = dev.herdertower.phone.ui.DecisionHost(s, s.scope) {}
         val blocked = dev.herdertower.phone.api.Decision(id = "b1", kind = "blocked")
         withContext(Dispatchers.Main) { host.answerSet(blocked, s.questions.value.single(), "Yes", 1_234) }
