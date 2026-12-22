@@ -33,7 +33,7 @@ import dev.herdertower.phone.api.RepoTrack
 
 @Composable
 private fun toneColor(t: ReleaseModel.Tone): Color = when (t) {
-    ReleaseModel.Tone.Prod -> tc.live
+    ReleaseModel.Tone.Prod -> tc.ok
     ReleaseModel.Tone.Dev -> tc.decisionInk
     ReleaseModel.Tone.Rule -> tc.failed
     ReleaseModel.Tone.Quiet -> tc.muted
@@ -113,7 +113,7 @@ private fun RepoBlock(r: RepoTrack, now: Long) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         Text("Release #${rel.number}", style = MaterialTheme.typography.bodyMedium, color = tc.text, fontWeight = FontWeight.SemiBold)
                         Text("${rel.head} → ${rel.base}", style = MaterialTheme.typography.labelMedium, color = tc.faint)
-                        Text(landed, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = if (merged) tc.live else tc.decisionInk)
+                        Text(landed, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = if (merged) tc.ok else tc.decisionInk)
                     }
                     Text(ReleaseModel.carried(rel), style = MaterialTheme.typography.bodySmall, color = tc.muted)
                 }

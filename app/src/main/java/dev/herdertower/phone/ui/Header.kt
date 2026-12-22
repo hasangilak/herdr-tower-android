@@ -155,12 +155,12 @@ fun HeaderButton(icon: ImageVector, label: String, badge: Int = 0, onClick: () -
         // A pill (round for one digit, wider for "9+"), ringed in the header's colour so it reads apart from the circle.
         if (badge > 0) Box(
             Modifier.align(Alignment.TopEnd).heightIn(min = 18.dp).widthIn(min = 18.dp)
-                .border(1.5.dp, tc.bgTop, CircleShape).padding(1.5.dp).clip(CircleShape).background(tc.blocked).padding(horizontal = 4.dp),
+                .border(1.5.dp, tc.bgTop, CircleShape).padding(1.5.dp).clip(CircleShape).background(tc.badge).padding(horizontal = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 if (badge > 9) "9+" else "$badge", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 14.sp),
-                color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1,
+                color = tc.onBadge, fontWeight = FontWeight.Bold, maxLines = 1,
             )
         }
     }

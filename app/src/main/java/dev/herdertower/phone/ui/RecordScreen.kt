@@ -72,8 +72,8 @@ object RecordModel {
                 "answer" -> ChatModel.preview(e.text)
                 "watch" -> ChatModel.preview(ChatModel.report(e.text))
                 "screenshot" -> e.caption ?: e.text
-                // What was asked, what was answered, why, and its risk and confidence.
-                "answered" -> dev.herdertower.phone.api.ScoringApi.recordLine(e.text)
+                // What was asked, what was answered and why; how sure the tower was is on the answer's own page.
+                "answered" -> dev.herdertower.phone.api.ScoringApi.recordLine(e.text).replaceFirst(" → ", "\n→ ")
                 // "Which one? -> Green": the answer on a line of its own.
                 "decision", "raise" -> ChatModel.preview(e.text).let { t -> t.lastIndexOf(" -> ").let { at -> if (at < 0) t else t.take(at).trimEnd() + "\n→ " + t.drop(at + 4).trimStart() } }
                 else -> ChatModel.preview(e.text)
@@ -194,10 +194,11 @@ fun RecordScreen(session: TowerSession, onSession: (String) -> Unit, onShot: (St
 private fun RecordLine(r: RecordRow, onClick: (() -> Unit)?) {
     val edge = tc.edge
     val tone: Color = when (r.tone) {
-        RecordModel.Tone.Done -> tc.live
+        RecordModel.Tone.Done -> tc.ok
         RecordModel.Tone.Talk -> tc.muted
         RecordModel.Tone.You -> tc.text
-        RecordModel.Tone.Yours -> tc.decisionInk
+        // Answered already: nothing here needs the user, and amber says that something does.
+        RecordModel.Tone.Yours -> if (tc.calm) tc.muted else tc.decisionInk
         RecordModel.Tone.Quiet -> tc.faint
         RecordModel.Tone.Bad -> tc.failed
     }

@@ -80,7 +80,7 @@ fun SentLine(a: TowerSession.AnsweredHere, went: DecisionModel.Went, rule: Tower
             when {
                 a.over != null -> Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text)
                 went == DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
-                else -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+                else -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             }
         },
         text = AnswerLineModel.done(a, went), about = FaceModel.face(a.decision).head,

@@ -29,7 +29,7 @@ val LocalValidation = compositionLocalOf { false }
 
 @Composable
 fun validationColor(t: ValidationModel.Tone): Color = when (t) {
-    ValidationModel.Tone.Passed -> tc.live
+    ValidationModel.Tone.Passed -> tc.ok
     ValidationModel.Tone.Failed -> tc.failed
     ValidationModel.Tone.Missing -> tc.decisionInk
 }

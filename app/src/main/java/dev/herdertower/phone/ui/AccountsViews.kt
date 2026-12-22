@@ -160,7 +160,7 @@ private fun AccountRow(a: AccountUsage, now: Long, whole: Boolean, startsHere: B
 @Composable
 private fun UsageBar(w: UsageWindow?, modifier: Modifier = Modifier) {
     val used = ((w?.used ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat()
-    val color: Color = if (AccountsModel.high(w)) tc.decision else tc.live
+    val color: Color = if (AccountsModel.high(w)) (if (tc.calm) tc.failed else tc.decision) else tc.live
     Box(
         modifier.height(6.dp).clip(RoundedCornerShape(3.dp)).background(tc.edge)
             .semantics { contentDescription = if (w == null) "not reported" else "${AccountsApi.percent(w)} used" },

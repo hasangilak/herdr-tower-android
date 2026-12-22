@@ -205,7 +205,7 @@ private fun ProgressBox(
         if (p.items.isNotEmpty()) Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             p.items.forEach { i ->
                 val (mark, color) = when (i.status) {
-                    "completed" -> "✓" to tc.live
+                    "completed" -> "✓" to tc.ok
                     "in_progress" -> "▸" to tc.text
                     else -> "○" to tc.faint
                 }

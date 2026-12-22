@@ -429,7 +429,7 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals(listOf(90L, 70L, 60L, 50L, 40L, 30L, 20L, 10L), rows.map { it.at })
         assertEquals(listOf("Note", "Answered for you", "Screenshots", "Between sessions", "Between sessions", "Finished", "The tower", "You asked"), rows.map { it.tag })
         assertEquals("sandbox › tower", RecordModel.where(rows[0]))
-        assertEquals("Where to start? → the small fix", rows[1].text)
+        assertEquals("Where to start?\n→ the small fix", rows[1].text)
         assertEquals("shot1.png", rows[2].shot)
         // A decision's answer stands on a line of its own; an arrow in the question stays.
         fun said(t: String) = RecordModel.rows(listOf(HistoryEntry(kind = "decision", at = 5, text = t))) { null }.single().text
@@ -723,5 +723,10 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals("Needs review: a database migration; infrastructure; and 1 more" to true, PrModel.scoreShort(s))
         assertNull(PrModel.scoreShort(null))
         assertEquals("feature/\u200Bthird-\u200Bchoice", PrModel.breakable("feature/third-choice"))
+    }
+
+    @Test fun theRecordSaysWhatWasAnsweredForYouWithoutNumbers() {
+        val e = dev.herdertower.phone.api.HistoryEntry(at = 1, kind = "answered", text = "answered for you: Which package manager? -> pnpm, because the repo has a pnpm-lock.yaml (risk low · confidence 0.91; risk: stays in its project)")
+        assertEquals("Which package manager?\n→ pnpm, because the repo has a pnpm-lock.yaml", RecordModel.rows(listOf(e)) { null }.single().text)
     }
 }

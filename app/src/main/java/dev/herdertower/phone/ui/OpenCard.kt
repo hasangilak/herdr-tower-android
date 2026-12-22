@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -173,11 +174,12 @@ fun OpenCard(
                         answersOf(d, host, known, blocked, onQuestion).forEach { a -> AnswerButton(a, short, Modifier.alpha(if (d.sending && !a.busy) 0.35f else 1f)) }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // Side by side, or under each other when large letters leave no room.
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     val more = moreWords(d, host, onQuestion)
-                    if (more != null && d.open) TextButton(onClick = more.second, modifier = Modifier.heightIn(min = 48.dp)) { Text(more.first, color = tc.text, fontWeight = FontWeight.Medium) }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (open) "Less ▴" else "Details ▾", color = tc.muted) }
+                    if (more != null && d.open) TextButton(onClick = more.second, modifier = Modifier.heightIn(min = 48.dp)) { Text(more.first, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 1) }
+                    else Spacer(Modifier.width(1.dp))
+                    TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (open) "Less ▴" else "Details ▾", color = tc.muted, maxLines = 1) }
                 }
             }
         }

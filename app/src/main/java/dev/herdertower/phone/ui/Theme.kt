@@ -40,8 +40,11 @@ import androidx.compose.ui.unit.sp
 
 /**
  * The tower's warm look: copper light falling into black (dark), or a soft
- * peach into cream (light). Every text colour here was checked for at least
- * 4.5:1 contrast against the backgrounds it's used on.
+ * peach into cream (light). [CalmDark] and [CalmLight] go with the new layout:
+ * every text colour has at least 4.5:1 on every ground it can stand on
+ * (`ThemeContrastTest`), and a status colour has one meaning: amber needs the
+ * user, blue moves, green is done, red failed or destroys. [DarkTower] and
+ * [LightTower] are the look before that ("As before").
  */
 @Immutable
 data class TowerColors(
@@ -81,7 +84,30 @@ data class TowerColors(
     /** Listening now, or at work. */
     val live: Color,
     val onLive: Color,
+    val onFailed: Color = Color.White,
+    /** How strong the backdrop's glow is at its middle. */
+    val glow: Float = if (dark) 0.42f else 0.30f,
+    /** The new look, where each status colour has its one meaning. */
+    val calm: Boolean = false,
 ) {
+    // What a place means, by name. Before the new look one colour often said several of these.
+    /** Went well: passed, merged, answered, on production. */
+    val ok: Color get() = if (calm) done else live
+    /** Still running, or being worked on: a PR's checks, its session's fix. */
+    val pending: Color get() = if (calm) live else blocked
+    val fixing: Color get() = if (calm) live else accentHi
+    /** The Mac is in reach. */
+    val reach: Color get() = if (calm) done else working
+    /** A count of what waits for the user, on its own ground. */
+    val badge: Color get() = if (calm) decision else blocked
+    val onBadge: Color get() = if (calm) onDecision else Color.White
+    /** The button to press where nothing waits for the user ("New space", Send), and a switch that is on. */
+    val main: Color get() = if (calm) talk else decision
+    val onMain: Color get() = if (calm) onTalk else onDecision
+    /** Taking dictation. */
+    val hearing: Color get() = if (calm) live else blocked
+    val onHearing: Color get() = if (calm) onLive else Color.White
+
     /** A session's or job's status. */
     fun status(status: String?): Color = when (status) {
         "working" -> working
@@ -165,6 +191,42 @@ val LightTower = TowerColors(
     onLive = Color.White,
 )
 
+val CalmDark = DarkTower.copy(
+    bgTop = Color(0xFF421A08),
+    bgMid = Color(0xFF2A1107),
+    glow = 0.10f,
+    muted = Color(0xFFFFF6EE).copy(alpha = 0.84f),
+    faint = Color(0xFFFFF6EE).copy(alpha = 0.76f),
+    card = Color.White.copy(alpha = 0.05f),
+    accentHi = Color(0xFFFFC494),
+    working = Color(0xFFA3DAFF),
+    live = Color(0xFFA3DAFF),
+    done = Color(0xFF9BEBB3),
+    blocked = Color(0xFFFFCF70),
+    failed = Color(0xFFFFB0BA),
+    onFailed = Color(0xFF3A0711),
+    idle = Color(0xFFD8CDC1),
+    calm = true,
+)
+
+val CalmLight = LightTower.copy(
+    bgTop = Color(0xFFF9D3AD),
+    bgMid = Color(0xFFFAE8D5),
+    glow = 0.14f,
+    muted = Color(0xFF553F31),
+    faint = Color(0xFF5F4938),
+    accent = Color(0xFF8C3C0D),
+    accentHi = Color(0xFF8C3C0D),
+    working = Color(0xFF07558F),
+    live = Color(0xFF07558F),
+    done = Color(0xFF1B5E33),
+    blocked = Color(0xFF6E3800),
+    decisionInk = Color(0xFF6E3800),
+    failed = Color(0xFF9A1535),
+    idle = Color(0xFF5F5248),
+    calm = true,
+)
+
 val NAVY = Color(0xFF16233A) // text on the Mac's account hues
 
 val LocalTower = staticCompositionLocalOf { DarkTower }
@@ -191,13 +253,13 @@ private val TowerType = Typography().let { t ->
 val TranscriptStyle = TextStyle(fontSize = 28.sp, lineHeight = 36.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.Medium)
 
 @Composable
-fun TowerTheme(mode: String = "system", content: @Composable () -> Unit) {
+fun TowerTheme(mode: String = "system", calm: Boolean = false, content: @Composable () -> Unit) {
     val dark = when (mode) {
         "dark" -> true
         "light" -> false
         else -> isSystemInDarkTheme()
     }
-    val t = if (dark) DarkTower else LightTower
+    val t = if (calm) (if (dark) CalmDark else CalmLight) else if (dark) DarkTower else LightTower
     val context = LocalContext.current
     // Followed while the app runs: the setting can change from the quick settings.
     var reduce by remember { mutableStateOf(animationsOff(context)) }
@@ -267,7 +329,7 @@ fun Backdrop(phase: String, needsYou: Boolean, modifier: Modifier = Modifier, co
     val t = tc
     val reduce = LocalReduceMotion.current
     val glow by animateColorAsState(
-        glowFor(phase, needsYou).copy(alpha = if (t.dark) 0.42f else 0.30f),
+        glowFor(phase, needsYou).copy(alpha = t.glow),
         if (reduce) tween(0) else tween(1600),
         label = "backdrop-glow",
     )

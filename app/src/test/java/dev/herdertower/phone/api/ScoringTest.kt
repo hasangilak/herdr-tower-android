@@ -49,7 +49,7 @@ class ScoringTest {
         assertEquals("stays in its project and can be undone", p.riskWhy)
         assertEquals("risk low · confidence 0.82", ScoringApi.badge(p))
         assertEquals(
-            "Which package manager? → pnpm, because the repo has a pnpm-lock.yaml · risk low · confidence 0.82",
+            "Which package manager? → pnpm, because the repo has a pnpm-lock.yaml",
             ScoringApi.recordLine("answered for you: Which package manager? -> pnpm, because the repo has a pnpm-lock.yaml (risk low · confidence 0.82; risk: stays in its project)"),
         )
         // A line from before scores: no badge; a swapped answer keeps its note; a line it can't read is all question.

@@ -347,7 +347,7 @@ fun MissionScreen(
                 SectionLabel("Requests")
                 m.requests.forEach { r ->
                     SignRow(
-                        sign = { if (r.finished) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live) else Dot(tc.live, size = 9.dp, modifier = Modifier.padding(start = 5.dp, top = 6.dp)) },
+                        sign = { if (r.finished) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok) else Dot(tc.live, size = 9.dp, modifier = Modifier.padding(start = 5.dp, top = 6.dp)) },
                         name = r.title.ifBlank { "A request" },
                         right = if (!r.finished && r.total > 1) "${r.done} of ${r.total}" else if (r.finished) "done" else r.state,
                         sub = "",
@@ -551,7 +551,7 @@ fun SessionSign(status: String) {
         when (status) {
             "working" -> Dot(tc.live, size = 10.dp)
             "blocked" -> Box(Modifier.size(22.dp).clip(CircleShape).background(tc.decision), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PriorityHigh, "Waits for you", Modifier.size(14.dp), tint = tc.onDecision) }
-            "done", "idle" -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+            "done", "idle" -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             "failed", "error", "exited" -> Dot(tc.failed, size = 10.dp)
             else -> Box(Modifier.size(10.dp).clip(CircleShape).background(tc.idle))
         }
@@ -575,7 +575,7 @@ private fun GoalDialog(m: Mission, onDismiss: () -> Unit, onSave: (goal: String,
                         Text("Standing", style = MaterialTheme.typography.bodyLarge)
                         Text("It has no end: it never asks to be closed.", style = MaterialTheme.typography.bodySmall, color = tc.muted)
                     }
-                    Switch(standing, { standing = it }, colors = SwitchDefaults.colors(checkedTrackColor = tc.decision, checkedThumbColor = tc.onDecision))
+                    Switch(standing, { standing = it }, colors = SwitchDefaults.colors(checkedTrackColor = tc.main, checkedThumbColor = tc.onMain))
                 }
             }
         },

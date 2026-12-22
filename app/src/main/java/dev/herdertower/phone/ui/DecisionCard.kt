@@ -947,7 +947,7 @@ internal fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Un
             Text(
                 dev.herdertower.phone.api.MergesApi.line(l), style = MaterialTheme.typography.bodySmall,
                 color = when (l.step.step) {
-                    "merged" -> tc.live
+                    "merged" -> tc.ok
                     "back" -> tc.failed
                     "waiting", "merging", "fixing" -> tc.decisionInk
                     else -> tc.muted
@@ -985,7 +985,7 @@ private fun PrRow(pr: DecisionPr, merge: (() -> Unit)?, onOpen: () -> Unit) {
             Text(
                 word, style = MaterialTheme.typography.labelMedium, maxLines = 1,
                 color = when (tone) {
-                    PrModel.Tone.Good -> tc.live
+                    PrModel.Tone.Good -> tc.ok
                     PrModel.Tone.Bad -> tc.failed
                     else -> tc.decisionInk
                 },
@@ -1004,7 +1004,7 @@ private fun PrRow(pr: DecisionPr, merge: (() -> Unit)?, onOpen: () -> Unit) {
 @Composable
 internal fun DoneLine(d: Decision) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 40.dp)) {
-        Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+        Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
         Spacer(Modifier.width(8.dp))
         Text(if (d.state == "dismissed") "Dismissed" else "Answered", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
     }
@@ -1049,7 +1049,7 @@ fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier
     ) {
         when (went) {
             DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
-            DecisionModel.Went.In -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+            DecisionModel.Went.In -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             DecisionModel.Went.Failed -> Icon(Icons.Filled.ErrorOutline, null, Modifier.size(18.dp), tint = tc.failed)
         }
         Spacer(Modifier.width(10.dp))
@@ -1069,7 +1069,7 @@ fun DecisionDone(d: Decision, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (d.state == "answering") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = tc.live)
-        else Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.live)
+        else Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
         Spacer(Modifier.width(10.dp))
         Text(
             (if (d.state == "answering") "On its way: " else "Answered: ") + d.title,

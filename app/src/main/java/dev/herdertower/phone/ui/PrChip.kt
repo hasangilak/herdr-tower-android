@@ -86,7 +86,7 @@ import dev.herdertower.phone.data.TowerSession
 private fun toneColor(t: PrModel.Tone): Color = when (t) {
     PrModel.Tone.Good -> tc.done
     PrModel.Tone.Bad -> tc.failed
-    PrModel.Tone.Pending -> tc.blocked
+    PrModel.Tone.Pending -> tc.pending
     PrModel.Tone.Quiet -> tc.faint
 }
 
@@ -154,7 +154,7 @@ fun PrChip(pr: Pr, onMerge: () -> Unit, modifier: Modifier = Modifier, highlight
                     PrModel.Phase.Waiting -> Pill("Waiting for you", tc.blocked)
                     PrModel.Phase.Draft -> Pill("Draft", tc.faint)
                     PrModel.Phase.InReview -> Pill("In review", tc.faint)
-                    PrModel.Phase.Fixing -> Pill("Being fixed", tc.accentHi)
+                    PrModel.Phase.Fixing -> Pill("Being fixed", tc.fixing)
                     PrModel.Phase.Merged -> Pill(PrModel.mergedPill(pr), tc.done)
                     PrModel.Phase.Closed -> Pill("Closed", tc.faint)
                     else -> if (at > 0) Text(clock(at), style = MaterialTheme.typography.labelSmall, color = tc.faint)
@@ -226,7 +226,7 @@ fun PrChip(pr: Pr, onMerge: () -> Unit, modifier: Modifier = Modifier, highlight
 fun ScoreLine(line: String, needsReview: Boolean, modifier: Modifier = Modifier) {
     Text(
         line, modifier, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
-        color = if (needsReview) tc.decisionInk else tc.live,
+        color = if (needsReview) tc.decisionInk else tc.ok,
     )
 }
 
@@ -249,7 +249,8 @@ private fun MergeButton(text: String, enabled: Boolean, prominent: Boolean, modi
     }
     val fg = when {
         !enabled -> tc.faint
-        prominent && !danger -> tc.bgTop
+        danger -> tc.onFailed
+        prominent -> tc.bgTop
         else -> Color.White
     }
     Box(

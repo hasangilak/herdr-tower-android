@@ -301,12 +301,12 @@ fun DictateButton(composer: Composer, actions: ComposerActions, size: Dp = 40.dp
             .size(size)
             .scale(if (active) 1f + level * 0.18f else 1f)
             .clip(CircleShape)
-            .then(if (active) Modifier.background(tc.blocked) else Modifier.background(tc.card).border(1.dp, tc.edge, CircleShape))
+            .then(if (active) Modifier.background(tc.hearing) else Modifier.background(tc.card).border(1.dp, tc.edge, CircleShape))
             .clickable(role = Role.Button, onClickLabel = if (active) "Stop dictating" else "Dictate into the message", onClick = actions.dictate)
             .semantics { contentDescription = if (active) "Stop dictating" else "Dictate into the message" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(if (active) Icons.Filled.Stop else Icons.Filled.KeyboardVoice, null, Modifier.size(20.dp), tint = if (active) androidx.compose.ui.graphics.Color.White else tc.text)
+        Icon(if (active) Icons.Filled.Stop else Icons.Filled.KeyboardVoice, null, Modifier.size(20.dp), tint = if (active) tc.onHearing else tc.text)
     }
 }
 
@@ -317,7 +317,7 @@ fun DictationHint(composer: Composer) {
     val active by engine.active.collectAsStateWithLifecycle()
     AnimatedVisibility(active) {
         Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Dot(tc.blocked, size = 7.dp)
+            Dot(tc.hearing, size = 7.dp)
             Spacer(Modifier.width(8.dp))
             Text("Listening… the words go into your message to edit. Tap stop when done.", style = MaterialTheme.typography.labelMedium, color = tc.muted)
         }
