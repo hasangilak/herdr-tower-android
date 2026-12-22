@@ -250,7 +250,7 @@ object ReplyModel {
     fun shows(x: Exchange?, closedAt: Long, now: Long, freshMs: Long = FRESH_MS): Boolean =
         x != null && x.at > closedAt && now - x.at < freshMs
 
-    /** Whether it has the one line there is room for, over an answer that didn't go in at [wrongAt] (0 = none): the newer of the two. */
+    /** Whether it has the one line there is room for, over a line with something to press, there since [wrongAt] (0 = none): the newer of the two. */
     fun first(x: Exchange, wrongAt: Long): Boolean = x.at >= wrongAt
 
     /** "You, to the main tower", "You, to the sandbox tower". */

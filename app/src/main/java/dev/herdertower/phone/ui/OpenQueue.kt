@@ -207,12 +207,13 @@ fun OpenQueue(
                                 }
                             }
                         }
+                        val wantsAt = if (tiny || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, rest.firstOrNull { it.id == done.decision.id }?.news?.answeredMs)
                         val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
                         // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does.
                         val risky = LocalDensity.current.fontScale > 1.3f && focus?.let { FaceModel.warning(it, LocalImpact.current) } != null
                         if (tight && last == null && (LocalLinkSays.current != null || risky)) below()
                         else if (!tight || last == null) ReplySlot(
-                            session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), wrongAt = if (tight && missed != null) wrongAt else 0, otherwise = { if (tight) below() },
+                            session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), wrongAt = if (!tight) 0 else if (missed != null) wrongAt else wantsAt, otherwise = { if (tight) below() },
                         )
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
@@ -420,7 +421,7 @@ private fun rememberExchange(session: TowerSession): ReplyModel.Exchange? {
 
 /** The tower's last reply in one line; a tap opens it where it is, above the card. */
 @Composable
-private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** When an answer didn't go in that wants the same line; 0 = none. */ wrongAt: Long = 0, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
+private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** Since when a line with something to press wants the same place (an answer that didn't go in, one with Undo, a question asked); 0 = none. */ wrongAt: Long = 0, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
     var open by rememberSaveable { mutableLongStateOf(0L) }
     var closedAt by rememberSaveable { mutableLongStateOf(0L) }
     val x = rememberExchange(session)

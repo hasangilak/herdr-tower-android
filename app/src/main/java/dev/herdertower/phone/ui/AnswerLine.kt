@@ -50,6 +50,19 @@ import kotlinx.coroutines.launch
 
 /** What the line above the open card says of the last answer. Nothing is called answered before the tower has it. */
 object AnswerLineModel {
+    /**
+     * Since when the line has something the user needs: Undo while the words
+     * are read or the answer waits, Open for a question asked ([news]: when its
+     * answer came, if it did), or that it didn't go in. 0 = nothing. Where only one line has
+     * room it stands before a reply of the tower's that is older.
+     */
+    fun wantsAt(a: TowerSession.AnsweredHere, went: DecisionModel.Went, waits: Boolean, news: Long?): Long = when {
+        a.over != null -> 0
+        went == DecisionModel.Went.Asked -> maxOf(a.atMs, news ?: 0)
+        went == DecisionModel.Went.Reading || went == DecisionModel.Went.Failed || waits -> a.atMs
+        else -> 0
+    }
+
     fun held(h: TowerSession.HeldAnswer): String = (if (h.going) "Sending: " else "") + words(h.answer)
 
     fun done(a: TowerSession.AnsweredHere, went: DecisionModel.Went): String = when {

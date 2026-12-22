@@ -98,6 +98,21 @@ class FaceModelTest {
         assertEquals("Sent a picture", FaceModel.replyLine("  "))
     }
 
+    @Test
+    fun `a line with something to press stands before an older reply, not before a newer one`() {
+        val a = TowerSession.AnsweredHere(Decision(id = "a", title = "Which green?"), "is it tested?", 1_000)
+        val reply = ReplyModel.Exchange("status?", 400, "All quiet.", 500)
+        fun line(went: DecisionModel.Went, waits: Boolean = false, news: Long? = null, over: String? = null) = AnswerLineModel.wantsAt(a.copy(over = over), went, waits, news)
+        for (at in listOf(line(DecisionModel.Went.Reading), line(DecisionModel.Went.Asked), line(DecisionModel.Went.Failed), line(DecisionModel.Went.OnItsWay, waits = true))) {
+            assertFalse("Undo and Open aren't hidden by what the tower said before", ReplyModel.first(reply, at))
+            assertTrue("what it said since is shown", ReplyModel.first(reply.copy(at = 1_500), at))
+        }
+        assertFalse("the answer to one's question came after that", ReplyModel.first(reply.copy(at = 1_500), line(DecisionModel.Went.Asked, news = 2_000)))
+        assertTrue("an answer that is in has nothing to press", ReplyModel.first(reply, line(DecisionModel.Went.In)))
+        assertTrue(ReplyModel.first(reply, line(DecisionModel.Went.OnItsWay)))
+        assertTrue("settled on another screen", ReplyModel.first(reply, line(DecisionModel.Went.In, waits = true, over = "Answered on your Mac: Green")))
+    }
+
     @Test fun theAnswerLineNeverSaysAnsweredTooEarly() {
         val d = Decision(id = "d", kind = "choice", title = "Which colour?")
         val h = TowerSession.HeldAnswer(d, "Green\n and blue", 0, fromMs = 1_000, forMs = 4_000)
