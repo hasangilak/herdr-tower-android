@@ -29,6 +29,19 @@ object FaceModel {
         return Face(head, if (code) about else DescriptionModel.opening(about).ifEmpty { about }, code && about.isNotEmpty())
     }
 
+    /**
+     * How many lines the headline [head] may take. Three; but a question that
+     * stands whole nowhere else on the card is shown whole: one with a
+     * [warned] card, and one the tower left in its own words because it
+     * merges, deploys or deletes ([Decision.asked] is empty). A much longer
+     * one is whole in Details.
+     */
+    fun headLines(d: Decision, head: String, warned: Boolean): Int =
+        if (d.kind != "merge" && head.length <= OWN_WORDS && d.asked.isNullOrBlank() && (warned || d.asked != null)) Int.MAX_VALUE else 3
+
+    /** So long (characters) a question in its own words stays its card's title: the tower's own measure. */
+    private const val OWN_WORDS = 170
+
     /** A PR by what it does: the first sentence of its description, then the rest; its title, cleaned, when nobody described it. */
     fun pr(p: DecisionPr): Face {
         val about = when (val a = DescriptionModel.about(p)) {

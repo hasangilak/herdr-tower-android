@@ -161,6 +161,7 @@ private fun FaceOf(
     val face = remember(d) { FaceModel.face(d) }
     val warning = FaceModel.warning(d, LocalImpact.current)
     var warned by remember(d.id, warning == null) { mutableIntStateOf(0) }
+    val headLines = FaceModel.headLines(d, face.head, warning != null)
     var open by rememberSaveable(d.id) { mutableStateOf(false) }
     var headCut by remember(d.id) { mutableStateOf(false) }
     var aboutCut by remember(d.id) { mutableStateOf(false) }
@@ -197,7 +198,7 @@ private fun FaceOf(
         var asked by remember(d.id, maxWidth, headStyle, density) {
             val wide = with(density) { (maxWidth - 32.dp).roundToPx().coerceAtLeast(1) }
             val line = measurer.measure("M", lineStyle, maxLines = 1).size.height
-            mutableIntStateOf(with(density) { maxOf(line, MENU.roundToPx()) + 6.dp.roundToPx() } + measurer.measure(face.head, headStyle, TextOverflow.Ellipsis, maxLines = 3, constraints = Constraints(maxWidth = wide)).size.height)
+            mutableIntStateOf(with(density) { maxOf(line, MENU.roundToPx()) + 6.dp.roundToPx() } + measurer.measure(face.head, headStyle, TextOverflow.Ellipsis, maxLines = headLines, constraints = Constraints(maxWidth = wide)).size.height)
         }
         val most = with(density) { FaceModel.answersMost(maxHeight.value - warned.toDp().value, room.value, asked.toDp().value, big, least.value - warned.toDp().value) }.dp
         val frame = Modifier.fillMaxWidth().clip(shape).background(tc.card.copy(alpha = (tc.card.alpha * 1.7f).coerceAtMost(1f)))
@@ -219,7 +220,7 @@ private fun FaceOf(
                         asked = it.positionInParent().y.toInt() + it.size.height
                         headEnds = asked
                     }.semantics { heading() }, style = headStyle, color = tc.text,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
+                    maxLines = headLines, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
                 Exchange(d, onAnswer = showLate.takeIf { answered && onMore != null })
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.

@@ -271,4 +271,16 @@ class FaceModelTest {
         assertEquals("a reason in two lines is just that", "" to "the tests pass\nand it is smaller", FaceModel.reason("the tests pass\nand it is smaller"))
         assertEquals("" to "", FaceModel.reason(""))
     }
+
+    /** Nobody says yes to a delete they can't read to its end: what stands whole nowhere else on the card is its headline, whole. */
+    @Test fun aQuestionInItsOwnWordsIsNotCut() {
+        val own = "Shall I delete the 14 old label files in the shed folder, which nothing reads since the move in spring, now that the backup is done?"
+        val d = Decision(kind = "question", title = own, asked = "")
+        assertEquals(Int.MAX_VALUE, FaceModel.headLines(d, own, warned = false))
+        assertEquals("a tower that doesn't tell, and a warning", Int.MAX_VALUE, FaceModel.headLines(d.copy(asked = null), own, warned = true))
+        assertEquals("a tower that doesn't tell", 3, FaceModel.headLines(d.copy(asked = null), own, warned = false))
+        assertEquals("it stands whole under the headline", 3, FaceModel.headLines(d.copy(asked = own), "Delete the old label files?", warned = true))
+        assertEquals("a whole page is in Details", 3, FaceModel.headLines(d, own + own, warned = true))
+        assertEquals("a merge says what it does", 3, FaceModel.headLines(d.copy(kind = "merge"), own, warned = true))
+    }
 }
