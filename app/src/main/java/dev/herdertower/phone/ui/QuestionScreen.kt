@@ -495,8 +495,11 @@ private fun NoTabs(q: Question, onSession: () -> Unit) {
 
 @Composable
 private fun StatusBox(words: String, failed: Boolean, busy: Boolean) {
+    // Below a long question it is out of view, and the button in Submit's place says only "Try again".
+    val here = remember { BringIntoViewRequester() }
+    LaunchedEffect(words) { here.bringIntoView() }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (failed) tc.failed.copy(alpha = 0.14f) else tc.card).padding(14.dp),
+        Modifier.bringIntoViewRequester(here).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (failed) tc.failed.copy(alpha = 0.14f) else tc.card).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) {
