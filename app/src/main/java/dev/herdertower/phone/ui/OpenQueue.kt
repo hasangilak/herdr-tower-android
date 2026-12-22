@@ -438,9 +438,9 @@ private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modif
         fresh = false
     }
     if (x == null || !ReplyModel.shows(x, closedAt, now) || !ReplyModel.first(x, wrongAt) || onlyUndo && !(act?.undoable == true && (fresh || taking?.open == true))) return otherwise()
-    val whole = open == x.askedAt && open != 0L
-    if (act != null && taking != null && short && !whole) return ActLine(act, taking) { open = x.askedAt.coerceAtLeast(1) }
-    if (whole || act != null) {
+    // Read whole in the conversation: here it would have two lines, and take the card's question away.
+    if (act != null && taking != null && short) return ActLine(act, taking, onRead = onChat)
+    if (open == x.askedAt && open != 0L || act != null) {
         Box(modifier.clip(RoundedCornerShape(22.dp)).nestedScroll(TextScroll).verticalScroll(rememberScrollState())) { ReplyCard(session, space = null, onChat = onChat, onClosed = { closedAt = System.currentTimeMillis() }) }
         return
     }
