@@ -142,4 +142,32 @@ class FaceModelTest {
         assertEquals(listOf("Needs review: a database migration (x.sql; y.sql); and 1 more"), PrModel.withoutBreaking(listOf("Needs review: a database migration (x.sql; y.sql); $b; and 1 more")))
         assertEquals(listOf("It merges into main: that ships to production."), PrModel.withoutBreaking(listOf("It merges into main: that ships to production.")))
     }
+
+    /** What the face leaves out is offered whole, also when nothing on it was cut by the screen. */
+    @Test fun whatTheFaceLeavesOutIsInDetails() {
+        val long = Decision(id = "d", kind = "raised", title = "The shelf map needs you", detail = "It opens on the wrong floor.\n\nIt has done so since Tuesday, and the labels are printed from it.")
+        val face = FaceModel.face(long)
+        assertEquals("It opens on the wrong floor.", face.summary)
+        assertEquals(long.detail, FaceModel.more(long, face))
+        val short = long.copy(detail = "It opens on the **wrong** floor.")
+        assertNull(FaceModel.more(short, FaceModel.face(short)))
+        val command = Decision(id = "d", kind = "permission", title = "Run a command", detail = "npm test\nnpm run lint")
+        assertNull(FaceModel.more(command, FaceModel.face(command)))
+    }
+
+    @Test fun aHighRiskIsOnTheFace() {
+        val d = Decision(id = "d", kind = "permission", title = "Run a command", scores = Scores(risk = "high", riskWhy = "it deletes rows in the live database"))
+        assertEquals("High risk: it deletes rows in the live database.", FaceModel.warning(d))
+        assertNull(FaceModel.warning(d.copy(scores = Scores(risk = "medium"))))
+        assertNull(FaceModel.warning(d.copy(scores = null)))
+    }
+
+    /** One button for several merges says where they go, and which of them breaks something. */
+    @Test fun aMergeOfSeveralNamesItsBranches() {
+        fun p(n: Long, base: String, breaks: Boolean = false) = DecisionPr("o/app", n, base, impact = if (breaks) dev.herdertower.phone.api.PrImpact(reports = listOf(dev.herdertower.phone.api.ImpactReport("breaks", "x"))) else null)
+        assertEquals(" into dev", FaceModel.oneBase(listOf(p(1, "dev"), p(2, "dev"))))
+        assertEquals("", FaceModel.oneBase(listOf(p(1, "dev"), p(2, "main"))))
+        assertEquals("In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"))))
+        assertEquals("#3 breaks something other code uses. #1 and #2 into dev, then #3 into main. In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"), p(3, "main", breaks = true))))
+    }
 }

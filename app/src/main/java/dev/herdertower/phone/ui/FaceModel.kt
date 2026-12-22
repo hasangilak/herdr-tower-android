@@ -150,6 +150,36 @@ object FaceModel {
     fun checks(p: DecisionPr): String = DecisionModel.checks(p)?.first?.replaceFirstChar { it.uppercase() }.orEmpty()
 
     /** A PR that breaks something for others, in a line; what and where is in its Details. */
+    /** " into dev", when all of [prs] go there. */
+    fun oneBase(prs: List<DecisionPr>): String = prs.map { it.base.trim() }.distinct().singleOrNull()?.takeIf { it.isNotEmpty() }?.let { " into $it" }.orEmpty()
+
+    /**
+     * Under the button that merges several: what must be known before it is
+     * tapped, and stays in view with it however far the list above scrolls:
+     * which of them break something, and where each goes when not all go to one branch.
+     */
+    fun mergeWhy(prs: List<DecisionPr>): String {
+        fun names(l: List<DecisionPr>) = l.map { "#${it.number}" }.let { if (it.size < 2) it.joinToString() else it.dropLast(1).joinToString(", ") + " and " + it.last() }
+        val breaking = prs.filter { p -> p.impact?.let { ImpactModel.breaking(it) }.orEmpty().isNotEmpty() }
+        val runs = prs.fold(emptyList<List<DecisionPr>>()) { all, p -> if (all.lastOrNull()?.last()?.base == p.base) all.dropLast(1) + listOf(all.last() + p) else all + listOf(listOf(p)) }
+        return listOfNotNull(
+            if (breaking.isEmpty()) null else "${names(breaking)} break${if (breaking.size == 1) "s" else ""} something other code uses.",
+            if (runs.size < 2) null else runs.joinToString(", then ") { names(it) + " into " + it.first().base.ifBlank { "its base" } } + ".",
+            "In this order, after you confirm.",
+        ).joinToString(" ")
+    }
+
+    /** On the face of a card whose risk is high: "High risk: it deletes rows in the live database." */
+    fun warning(d: Decision): String? = if (d.kind != "merge" && d.scores?.high == true) risk(d) else null
+
+    /** The whole text of [d], when its [face] doesn't say all of it (the tower's own summary has its full message by its side already); else null. */
+    fun more(d: Decision, face: Face): String? {
+        if (d.kind == "merge" || d.summary.isNotBlank()) return null
+        val all = d.full.trim().ifEmpty { DecisionModel.detail(d).orEmpty() }
+        fun bare(s: String) = s.filter(Char::isLetterOrDigit)
+        return all.takeIf { it.isNotEmpty() && bare(it) != bare(face.summary) }
+    }
+
     fun breaks(n: Int): String = if (n == 1) "Breaks something other code uses" else "Breaks $n things other code uses"
 
     /** "3 need you", "1 needs you", "Nothing needs you": the queue's title says it itself. */
