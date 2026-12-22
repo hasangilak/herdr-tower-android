@@ -1411,10 +1411,11 @@ class TowerSessionTest {
         assertTrue(calls.any { it == """POST /v1/decisions/d1/answer {"other":"Squash the fixups.","pr":"o/app#988"}""" })
         assertEquals(listOf("o/app#988"), s.decisions.value.single().notes.last().prs)
         assertEquals("open", s.decisions.value.single().state)
-        // Nothing typed: nothing sent.
-        val before = calls.size
+        // Nothing typed: nothing sent (the queue's own refresh may come in between).
+        fun sent() = calls.count { it.startsWith("POST /v1/decisions") }
+        val before = sent()
         assertTrue(s.askMoreOnPrs(c, "   ").isFailure)
-        assertEquals(before, calls.size)
+        assertEquals(before, sent())
     }
 
     /** "Merge all" handed to the tower: the card's PRs, in order, to its merge-all route. */
