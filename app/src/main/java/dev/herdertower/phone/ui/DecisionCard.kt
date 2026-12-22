@@ -796,10 +796,10 @@ fun DecisionCard(
             )
             // In the card's own ink: the red alone can't be read on the copper.
             d.error?.let {
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.screen).border(1.dp, tc.failed, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-                    Icon(Icons.Filled.ErrorOutline, null, Modifier.size(20.dp), tint = tc.screenText)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.code).border(1.dp, tc.failed, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                    Icon(Icons.Filled.ErrorOutline, null, Modifier.size(20.dp), tint = tc.codeText)
                     Spacer(Modifier.width(10.dp))
-                    Text("It didn't go in: $it", style = MaterialTheme.typography.bodyMedium, color = tc.screenText, fontWeight = FontWeight.Medium)
+                    Text("It didn't go in: $it", style = MaterialTheme.typography.bodyMedium, color = tc.codeText, fontWeight = FontWeight.Medium)
                 }
             }
             when {
@@ -930,14 +930,14 @@ internal fun DetailBox(id: String, detail: String, whole: Boolean, prose: Boolea
     var open by remember(id) { mutableStateOf(whole) }
     var more by remember(id) { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.screen)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.code)
             .then(if (more || open) Modifier.clickable(role = Role.Button, onClickLabel = if (open) "Fold it" else "Show it all") { open = !open } else Modifier)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             detail, Modifier.then(if (open && !whole) Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()) else Modifier),
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.screenText,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.codeText,
             maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) more = it.hasVisualOverflow },
         )

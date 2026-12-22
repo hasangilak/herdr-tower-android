@@ -130,7 +130,7 @@ fun SessionScreen(session: TowerSession, address: String, onBack: () -> Unit, on
                 Modifier.fillMaxWidth().heightIn(min = 120.dp).clip(RoundedCornerShape(18.dp)).background(tc.screen)
                     .horizontalScroll(rememberScrollState()).padding(12.dp),
                 fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp,
-                color = if (screen == null && screenError != null) tc.failed else tc.screenText,
+                color = if (screen == null && screenError != null) tc.failedOnScreen else tc.screenText,
                 softWrap = false,
             )
             Row {

@@ -236,7 +236,7 @@ private fun ActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     }
 }
 
-/** Diff colours: readable on the dark code panel in both themes. */
+/** Diff colours of the screens as they were, whose code panel is dark in both themes. */
 private val ADDED = Color(0xFF7EE2A0)
 private val REMOVED = Color(0xFFFF8A8A)
 
@@ -245,17 +245,19 @@ private val REMOVED = Color(0xFFFF8A8A)
 fun DiffView(diff: String, modifier: Modifier = Modifier, onlyChanges: Boolean = false) {
     val lines = BehaviorsApi.diff(diff)
     val rows = if (onlyChanges) BehaviorsApi.changedOnly(lines) else lines
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.screen).padding(vertical = 8.dp)) {
-        if (rows.isEmpty()) Text("No change to the rule's text.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = tc.screenText.copy(alpha = 0.7f))
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.code).padding(vertical = 8.dp)) {
+        if (rows.isEmpty()) Text("No change to the rule's text.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = if (tc.calm) tc.muted else tc.codeText.copy(alpha = 0.7f))
         rows.forEach { l ->
             if (l == null) {
-                Text("…", Modifier.padding(horizontal = 12.dp), color = tc.screenText.copy(alpha = 0.5f), style = MaterialTheme.typography.bodySmall)
+                Text("…", Modifier.padding(horizontal = 12.dp), color = if (tc.calm) tc.muted else tc.codeText.copy(alpha = 0.5f), style = MaterialTheme.typography.bodySmall)
                 return@forEach
             }
+            val added = if (tc.calm) tc.done else ADDED
+            val removed = if (tc.calm) tc.failed else REMOVED
             val (mark, bg, fg) = when (l.kind) {
-                DiffLine.Kind.Added -> Triple("+", ADDED.copy(alpha = 0.18f), ADDED)
-                DiffLine.Kind.Removed -> Triple("−", REMOVED.copy(alpha = 0.18f), REMOVED)
-                DiffLine.Kind.Same -> Triple(" ", Color.Transparent, tc.screenText.copy(alpha = 0.6f))
+                DiffLine.Kind.Added -> Triple("+", added.copy(alpha = tc.diffTint), added)
+                DiffLine.Kind.Removed -> Triple("−", removed.copy(alpha = tc.diffTint), removed)
+                DiffLine.Kind.Same -> Triple(" ", Color.Transparent, if (tc.calm) tc.muted else tc.codeText.copy(alpha = 0.6f))
             }
             Row(Modifier.fillMaxWidth().background(bg).padding(horizontal = 12.dp, vertical = 2.dp)) {
                 Text(mark, Modifier.width(16.dp), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = fg)

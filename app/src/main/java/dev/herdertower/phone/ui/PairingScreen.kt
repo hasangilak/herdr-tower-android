@@ -325,9 +325,9 @@ private fun Confirm(session: TowerSession, c: Candidate, onBack: () -> Unit) {
             )
             Text(
                 Fingerprint.grouped(c.fingerprint),
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.screen).padding(12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.codeOnGround).padding(12.dp),
                 fontFamily = FontFamily.Monospace,
-                color = tc.screenText,
+                color = tc.codeText,
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )

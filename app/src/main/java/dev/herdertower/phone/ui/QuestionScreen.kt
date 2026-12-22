@@ -282,8 +282,8 @@ private fun TabPage(
     Text(tab.question.ifBlank { q.title }, style = MaterialTheme.typography.headlineSmall, color = tc.text)
     if (q.detail.isNotBlank()) {
         Text(
-            q.detail, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.screen).padding(12.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.screenText,
+            q.detail, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.codeOnGround).padding(12.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.codeText,
         )
     }
     if (tab.multi) Text("Pick any number.", style = MaterialTheme.typography.bodySmall, color = tc.faint)

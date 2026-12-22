@@ -111,8 +111,8 @@ fun ReadMore(key: String, what: String, text: String, modifier: Modifier = Modif
             style = MaterialTheme.typography.labelLarge, color = tc.live, fontWeight = FontWeight.SemiBold,
         )
         if (open && code) Text(
-            text, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.screen).padding(12.dp),
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.screenText,
+            text, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.code).padding(12.dp),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = tc.codeText,
         ) else if (open) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tc.text.copy(alpha = 0.05f)).padding(14.dp)) {
             MarkdownText(text, tc.text, style = MaterialTheme.typography.bodyMedium, document = true)
         }

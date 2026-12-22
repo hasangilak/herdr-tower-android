@@ -70,6 +70,7 @@ data class TowerColors(
     val done: Color,
     val failed: Color,
     val idle: Color,
+    /** A session's own screen: a terminal, dark in both themes. */
     val screen: Color,
     val screenText: Color,
     val scrim: Color,
@@ -91,6 +92,10 @@ data class TowerColors(
     val field: Color = if (dark) Color(0xFF120B08).copy(alpha = 0.82f) else Color.White.copy(alpha = 0.89f),
     /** A sheet from below. */
     val sheet: Color = if (dark) Color(0xFF17110E) else Color(0xFFFFF8F1),
+    /** A command, a plan, a warning: the card it stands on, sunk a little; [codeOnGround] where there is no card under it. */
+    val code: Color = screen,
+    val codeOnGround: Color = screen,
+    val codeText: Color = screenText,
     /** The new look, where each status colour has its one meaning. */
     val calm: Boolean = false,
 ) {
@@ -110,6 +115,8 @@ data class TowerColors(
     val onMain: Color get() = if (calm) onTalk else onDecision
     /** Red on [screen], which is dark in both themes. */
     val failedOnScreen: Color get() = if (calm) CalmDark.failed else failed
+    /** How strongly a changed line of a diff is tinted in its own colour. */
+    val diffTint: Float get() = if (calm) 0.10f else 0.18f
     /** A button that can't be pressed now, on [idle]. */
     val onIdle: Color get() = if (calm) bgBottom else Color.White
     /** Taking dictation. */
@@ -231,8 +238,11 @@ val CalmDark = DarkTower.copy(
     failed = Color(0xFFFFA49D),
     onFailed = Color(0xFF141D2B),
     idle = Color(0xFFAAB7C9),
-    screen = Color(0xFF121A25),
-    screenText = Color(0xFFF3F6FB),
+    screen = Color(0xFF16233A),
+    screenText = Color(0xFFCCE0FF),
+    code = Color(0xFF1F2631),
+    codeOnGround = Color(0xFF131923),
+    codeText = Color(0xFFF3F6FB),
     talk = Color(0xFFE6EDF8),
     onTalk = Color(0xFF141D2B),
     calm = true,
@@ -269,8 +279,11 @@ val CalmLight = LightTower.copy(
     failed = Color(0xFFA8231B),
     onFailed = Color.White,
     idle = Color(0xFF4B586B),
-    screen = Color(0xFF141D2B),
-    screenText = Color(0xFFF3F6FB),
+    screen = Color(0xFF16233A),
+    screenText = Color(0xFFCCE0FF),
+    code = Color(0xFFEBECEE),
+    codeOnGround = Color(0xFFDBE0E5),
+    codeText = Color(0xFF141D2B),
     talk = Color(0xFF1D2330),
     onTalk = Color.White,
     calm = true,

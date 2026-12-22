@@ -44,7 +44,9 @@ class ThemeContrastTest {
         val low = inks.flatMap { (i, ink) -> grounds(t).mapNotNull { (g, ground) -> ratio(ink, ground).takeIf { it < 4.5f }?.let { "$name: $i on $g is only %.2f:1".format(it) } } }
         assertTrue(low.joinToString("\n"), low.isEmpty())
         // Words on a filled button or badge.
-        val fills = mapOf("decision" to (t.onDecision to t.decision), "badge" to (t.onBadge to t.badge), "talk" to (t.onTalk to t.talk), "live" to (t.onLive to t.live), "failed" to (t.onFailed to t.failed), "merge" to (t.bgTop to t.text), "hearing" to (t.onHearing to t.hearing), "idle" to (t.onIdle to t.idle), "accent" to (t.onAccent to t.accent), "bubble" to (t.onBubble to t.bubbleTop), "code" to (t.screenText to t.screen), "an error" to (t.failedOnScreen to t.screen))
+        val fills = mapOf("decision" to (t.onDecision to t.decision), "badge" to (t.onBadge to t.badge), "talk" to (t.onTalk to t.talk), "live" to (t.onLive to t.live), "failed" to (t.onFailed to t.failed), "merge" to (t.bgTop to t.text), "hearing" to (t.onHearing to t.hearing), "idle" to (t.onIdle to t.idle), "accent" to (t.onAccent to t.accent), "bubble" to (t.onBubble to t.bubbleTop), "a terminal" to (t.screenText to t.screen), "its error" to (t.failedOnScreen to t.screen),
+            "code" to (t.codeText to t.code), "code on the ground" to (t.codeText to t.codeOnGround), "a warning" to (t.failed to t.code), "Show it all" to (t.faint to t.code), "a line of a diff" to (t.muted to t.code),
+            "an added line" to (t.done to t.done.copy(alpha = t.diffTint).compositeOver(t.code)), "a removed line" to (t.failed to t.failed.copy(alpha = t.diffTint).compositeOver(t.code)))
         fills.forEach { (n, p) -> assertTrue("$name: words on $n are only ${ratio(p.first, p.second)}:1", ratio(p.first, p.second) >= 4.5f) }
     }
 

@@ -156,9 +156,9 @@ fun OpenCard(
                 if (d.kind == "merge") MergeFace(d, host, known) { aboutCut = it }
                 else if (face.summary.isNotEmpty()) Text(
                     face.summary,
-                    if (face.code) Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.screen).padding(10.dp) else Modifier,
+                    if (face.code) Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.code).padding(10.dp) else Modifier,
                     style = if (face.code) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
-                    color = if (face.code) tc.screenText else tc.text, maxLines = if (face.code) COMMAND_LINES else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis, onTextLayout = { aboutCut = it.hasVisualOverflow },
+                    color = if (face.code) tc.codeText else tc.text, maxLines = if (face.code) COMMAND_LINES else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis, onTextLayout = { aboutCut = it.hasVisualOverflow },
                 )
                 if (!open && (aboutCut || FaceModel.more(d, face) != null)) Box(
                     Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Show all of it") { open = true },
@@ -283,12 +283,12 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
 private fun Notice(text: String, icon: ImageVector) {
     val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(tc.screen).border(1.dp, tc.failedOnScreen, shape).padding(horizontal = 10.dp, vertical = 8.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        Modifier.fillMaxWidth().clip(shape).background(tc.code).border(1.dp, tc.failed, shape).padding(horizontal = 10.dp, vertical = 8.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(18.dp), tint = tc.failedOnScreen)
+        Icon(icon, null, Modifier.size(18.dp), tint = tc.failed)
         Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = tc.screenText)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = tc.codeText)
     }
 }
 
