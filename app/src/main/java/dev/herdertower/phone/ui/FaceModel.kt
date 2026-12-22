@@ -183,6 +183,14 @@ object FaceModel {
         return all.takeIf { it.isNotEmpty() && bare(it) != bare(face.summary) }
     }
 
+    /** A planned check of the PR's that failed, by what it shows (not its code): on the face, never only in Details. Null when none did. */
+    fun failedCheck(v: dev.herdertower.phone.api.PrValidation?): String? {
+        val failed = v?.checks.orEmpty().filter { it.status == "failed" }
+        val first = failed.firstOrNull() ?: return null
+        val what = first.what.trim().ifEmpty { "see Details" }
+        return if (failed.size == 1) "A planned check failed: $what" else "${failed.size} planned checks failed: $what, and ${failed.size - 1} more"
+    }
+
     fun breaks(n: Int): String = if (n == 1) "Breaks something other code uses" else "Breaks $n things other code uses"
 
     /** "3 need you", "1 needs you", "Nothing needs you": the queue's title says it itself. */

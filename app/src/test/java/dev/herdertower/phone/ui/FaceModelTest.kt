@@ -176,4 +176,13 @@ class FaceModelTest {
         assertEquals("In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"))))
         assertEquals("#3 breaks something other code uses. #1 and #2 into dev, then #3 into main. In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"), p(3, "main", breaks = true))))
     }
+
+    /** A failed check behind a closed Details is a check nobody sees before merging. */
+    @Test fun aFailedPlannedCheckIsNamed() {
+        fun v(vararg states: String) = dev.herdertower.phone.api.PrValidation(checks = states.mapIndexed { i, s -> dev.herdertower.phone.api.PrCheck(id = "c$i", what = "Check number $i", status = s) })
+        assertNull(FaceModel.failedCheck(null))
+        assertNull(FaceModel.failedCheck(v("passed", "not_run")))
+        assertEquals("A planned check failed: Check number 1", FaceModel.failedCheck(v("passed", "failed")))
+        assertEquals("2 planned checks failed: Check number 0, and 1 more", FaceModel.failedCheck(v("failed", "passed", "failed")))
+    }
 }
