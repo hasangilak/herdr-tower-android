@@ -1,5 +1,6 @@
 package dev.herdertower.phone.ui
 
+import dev.herdertower.phone.api.AskedBack
 import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionBack
 import dev.herdertower.phone.api.DecisionOption
@@ -39,6 +40,12 @@ class TypedForTest {
         val again = TypedFor(card, 0).look(card.copy(again = DecisionBack(atMs = 5)), 30_000)
         assertEquals(Turn.Again, again.turn)
         assertEquals("It is asked again:", TypedFor.notice(again, refused = false))
+        // A question of theirs on it that reached nobody asks nothing again.
+        val asked = AskedBack(1, "is it dry?", 3)
+        val lost = TypedFor(card.copy(askedBack = listOf(asked), again = DecisionBack("Waiting for the answer to \"is it dry?\", asked", 3)), 0)
+            .look(card.copy(askedBack = listOf(asked.copy(unreached = "no tower")), again = DecisionBack("Your question \"is it dry?\" reached nobody (no tower). Asked", 40)), 30_000)
+        assertFalse("nothing stands above the words", lost.changed)
+        assertTrue("a press counts", lost.counts(30_000, readMs = null))
         // Another text behind the same question: only its card shows that, so nothing goes out from here.
         val text = TypedFor(card.copy(detail = "Both are in stock."), 0).look(card.copy(detail = "Only pine is in stock."), 30_000)
         assertEquals(Turn.Text, text.turn)

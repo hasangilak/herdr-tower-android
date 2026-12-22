@@ -65,6 +65,24 @@ class DecisionsTest {
         }
     }
 
+    /** The tower's line for it has the time that was found out, which is no question's: the reason in its words tells whose it is. */
+    @Test fun theLineAboutAQuestionNobodyGotIsStillAboutTheirQuestion() {
+        val lost = AskedBack(1, "is it tested?", 10, unreached = "The tower isn't running. Start it with tower up.")
+        val seen = Decision(id = "d1", again = DecisionBack("Waiting for the answer to \"is it tested?\", asked", 10), askedBack = listOf(lost.copy(unreached = "")))
+        val line = "Your question \"is it tested?\" reached nobody (The tower isn't running. Start it with tower up). Asked"
+        val now = seen.copy(again = DecisionBack(line, 40), askedBack = listOf(lost))
+        assertTrue(now.againIsTheirQuestion)
+        assertTrue("the same question to the user: a held answer goes in", DecisionsApi.sameAsking(seen, now))
+        assertTrue("with the question's own time too", now.copy(again = DecisionBack(line, 10)).againIsTheirQuestion)
+        // What really asks again has other words, and says so.
+        val again = now.copy(again = DecisionBack("Asked again: you answered No", 40))
+        assertFalse(again.againIsTheirQuestion)
+        assertFalse(DecisionsApi.sameAsking(seen, again))
+        // A reason of nothing stands in every line.
+        for (none in listOf(".", " . ", "...")) assertFalse("'$none'", again.copy(askedBack = listOf(lost.copy(unreached = none))).againIsTheirQuestion)
+        assertFalse("answered since", now.copy(askedBack = listOf(lost.copy(answer = "Yes.", answeredMs = 30))).againIsTheirQuestion)
+    }
+
     @Test fun aMutedSpacesDecisionIsLeftOutOfTheMainQueue() {
         val all = listOf(Decision(id = "a"), Decision(id = "b", muted = true), Decision(id = "c", state = "answering"))
         assertEquals(listOf("a", "c"), DecisionsApi.main(all).map { it.id })

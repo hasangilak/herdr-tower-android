@@ -90,12 +90,15 @@ object AnswerLineModel {
     /** What became of a question typed on a card. */
     enum class Heard { /** Its answer comes on the card. */ Waits, Answered, /** No answer comes by itself. */ Nobody }
 
-    /** What became of the question [a] on [d]. Another one there can have its answer while this one reached nobody. */
-    fun heard(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere): Heard = when {
-        d.askedBack.lastOrNull { it.words.trim() == a.answer.trim() }?.nobody == true -> Heard.Nobody
-        d.news != null -> Heard.Answered
-        d.unheard(a.answer) -> Heard.Nobody
-        else -> Heard.Waits
+    /** What became of the question [a] on [d]: of that one, though another one there has its answer, or reached nobody. */
+    fun heard(d: dev.herdertower.phone.api.Decision, a: TowerSession.AnsweredHere): Heard {
+        val q = d.askedBack.lastOrNull { it.words.trim() == a.answer.trim() }
+        return when {
+            q?.nobody == true -> Heard.Nobody
+            q?.answered ?: (d.news != null) -> Heard.Answered
+            d.unheard(a.answer) -> Heard.Nobody
+            else -> Heard.Waits
+        }
     }
 
     /** The same for the last answer, by the cards that are there: only its question's own mark counts, or that its answer came. */

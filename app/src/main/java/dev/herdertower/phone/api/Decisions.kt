@@ -151,8 +151,13 @@ data class Decision(
     /** It is still in the queue: open, or its answer going in. */
     val live: Boolean get() = state == "open" || state == "answering" || sending
 
-    /** [again] says what became of a question of the user's on it: it asks what it asked before. */
-    val againIsTheirQuestion: Boolean get() = again?.atMs?.let { at -> askedBack.any { it.atMs == at || it.answeredMs == at } } == true
+    /**
+     * [again] says what became of a question of the user's on it: it asks what it asked before. The line has that question's time; one about
+     * a question that nobody got can have a time of its own, and then the reason in its words tells.
+     */
+    val againIsTheirQuestion: Boolean get() = again?.let { line ->
+        askedBack.any { line.atMs != null && (it.atMs == line.atMs || it.answeredMs == line.atMs) || it.nobody && it.reason.isNotEmpty() && it.reason in line.why }
+    } == true
 
     /**
      * A question of the user's on it that nobody got: the tower stopped trying to hand it on. No answer comes by itself.
@@ -205,6 +210,9 @@ data class AskedBack(
 
     /** Nobody has it, so no answer comes by itself. */
     val nobody: Boolean get() = !answered && unreached.isNotBlank()
+
+    /** [unreached] as it stands within a line of the tower's. */
+    internal val reason: String get() = unreached.trim().trimEnd('.')
 }
 
 /**

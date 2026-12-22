@@ -308,6 +308,12 @@ class FaceModelTest {
         // The line of the tower has them all: it stands on the face, and nothing twice.
         assertTrue(FaceModel.cameBack(card(20, told, other.copy(unreached = "no tower"))) != null)
         assertEquals(emptyList<AskedBack>(), FaceModel.shownExchange(card(20, told, other.copy(unreached = "no tower"))))
+
+        // The other one reached nobody after that: the line has a time of its own then, and says both.
+        val both = card(40, told, other.copy(unreached = "no tower")).let { it.copy(again = it.again!!.copy(why = "1. You asked \"is it tested?\": Yes. Answered.\n2. Your question \"who made it?\" reached nobody (no tower). Asked")) }
+        assertEquals("the first answer stands there once", emptyList<AskedBack>(), FaceModel.shownExchange(both))
+        assertEquals("this one is answered all the same", "Your question is answered", says(both))
+        assertEquals("Your question reached nobody", says(both, "who made it?"))
     }
 
     /** Before the new layout only the answer was told there: what an older tower says by the time stays on the card. */

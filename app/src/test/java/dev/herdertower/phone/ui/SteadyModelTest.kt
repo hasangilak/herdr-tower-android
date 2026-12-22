@@ -134,6 +134,11 @@ class SteadyModelTest {
         assertTrue("and says it", marked.nobody)
         assertFalse(marked.answer)
         assertTrue("its answers are the same ones", marked.takes(card.options.first().label))
+        // As the towers say it that mark the question: the line has a time of its own, and the reason.
+        val own = open(waits, waits.copy(askedBack = listOf(asked.copy(unreached = "The tower isn't running.")), again = DecisionBack("Your question \"is it tested?\" reached nobody (The tower isn't running). Asked", 40)))
+        assertEquals("the card stays as it is", waits, own.shown)
+        assertTrue("and says it", own.nobody)
+        assertTrue(own.takes(card.options.first().label))
         // A tower that says it by the time only: the card shows it at once, as before.
         val timed = waits.copy(again = DecisionBack("Your question reached nobody", 40))
         assertEquals(timed, open(waits, timed).shown)

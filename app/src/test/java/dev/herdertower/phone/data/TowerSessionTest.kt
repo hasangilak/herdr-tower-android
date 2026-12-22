@@ -1575,6 +1575,26 @@ class TowerSessionTest {
         assertEquals("it was answered meanwhile and is asked again. Look again.", s.decisions.value.single().error)
     }
 
+    /** Within those seconds the tower finds that nobody got the question they had put on the card: the card asks what it asked. */
+    @Test fun anAnswerGoesInWhenAQuestionOfTheirsReachedNobodyMeanwhile() = runBlocking {
+        val lost = java.util.concurrent.atomic.AtomicBoolean()
+        val s = queueOf("d1")
+        val before = extra
+        fun card() = decision("d1").dropLast(1) + if (lost.get()) ""","again":{"why":"Your question \"is it tested?\" reached nobody (The tower isn't running). Asked","at_ms":99},"asked_back":[{"n":1,"words":"is it tested?","at_ms":50,"unreached":"The tower isn't running."}]}"""
+            else ""","again":{"why":"Waiting for the answer to \"is it tested?\", asked","at_ms":50},"asked_back":[{"n":1,"words":"is it tested?","at_ms":50}]}"""
+        extra = { r -> if (r.url.encodedPath == "/v1/decisions" && r.method == "GET") json("""{"decisions":[${card()}]}""") else before(r) }
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "their question is on it") { s.decisions.value.single().again?.atMs == 50L }
+        withContext(Dispatchers.Main) { s.soon("d1") }
+        lost.set(true)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "nobody got it") { s.decisions.value.single().unheard }
+        withContext(Dispatchers.Main) { s.sendHeld() }
+        until(what = "over") { s.heldAnswers.value.isEmpty() }
+        assertEquals(1, sentAnswers().size)
+        assertTrue(s.decisions.value.none { it.error != null })
+    }
+
     /** What the user typed isn't lost with an Undo, nor when it didn't go in. */
     @Test fun wordsTakenBackAreKeptToChange() = runBlocking {
         val s = queueOf("d1", refuse = mapOf("d1" to json("""{"error":{"code":"stopped","message":"the typing stopped half way"}}""", 409)))
