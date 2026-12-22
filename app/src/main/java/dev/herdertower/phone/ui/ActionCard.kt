@@ -220,23 +220,24 @@ class ActUndo(private val id: String, private val session: dev.herdertower.phone
     fun Asks() {
         held?.let { h ->
             CoversCards()
-            androidx.compose.material3.AlertDialog(
+            SaysAbove(h) { androidx.compose.material3.AlertDialog(
                 onDismissRequest = { held = null },
                 title = { Text("Undoing it would lose work") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         h.sessions.forEach { s -> Text("${s.name.ifBlank { s.address }}: ${s.why}", style = MaterialTheme.typography.bodyMedium) }
                         Text("Undo anyway ends them all the same. A worktree with changes is kept, and you're told which.", style = MaterialTheme.typography.bodyMedium, color = tc.muted)
+                        NotSentAbove()
                     }
                 },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = {
+                    FinalButton("Undo anyway") {
                         held = null
                         undo(force = true)
-                    }) { Text("Undo anyway", color = tc.failed) }
+                    }
                 },
                 dismissButton = { androidx.compose.material3.TextButton(onClick = { held = null }) { Text("Keep it") } },
-            )
+            ) }
         }
     }
 }

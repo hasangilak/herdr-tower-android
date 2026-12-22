@@ -19,6 +19,22 @@ class StillTest {
         assertEquals("the time is the one when the finger came down", Press.Counts(STILL_MS), s.tapped(after = 400))
     }
 
+    /** "Close it", and in its place "Close anyway" as soon as the tower has answered: two taps in a row are for the first. The same for "Undo anyway" and "Stop merging". */
+    @Test fun theSecondOfTwoTapsIsNotForTheButtonThatCameUpUnderIt() {
+        for (gap in listOf(60L, 250, 600)) {
+            val first = answer(card = "close", says = "Close it")
+            now += 5_000
+            assertEquals(true, first.tapped() is Press.Counts)
+            now += 20
+            stage.cleared(now) // its dialog closed, the next one opens in the same place
+            val second = answer(card = "busy", says = "Close anyway")
+            now += gap
+            assertEquals("$gap ms later", not(NotSent.Came), second.tapped())
+            now += STILL_MS
+            assertEquals("read, and pressed again", true, second.tapped() is Press.Counts)
+        }
+    }
+
     @Test fun aFingerThatWasDownTooEarlyDoesNotCountByWaiting() {
         val s = answer()
         now += 300

@@ -1092,7 +1092,11 @@ internal fun ChainBox(c: dev.herdertower.phone.api.MergeChain, onStop: (() -> Un
                 maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (onStop != null) Row(Modifier.padding(top = 4.dp)) { PillButton("Stop merging", onClick = onStop) }
+        // It comes where "Merge" stood when the merge was started somewhere else: a finger on its way there must not stop it.
+        if (onStop != null) Row(Modifier.padding(top = 4.dp)) {
+            val still = rememberStill(c.id)
+            PillButton("Stop merging", Modifier.still(still), onClick = still.tap(JUST_HERE) { onStop() })
+        }
     }
 }
 
