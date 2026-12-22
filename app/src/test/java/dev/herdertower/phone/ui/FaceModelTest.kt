@@ -283,4 +283,12 @@ class FaceModelTest {
         assertEquals("a whole page is in Details", 3, FaceModel.headLines(d, own + own, warned = true))
         assertEquals("a merge says what it does", 3, FaceModel.headLines(d.copy(kind = "merge"), own, warned = true))
     }
+
+    /** "As before" has a line under an answer only when it is a big one: what it was called first needs that line on each of them. */
+    @Test fun anAnswerWithItsFirstNameIsABigOne() {
+        val d = Decision(kind = "question", title = "Which plan?", options = listOf(
+            dev.herdertower.phone.api.DecisionOption("Wood", why = "reads well"), dev.herdertower.phone.api.DecisionOption("Plastic", pick = true), dev.herdertower.phone.api.DecisionOption("Leave them", why = "no work")))
+        assertEquals(listOf(2), DecisionModel.smallAnswers(d))
+        assertEquals(emptyList<Int>(), DecisionModel.smallAnswers(d.copy(options = d.options.map { it.copy(why = "First called: (c)") })))
+    }
 }

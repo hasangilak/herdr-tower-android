@@ -235,6 +235,17 @@ object DecisionModel {
     /** How many answers show as full-width buttons; the rest are smaller, beside each other. */
     const val BIG_ANSWERS = 2
 
+    /**
+     * The answers that show smaller, beside each other, without a line under
+     * them. None when one of them was called something else first ("First
+     * called: (c)"): that stands on every answer, or nobody knows which of
+     * them the session's own "(c)" is.
+     */
+    fun smallAnswers(d: Decision): List<Int> {
+        val rest = answerOrder(d).drop(BIG_ANSWERS)
+        return if (d.kind == "merge" || !answerable(d) || rest.any { FaceModel.reason(d.options[it].why).first.isNotEmpty() }) emptyList() else rest
+    }
+
     /** A PR's checks in the card's words (the tower's own when it gives them) and whether they're bad news. */
     fun checks(pr: DecisionPr): Pair<String, PrModel.Tone>? {
         val tone = when (pr.checks) {
@@ -925,7 +936,7 @@ private fun CardOf(
                     if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known), enabled = current) { host.mergeAllTapped(d, DecisionModel.goes(d, known)) }
                     // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
                     val order = DecisionModel.answerOrder(d)
-                    val small = if (d.kind == "merge" || !DecisionModel.answerable(d)) emptyList() else order.drop(DecisionModel.BIG_ANSWERS)
+                    val small = DecisionModel.smallAnswers(d)
                     if (DecisionModel.answerable(d)) order.filter { it !in small }.forEach { i -> val o = DecisionModel.shown(d, i, known)
                         // Left out of the merge: its words say so ("#840 isn't in this merge: it's a draft"), not a button.
                         val out = DecisionModel.leftOut(d, i, known)
