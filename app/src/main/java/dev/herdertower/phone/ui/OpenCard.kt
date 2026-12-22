@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -78,7 +79,10 @@ import dev.herdertower.phone.api.Pr
 private val SHORT = 460.dp
 
 /** One answer of the open card. The [pick] is first and the only filled one; [why] stands under its words. */
-private class Answer(val label: String, val pick: Boolean = false, val why: String = "", val enabled: Boolean = true, val busy: Boolean = false, val said: String? = null, val act: () -> Unit)
+private class Answer(val label: String, val pick: Boolean = false, val why: String = "", val enabled: Boolean = true, val busy: Boolean = false, val said: String? = null, /** Its line is never cut. */ val whole: Boolean = false, val act: () -> Unit)
+
+/** A command longer than this is cut on the card's face (it scrolls there), whole in Details. */
+private const val COMMAND_LINES = 12
 
 /**
  * The decision that is open now, one layout for every kind: where it is from,
@@ -107,6 +111,9 @@ fun OpenCard(
     val chain = if (d.kind == "merge") remember(towerState?.merges, d.id) { MergesApi.of(MergesApi.parse(towerState?.merges), d.id) } else null
     val blocked = DecisionModel.blockedSet(d, sets)
     val face = remember(d) { FaceModel.face(d) }
+    // The tower can put other answers in the place of these while the card is open: the tap meant for one before does nothing.
+    val offered = d.options.map { it.label } to blocked?.id
+    LaunchedEffect(offered, room) { host.tookPlace(d.id) }
     var open by rememberSaveable(d.id) { mutableStateOf(false) }
     var headCut by remember(d.id) { mutableStateOf(false) }
     var aboutCut by remember(d.id) { mutableStateOf(false) }
@@ -142,13 +149,17 @@ fun OpenCard(
                     face.head, Modifier.onPlaced { asked = it.positionInParent().y.toInt() + it.size.height }.semantics { heading() }, style = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }, color = tc.text,
                     fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
+                // What can go wrong stands above the answers, not behind Details.
+                FaceModel.warning(d)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = tc.decisionInk, fontWeight = FontWeight.Medium) }
+                // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
                 if (d.kind == "merge") MergeFace(d, host, known) { aboutCut = it }
                 else if (face.summary.isNotEmpty()) Text(
                     face.summary,
                     if (face.code) Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.screen).padding(10.dp) else Modifier,
                     style = if (face.code) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyMedium,
-                    color = if (face.code) tc.screenText else tc.text, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { aboutCut = it.hasVisualOverflow },
+                    color = if (face.code) tc.screenText else tc.text, maxLines = if (face.code) COMMAND_LINES else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis, onTextLayout = { aboutCut = it.hasVisualOverflow },
                 )
+                if (!open && (aboutCut || FaceModel.more(d, face) != null)) Text(if (face.code) "It goes on: Details has all of it." else "There is more in Details.", style = MaterialTheme.typography.bodySmall, color = tc.muted)
                 d.error?.let { Notice("It didn't go in: $it", Icons.Filled.ErrorOutline) }
                 if (open) Column(Modifier.onPlaced { detailsAt = it.positionInParent().y.toInt() }.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     HorizontalDivider(color = tc.edge)
@@ -158,7 +169,8 @@ fun OpenCard(
         }
         val taps: @Composable (Modifier) -> Unit = { place ->
             Column(
-                place.verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (short) 0.dp else 4.dp),
+                // They stand on the card's lower edge: when there is more or less room for them (a line came or went above) they are somewhere else.
+                place.onSizeChanged { host.tookPlace(d.id) }.verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (short) 0.dp else 4.dp),
                 verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 8.dp),
             ) {
                 when {
@@ -210,9 +222,9 @@ private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, b
         val all = if (perPr(d) && !d.legacy) DecisionModel.mergeAllLabel(d, known) else null
         val goes = DecisionModel.goes(d, known)
         when {
-            all != null -> add(Answer(all, pick = true, why = "In this order, after you confirm.") { host.mergeAllTapped(d, goes) })
+            all != null -> add(Answer(all + FaceModel.oneBase(goes), pick = true, why = FaceModel.mergeWhy(goes), whole = true) { host.mergeAllTapped(d, goes) })
             goes.size == 1 -> goes.first().let { p ->
-                add(Answer("Merge" + if (d.prs.size > 1) " #${p.number}" else "" + if (p.base.isBlank()) "" else " into ${p.base}", pick = true, why = FaceModel.checks(p)) { host.answer(d, d.prs.indexOf(p)) })
+                add(Answer("Merge" + (if (d.prs.size > 1) " #${p.number}" else "") + FaceModel.oneBase(goes), pick = true, why = FaceModel.checks(p)) { host.answer(d, d.prs.indexOf(p)) })
             }
             // None goes in: what each waits for is on its line above. What its session can do about it is the answer then.
             d.prs.size == 1 -> {
@@ -231,7 +243,7 @@ private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, b
     }
     if (blocked != null) {
         val opts = DecisionModel.blockedOptions(blocked)
-        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(o.why) else "", said = if (o.pick) "The tower's pick" else null) { host.answerSet(blocked, o.label) }) }
+        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(o.why) else "", said = if (o.pick) "The tower's pick" else null) { host.answerSet(d, blocked, o.label) }) }
         else add(Answer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", pick = true) { onQuestion(blocked.id) })
         d.sessions.firstOrNull { it.address == blocked.session }?.let { s -> add(Answer(DecisionModel.showLabel(d, s)) { host.show(s) }) }
     } else when (DecisionModel.fallback(d)) {
@@ -256,7 +268,7 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
         Column(Modifier.weight(1f)) {
             // A long answer is whole in smaller letters: what is tapped is always read in full.
             Text(a.label, style = if (a.label.length > 60) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, color = fg, fontWeight = FontWeight.SemiBold)
-            if (a.why.isNotBlank()) Text(a.why, style = MaterialTheme.typography.bodySmall, color = if (a.pick) tc.onDecision else tc.muted, maxLines = if (short) 1 else 2, overflow = TextOverflow.Ellipsis)
+            if (a.why.isNotBlank()) Text(a.why, style = MaterialTheme.typography.bodySmall, color = if (a.pick) tc.onDecision else tc.muted, maxLines = if (a.whole) Int.MAX_VALUE else if (short) 1 else 2, overflow = TextOverflow.Ellipsis)
         }
         if (a.busy) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp, color = fg)
     }
@@ -283,7 +295,7 @@ private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, o
         val p = d.prs.first()
         val f = remember(p) { FaceModel.pr(p) }
         Text(FaceModel.prLine(p), style = MaterialTheme.typography.labelLarge, color = tc.muted)
-        if (f.summary.isNotEmpty()) Text(f.summary, style = MaterialTheme.typography.bodyMedium, color = tc.text, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { onCut(it.hasVisualOverflow) })
+        if (f.summary.isNotEmpty()) Text(f.summary, style = MaterialTheme.typography.bodyMedium, color = tc.text, onTextLayout = { onCut(it.hasVisualOverflow) })
         Minds(p)
     } else d.prs.forEachIndexed { i, p ->
         val out = DecisionModel.leftOut(d, i, known)
@@ -321,7 +333,8 @@ private fun Minds(p: DecisionPr) {
         Icon(Icons.Filled.Warning, null, Modifier.size(16.dp), tint = tc.failed)
         Text(FaceModel.breaks(breaks.size), style = MaterialTheme.typography.bodySmall, color = tc.failed, fontWeight = FontWeight.Medium)
     }
-    else PrModel.scoreShort(p.score)?.takeIf { it.second }?.let { (line, _) -> Text(line, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    // Also under a break, unless the break is all that the review is needed for.
+    if (scoreShown(p.score, p.impact)) PrModel.scoreShort(p.score)?.takeIf { it.second }?.let { (line, _) -> Text(line, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 }
 
 /** Everything the face leaves out, in sentences: what was cut there, who asks, why it is the user's, the risk, then the message or command whole. */
@@ -344,7 +357,7 @@ private fun CardDetails(d: Decision, face: FaceModel.Face, headCut: Boolean, abo
     if (d.summary.isNotBlank()) DecisionModel.unshown(d)?.let { full ->
         Small(if (DecisionModel.verbatim(d) && !whole) "The command" else if (whole) "What changes" else "The full message")
         DetailBox(d.id, full, true, prose = !DecisionModel.verbatim(d))
-    } else if (aboutCut || whole) (d.full.takeIf { it.isNotBlank() } ?: DecisionModel.detail(d))?.let { full ->
+    } else (FaceModel.more(d, face) ?: (d.full.takeIf { it.isNotBlank() } ?: DecisionModel.detail(d)).takeIf { aboutCut || whole })?.let { full ->
         Small(if (face.code) "The command" else "The full message")
         DetailBox(d.id, full, true, prose = !DecisionModel.verbatim(d))
     }

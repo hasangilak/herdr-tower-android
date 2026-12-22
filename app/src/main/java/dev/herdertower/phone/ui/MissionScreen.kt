@@ -156,7 +156,9 @@ fun MissionScreen(
         own = open
         ownHeld = held
     }
-    val listed = (own ?: queue.filter { it.space == name }).filter { it.live && !it.held }
+    // (Without one whose answer waits for its Undo on the queue: it isn't to be answered a second time here.)
+    val heldAnswers by session.heldAnswers.collectAsStateWithLifecycle()
+    val listed = (own ?: queue.filter { it.space == name }).filter { d -> d.live && !d.held && heldAnswers.none { it.decision.id == d.id } }
     var order by remember(name) { mutableStateOf(emptyList<String>()) }
     val decisions = DecisionModel.steady(listed, order)
     val ids = decisions.map { it.id }
