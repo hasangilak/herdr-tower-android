@@ -1826,7 +1826,8 @@ class TowerSessionTest {
         tower(stays = false)
         val s = session(voice = false)
         s.setForeground(true)
-        until(what = "the queue") { s.decisions.value.size == 1 }
+        // Each stream here ends at once, and a read that a busy machine didn't finish by then waits for the next one: 1, 2, then 5 s later.
+        until(15_000, "the queue") { s.decisions.value.size == 1 }
         ready = false
         delay(300) // a read that was on its way already
         val read = System.currentTimeMillis()

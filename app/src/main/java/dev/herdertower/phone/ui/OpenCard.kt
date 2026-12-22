@@ -59,6 +59,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -254,18 +255,25 @@ private fun FaceOf(
                     }
                 }
                 Box {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val more = moreWords(d, host, onQuestion)
-                        if (more != null && d.open) TextButton(onClick = more.second, modifier = Modifier.heightIn(min = 48.dp)) { Text(more.first, color = tc.text, fontWeight = FontWeight.Medium) }
-                        Spacer(Modifier.weight(1f))
+                    // Side by side, or under each other where large letters leave no room: a word is never broken in two.
+                    var wrapped by remember(d.id) { mutableStateOf(false) }
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        val more = moreWords(if (d.sending) d.copy(state = "open") else d, host, onQuestion)
+                        // It stays while the answer is sent: without it the row could be a line less high, and the answers would move.
+                        if (more != null && (d.open || d.sending)) TextButton(onClick = more.second, enabled = d.open, modifier = Modifier.heightIn(min = 48.dp).alpha(if (d.open) 1f else 0.35f)) { Text(more.first, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 1) }
+                        else Spacer(Modifier.width(1.dp))
                         TextButton(onClick = {
                             if (onMore != null) showLate() else {
                                 late = 0
                                 open = !open
                             }
-                        }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            // Words that came late wait here: the row stays as high as it is, and nothing above it moves.
-                            Text(if (onMore != null) (if (big) "New ▾" else "New details ▾") else if (open) "Less ▴" else "Details ▾", color = if (onMore != null) tc.text else tc.muted, fontWeight = if (onMore != null) FontWeight.SemiBold else null)
+                        }, modifier = Modifier.heightIn(min = 48.dp).onPlaced { wrapped = it.positionInParent().y > 0f }) {
+                            // Words that came late wait here. As wide as its widest word whatever it says: whether the row wraps stays, and nothing above it moves.
+                            val strong = FontWeight.SemiBold
+                            Box(contentAlignment = if (wrapped) Alignment.CenterStart else Alignment.CenterEnd) {
+                                Text(if (big) "Details ▾" else "New details ▾", Modifier.alpha(0f).clearAndSetSemantics {}, fontWeight = strong, maxLines = 1)
+                                Text(if (onMore != null) (if (big) "New ▾" else "New details ▾") else if (open) "Less ▴" else "Details ▾", color = if (onMore != null) tc.text else tc.muted, fontWeight = if (onMore != null) strong else null, maxLines = 1)
+                            }
                         }
                     }
                     if (notSent != null && under) NotSentWords(notSent, Modifier.matchParentSize())
