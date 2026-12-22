@@ -171,6 +171,10 @@ fun OpenQueue(
                         // On its side with large letters there is room for that line or for the question, not for both:
                         // the next card's answers wait until Undo is gone, and what went in is not said again.
                         val tiny = view < 200.dp && LocalDensity.current.fontScale > 1.3f
+                        if (tiny && done?.over != null) {
+                            val snack = LocalSnack.current
+                            LaunchedEffect(done) { snack(AnswerLineModel.done(done, DecisionModel.went(done, decisions))) }
+                        }
                         if (!tight || last == null) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f))
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {

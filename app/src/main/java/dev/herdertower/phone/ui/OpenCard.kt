@@ -113,7 +113,7 @@ fun OpenCard(
     val offered = d.options.map { it.label } to blocked?.id
     // Nor in the moment an old card's answers can be tapped again, with what it asks now.
     val current = LocalCurrent.current
-    LaunchedEffect(offered, room, current, d.title, d.again?.atMs) { host.tookPlace(d.id) }
+    LaunchedEffect(offered, room, current, answers, d.title, d.again?.atMs) { host.tookPlace(d.id) }
     val warning = FaceModel.warning(d, LocalImpact.current)
     var warned by remember(d.id, warning == null) { mutableIntStateOf(0) }
     var open by rememberSaveable(d.id) { mutableStateOf(false) }
