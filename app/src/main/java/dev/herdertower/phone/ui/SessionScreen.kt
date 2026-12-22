@@ -70,7 +70,16 @@ fun SessionScreen(session: TowerSession, address: String, onBack: () -> Unit, on
             status = stateAgent?.status?.takeIf { it.isNotBlank() } ?: ms.status.ifBlank { agent?.status.orEmpty() },
         )
     }
-    val mine = decisions.filter { d -> d.live && d.sessions.any { it.address == address } }
+    // In the order they came up here: a new one goes under those shown, never between the thumb and an answer.
+    var order by remember(address) { mutableStateOf(emptyList<String>()) }
+    // (Without one whose answer waits for its Undo on the queue: it isn't to be answered a second time here.)
+    val held by session.heldAnswers.collectAsStateWithLifecycle()
+    val mine = DecisionModel.steady(decisions.filter { d -> d.live && d.sessions.any { it.address == address } && held.none { it.decision.id == d.id } }, order)
+    val ids = mine.map { it.id }
+    LaunchedEffect(ids) {
+        if (order.any { it !in ids }) host.tookPlace(null)
+        order = ids
+    }
     val said = SessionModel.said(s, history, jobs).ifBlank { agent?.doing.orEmpty() }
     val now = rememberNow(mine.isNotEmpty())
 
@@ -96,7 +105,7 @@ fun SessionScreen(session: TowerSession, address: String, onBack: () -> Unit, on
         TopBar(listOfNotNull(mission?.name, s.label).joinToString(" › "), SessionModel.line(s).ifBlank { address }, onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             mine.forEach { d ->
-                if (d.open) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false) else DecisionDone(d)
+                if (d.yours) DecisionCard(d, now, host, onQuestion, onSession, showSpace = false) else DecisionDone(d)
             }
             // A tower from before question sets: a blocked session is answered here, with a yes or a no.
             if (!questionsOn && s.status == "blocked" && mine.isEmpty()) LegacyApproval(session, address)
@@ -148,6 +157,7 @@ private fun LegacyApproval(session: TowerSession, address: String) {
     var busy by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf<String?>(null) }
     fun answer(approve: Boolean) {
+        if (!session.current()) return snack(DecisionModel.OLD)
         busy = true
         scope.launch {
             session.act { it.answer(address, approve, note) }

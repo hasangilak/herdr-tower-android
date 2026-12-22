@@ -132,8 +132,11 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     var stepSaved by rememberSaveable(id) { mutableStateOf(0) }
     // Kept within the set: it can change (fewer questions) while it's open.
     val step = QuestionModel.clampStep(q, stepSaved)
+    // "Submit" comes in where "Next" was: a quick tap meant for that one doesn't send answers nobody has read.
+    var turnedAt by remember(id) { mutableStateOf(0L) }
     fun go(to: Int) {
         stepSaved = QuestionModel.clampStep(q, to)
+        turnedAt = android.os.SystemClock.uptimeMillis()
     }
     val reviewing = steps > 1 && step >= q.tabs.size
     val answers = QuestionModel.answers(q, effective)
@@ -141,8 +144,10 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     var heard by remember(id) { mutableStateOf<Pair<Int, String>?>(null) }
 
     fun submit() {
+        if (android.os.SystemClock.uptimeMillis() - turnedAt < DecisionModel.TOOK_PLACE_MS) return
         val a = answers ?: return
         scope.launch {
+            if (!session.current()) return@launch snack(DecisionModel.OLD)
             session.answerQuestion(q.id, a).onFailure { snack("Couldn't answer: ${TowerSession.describe(it)}") }
         }
     }
@@ -196,6 +201,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
                 scope.launch { session.dismissQuestion(q.id).onSuccess { onClose() }.onFailure { snack(TowerSession.describe(it)) } }
             }, Modifier.align(Alignment.CenterEnd)) { Text("Dismiss", color = tc.muted) }
         }
+        LinkLine(LocalLinkSays.current)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

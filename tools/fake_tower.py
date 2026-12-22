@@ -436,6 +436,11 @@ def prs_route(h, method, seg, dev, b):
         p.update(state="merged", merged_by=f"phone:{dev['id']}", closed_ms=now(), waiting=False)
         print(f"PR {key} merged from {dev['name']} (override={bool(d.get('override'))})", flush=True)
         pr_changed(key, "closed")
+        # A merge card goes a moment after the last of its PRs is merged, as with the tower.
+        for card in [c for c in DECISIONS.values() if c["kind"] == "merge" and c.get("prs")]:
+            refs = [PRS.get(f"{r['repo']}#{r['number']}") for r in card["prs"]]
+            if p in refs and all(r and r["state"] == "merged" for r in refs):
+                threading.Timer(1.5, d_close, (card, "answered", "merged")).start()
         add_history({"at": now(), "kind": "watch", "session": p["session"], "name": p["name"],
                      "text": f"{p['session']} ({p['name']}): the user merged PR #{p['number']} into {p['base']} ({p['repo']}) from the phone."})
         return h.send(200, {"merged": True, "pr": pr_view(p)})
@@ -489,6 +494,14 @@ def speech(text, fallback_hz):
 # Throttling, to reproduce a slow tower or Wi-Fi: FAKE_LATE_MS makes every other sentence arrive that long
 # after the previous one has finished playing (the tower still synthesizing); FAKE_AUDIO_DELAY_MS delays
 # serving each clip.
+# Long questions full of a plan's codes, all invented: a library that lends garden tools.
+FILL_TITLES = [
+    "Should overdue reminders also go to people who borrowed only once?",
+    "Your q4 answer (one reminder per tool) breaks the q9 limit (h12): 31 letters a week against 20. Send one letter per person instead, or raise the limit?",
+    "PR 3 (#57) on its last build (h21): the shelf map now opens in one step instead of three. Take it as done?",
+    "Two choices are left for the tool shelf: L2-05 as its own page hidden behind a switch, or a line on the front page; and the label printer for every branch, or only for the main one?",
+    "Print the new shelf labels now?",
+]
 LATE_MS = int(os.environ.get("FAKE_LATE_MS", "0"))
 AUDIO_DELAY_MS = int(os.environ.get("FAKE_AUDIO_DELAY_MS", "0"))
 
@@ -1042,6 +1055,7 @@ TELL = ["decisions"]
 VOICE = ["replies"]
 ACTS = {}            # id -> act: what the tower opened for a command, with what it assumed
 ACT_LINE = {}        # act id -> its chat message's history index
+ANSWERS = {}         # how answers go: "wait_ms" before each, "refuse" with these words
 DECISIONS = {}       # id -> decision as kept (the queue is made from these and the escalated question sets)
 MISSIONS = []
 QUIET_NAMES = ["B2C support", "eyz-mediaroom-serverless", "b2c", "b2c-tickets", "B2B ticketing", "eyzflow", "uiux"]
@@ -1999,6 +2013,10 @@ def quiet_route(h, method, seg, q, b):
             h.send(200, {"dismissed": did, "state": "dismissed"})
             return True
         if seg[2:] == ["answer"] and method == "POST":
+            time.sleep(ANSWERS.get("wait_ms", 0) / 1000)
+            if ANSWERS.get("refuse"):
+                h.err(409, "changed", ANSWERS["refuse"])
+                return True
             if qs:  # the question set's own answer, typed into the session
                 view = d_of_question(qs)
                 if "answers" in body:
@@ -2266,9 +2284,34 @@ class H(BaseHTTPRequestHandler):
             DECISIONS[did] = {"id": did, "key": d.get("key", did), "kind": d.get("kind", "raised"), "space": d.get("space", "sandbox"), "sessions": d.get("sessions", []),
                               "title": d.get("title", "A decision"), "why": d.get("why", ""), "detail": d.get("detail", ""),
                               "options": [{"label": o.get("label", ""), "why": o.get("why", ""), "pick": bool(o.get("pick"))} for o in d.get("options", [])],
-                              "prs": d.get("prs", []), "question_id": None, "first_ms": now(), "last_ms": now(), "count": 1, "state": "open"}
+                              "prs": d.get("prs", []), "question_id": None, "first_ms": now() - int(d.get("ago_min", 0)) * MIN, "last_ms": now(), "count": 1, "state": "open"}
+            # What a newer tower tells beside the title: its words for a command, the whole question, risk.
+            DECISIONS[did].update({k: d[k] for k in ("summary", "full", "title_full", "scores", "again", "back", "hold") if k in d})
             d_changed()
             return self.send(200, {"decision": d_view(DECISIONS[did])})
+        if (method, seg) == ("POST", ["fake", "queue"]) and QUIET[0]:
+            # An empty queue, or a very full one: {"clear": true}, {"fill": 40}; {"age": "d-pick", "min": 90} makes a card weigh more, so the order changes.
+            d = json.loads(self.body() or b"{}")
+            if d.get("clear"):
+                DECISIONS.clear()
+            for i in range(int(d.get("fill", 0))):
+                k = f"d-fill{i}"
+                DECISIONS[k] = {"id": k, "key": k, "kind": "question", "space": ["sandbox", "tool-library", "shelf-map"][i % 3], "sessions": ["s1"], "why": "waiting",
+                                "title": FILL_TITLES[i % len(FILL_TITLES)], "detail": "", "options": [{"label": "Go ahead", "why": "", "pick": True}, {"label": "Not yet", "why": "", "pick": False}],
+                                "prs": [], "question_id": None, "first_ms": now() - (i + 1) * MIN, "last_ms": now(), "count": 1, "state": "open"}
+            # {"chat": 400}: a conversation of months, to scroll through.
+            if d.get("chat"):
+                n, first = int(d["chat"]), HISTORY[0]["at"]
+                HISTORY[:0] = [{"at": first - (n - i) * 3 * MIN, "kind": "request" if i % 2 == 0 else "answer",
+                                "text": f"[voice] how far is shelf {i // 2}?" if i % 2 == 0 else f"Shelf {i // 2} is **sorted**:\n- {i % 9 + 2} tools labelled\n- the map shows `row {i % 14}`\n\nNothing needs you there."} for i in range(n)]
+            # {"answers": {"wait_ms": 3000, "refuse": "the dialog moved on"}}: how the next answers go; {"answers": {}} as usual again.
+            if "answers" in d:
+                ANSWERS.clear()
+                ANSWERS.update(d["answers"] or {})
+            if d.get("age") in DECISIONS:
+                DECISIONS[d["age"]]["first_ms"] = now() - int(d.get("min", 60)) * MIN
+            d_changed()
+            return self.send(200, {"count": d_count()})
         if (method, seg) == ("POST", ["pair"]):
             b = json.loads(self.body() or b"{}")
             iid = b.get("install_id")

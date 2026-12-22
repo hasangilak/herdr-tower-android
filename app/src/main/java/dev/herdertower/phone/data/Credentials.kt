@@ -140,6 +140,11 @@ class Settings(context: Context) {
         get() = prefs.getString("theme", "system") ?: "system"
         set(v) = prefs.edit { putString("theme", v) }
 
+    /** The new open card and queue (the design shared with the Mac); off: the screens as they were before. */
+    var newLayout: Boolean
+        get() = prefs.getBoolean("new_layout", true)
+        set(v) = prefs.edit { putBoolean("new_layout", v) }
+
     /** What the user calls this tower (the API has no Mac name); empty: not set. */
     var towerName: String
         get() = prefs.getString("tower_name", "") ?: ""

@@ -33,4 +33,20 @@ class LinkModelTest {
         assertEquals(true, here.scan)
         assertEquals(false, LinkModel.connectionNotice(Link.Retrying(10, "The tower closed the connection.", 1))!!.scan)
     }
+
+    @Test fun anOldQueueIsOneLineWithTheTimeItWasRead() {
+        val at = { _: Long -> "02:10" }
+        val off = dev.herdertower.phone.data.RouteWords.NO_NETWORK
+        assertEquals("nothing to pair", false, LinkModel.connectionNotice(Link.Retrying(5, off, 2))!!.scan)
+        fun line(l: Link, readAt: Long = 5) = LinkModel.line(l, readAt, current = false, clock = at)
+        assertNull("all is well", LinkModel.line(Link.Live(false), 5, current = true, clock = at))
+        // The first try, back from the pocket, given up: what shows is old in all of them.
+        listOf(Link.Connecting(0), Link.Connecting(1, "No answer."), Link.Idle, Link.Live(false, resuming = true), Link.Retrying(5, "No answer.", 2)).forEach {
+            assertEquals("$it", "Not connected. As of 02:10", line(it))
+        }
+        assertEquals("This phone has no network. As of 02:10", line(Link.Retrying(5, off, 2)))
+        assertEquals("never read", "Not connected.", line(Link.Retrying(5, "No answer.", 2), readAt = 0))
+        assertEquals("connected, and the queue still not read", "Waiting for the tower. As of 02:10", line(Link.Live(false)))
+        assertEquals("This phone has to be paired again. As of 02:10", line(Link.Revoked("gone")))
+    }
 }

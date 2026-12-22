@@ -137,6 +137,8 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals(null to "Nothing needs you · 2 working", DecisionModel.status(0, 2, reach = true))
         assertEquals(null to "Nothing needs you", DecisionModel.status(0, 0, reach = true))
         assertEquals("2 need you" to "Mac out of reach", DecisionModel.status(2, 0, reach = false))
+        assertEquals("an old empty queue says nothing about now", null to "Can't tell right now · Mac out of reach", DecisionModel.status(0, 0, reach = false))
+        assertEquals("connected, and not read yet", null to "Can't tell right now", DecisionModel.status(0, 0, reach = true, current = false))
     }
 
     @Test fun oneCardIsOpenTheFirstUnlessAnotherWasPicked() {
@@ -147,6 +149,41 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals("a" to "Next", DecisionModel.focus(open, "gone").let { it.first?.id to it.second })
         assertEquals("a" to "Next", DecisionModel.focus(open, "a").let { it.first?.id to it.second })
         assertNull(DecisionModel.focus(emptyList(), "a").first)
+    }
+
+    @Test fun theOpenCardStaysWhileTheTowerSortsItsQueueAgain() {
+        fun open(vararg ids: String) = ids.map { Decision(id = it) }
+        fun focus(list: List<Decision>, picked: String?, showing: String?) = DecisionModel.focus(list, picked, showing).let { it.first?.id to it.second }
+        // "a" is being read; "b" moves ahead of it, and a new one comes in first.
+        assertEquals("a" to "Next", focus(open("b", "a"), null, "a"))
+        assertEquals("a" to "Next", focus(open("new", "b", "a"), null, "a"))
+        // One tapped in the list wins over it, and says so when it isn't the first.
+        assertEquals("b" to "Picked", focus(open("new", "b", "a"), "b", "a"))
+        // Answered: the head of the queue.
+        assertEquals("new" to "Next", focus(open("new", "b"), null, "a"))
+        assertEquals("new" to "Next", focus(open("new", "b"), "a", "a"))
+        // Its answer being sent, it is still the open one.
+        assertEquals("a" to "Next", focus(open("b") + Decision(id = "a", state = dev.herdertower.phone.api.DecisionsApi.SENDING), null, "a"))
+    }
+
+    @Test fun aSpacesCardsKeepTheirPlaces() {
+        fun ids(list: List<Decision>) = list.map { it.id }
+        val sorted = listOf("new", "b", "a").map { Decision(id = it) }
+        assertEquals("as the tower sorts them at first", listOf("new", "b", "a"), ids(DecisionModel.steady(sorted, emptyList())))
+        assertEquals(listOf("a", "b", "new"), ids(DecisionModel.steady(sorted, listOf("a", "b"))))
+        assertEquals("one answered leaves the others where they are", listOf("b", "new"), ids(DecisionModel.steady(sorted.filter { it.id != "a" }, listOf("a", "b"))))
+    }
+
+    @Test fun whatBecameOfTheLastAnswer() {
+        val d = Decision(id = "a", title = "Allow one read?")
+        val a = dev.herdertower.phone.data.TowerSession.AnsweredHere(d, "Allow\n once ", 1)
+        fun line(list: List<Decision>) = DecisionModel.went(a, list).let { DecisionModel.wentLine(a, it) }
+        assertEquals("Answered: Allow once", line(listOf(Decision(id = "b"))))
+        assertEquals("Answered: Allow once", line(listOf(d.copy(state = "answered"))))
+        assertEquals("On its way: Allow once", line(listOf(d.copy(state = "answering"))))
+        // The tower couldn't type it into the session: open again.
+        assertEquals("Didn't go in: Allow once", line(listOf(d.copy(error = "the dialog moved on"))))
+        assertEquals("Answered", DecisionModel.wentLine(a.copy(answer = ""), DecisionModel.Went.In))
     }
 
     @Test fun aCardsLines() {
@@ -396,6 +433,11 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals("sandbox › tower", RecordModel.where(rows[0]))
         assertEquals("Where to start? → the small fix", rows[1].text)
         assertEquals("shot1.png", rows[2].shot)
+        // A decision's answer stands on a line of its own; an arrow in the question stays.
+        fun said(t: String) = RecordModel.rows(listOf(HistoryEntry(kind = "decision", at = 5, text = t))) { null }.single().text
+        assertEquals("Which colour?\n→ Green", said("Which colour? -> Green"))
+        assertEquals("Move a -> b?\n→ Yes", said("Move a -> b? -> Yes"))
+        assertEquals("Which colour?", said("Which colour?"))
         assertEquals("The Ingest walk on dev", rows[2].text)
         // Who wrote whom: the names the tower gives, else the session's name from its address.
         assertEquals("sandbox › mediaroom → eyzflow", RecordModel.where(rows[3]))
@@ -515,6 +557,14 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertTrue(DecisionModel.leftOut(d, 0, known))
         assertEquals("#841 isn't in this merge: being fixed by eyzflow: resolving its conflicts with dev", DecisionModel.leftOutLabel(d, 0, known))
         assertEquals("#843 isn't in this merge: its review still runs", DecisionModel.leftOutLabel(d, 1, known))
+        // Merged a moment ago, the other one still waiting: said so, not "Merge #841" greyed out.
+        val done = known.mapValues { (_, pr) -> if (pr.number == 841L) pr.copy(state = "merged") else pr }
+        assertEquals("Merged #841 into dev", DecisionModel.leftOutLabel(d, 0, done))
+        assertTrue(DecisionModel.leftOut(d, 0, done))
+        // Held back by the tower's gate before its words are on the card: why, never a grey "Merge" that says its checks pass.
+        fun held(why: String) = d.copy(prs = d.prs.map { it.copy(merge = PrGate(can = false, blocked = why)) })
+        assertEquals("#841 isn't in this merge: it has conflicts with dev", DecisionModel.leftOutLabel(held("It has conflicts with dev: they need resolving first."), 0))
+        assertEquals("#841 isn't in this merge: its checks fail", DecisionModel.leftOutLabel(held("Its checks fail."), 0))
         assertNull(DecisionModel.mergeAllLabel(d, known))
         // A tower without the queue makes no merge of them either.
         assertEquals(emptyList<Decision>(), dev.herdertower.phone.api.DecisionsApi.fromLegacy(emptyList(), listOf(fixing, reviewing, fixing.copy(key = "o/app#844", number = 844, draft = true, fix = null)), { "s" }, 0))
@@ -683,5 +733,35 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals("Needs review: a database migration; infrastructure; and 1 more" to true, PrModel.scoreShort(s))
         assertNull(PrModel.scoreShort(null))
         assertEquals("feature/\u200Bthird-\u200Bchoice", PrModel.breakable("feature/third-choice"))
+    }
+
+    /** Why a PR isn't in its merge, from what the phone knows, when the tower's own label doesn't say it. */
+    @Test fun aGreyMergeAlwaysSaysWhy() {
+        fun card(gate: dev.herdertower.phone.api.PrGate?, label: String = "Merge PR #841 into dev", why: String = "checks passing") = Decision(
+            id = "d1", kind = "merge", options = listOf(DecisionOption(label, why = why)),
+            prs = listOf(DecisionPr("o/app", 841, "dev", prKey = "o/app#841", merge = gate)),
+        )
+        val ok = dev.herdertower.phone.api.PrGate(can = true)
+        fun pr(state: String, draft: Boolean = false) = mapOf("o/app#841" to dev.herdertower.phone.api.Pr(key = "o/app#841", repo = "o/app", number = 841, base = "dev", state = state, draft = draft))
+        // Closed comes first, as in the tower's own gate.
+        assertEquals("#841 isn't in this merge: it's closed", DecisionModel.leftOutLabel(card(ok), 0, pr("closed", draft = true)))
+        assertEquals("#841 isn't in this merge: its checks fail", DecisionModel.leftOutLabel(card(dev.herdertower.phone.api.PrGate(can = true, needsOverride = "Its checks fail.")), 0))
+        assertEquals("#841 isn't in this merge: GitHub hasn't said where it stands yet", DecisionModel.leftOutLabel(card(dev.herdertower.phone.api.PrGate(blocked = "GitHub hasn't said where it stands yet.")), 0))
+        // The tower's own reason keeps its line; one that says the opposite by now goes.
+        val told = card(ok, "#841 isn't in this merge: its checks fail", "2 checks failing: end-to-end (chrome), end-to-end (firefox)")
+        assertEquals("2 checks failing: end-to-end (chrome), end-to-end (firefox)", DecisionModel.shown(told, 0, emptyMap()).why)
+        assertEquals("", DecisionModel.shown(told, 0, pr("merged")).why)
+        assertEquals("", DecisionModel.shown(card(ok), 0, pr("closed")).why)
+        assertEquals("checks passing", DecisionModel.shown(card(ok), 0, pr("open")).why)
+    }
+
+    /** A closed PR can be opened again; a merged one never is, and an older copy never wins. */
+    @Test fun aPrOpenedAgainIsOpen() {
+        val newer = dev.herdertower.phone.api.PrsApi::newer
+        val closed = dev.herdertower.phone.api.Pr(key = "k", state = "closed", checkedMs = 10)
+        assertTrue(newer(closed, dev.herdertower.phone.api.Pr(key = "k", state = "open", checkedMs = 11)))
+        assertFalse(newer(closed, dev.herdertower.phone.api.Pr(key = "k", state = "open", checkedMs = 10)))
+        assertFalse(newer(closed.copy(state = "merged"), dev.herdertower.phone.api.Pr(key = "k", state = "open", checkedMs = 99)))
+        assertTrue(newer(dev.herdertower.phone.api.Pr(key = "k", state = "open", checkedMs = 10), closed.copy(checkedMs = 5)))
     }
 }

@@ -47,6 +47,29 @@ object LinkModel {
     }
 
     /**
+     * The same on one line at the top of every screen, whenever the queue
+     * isn't the tower's as it is now ([current]): "Not connected. As of
+     * 00:40", the time its cards were read ([readAt], 0: never). That holds
+     * on the first try too, and in the moment after coming back: an old card
+     * never stands there as if it were a new one. The rest
+     * ([connectionNotice]) is a tap away.
+     */
+    fun line(link: Link, readAt: Long, current: Boolean, clock: (Long) -> String = { dayClock(it) }): String? {
+        if (current || link is Link.Unpaired) return null
+        val what = when {
+            connectionNotice(link)?.action == NoticeAction.Repair -> "This phone has to be paired again."
+            offGrid(link) -> "This phone has no network."
+            // The stream is there, the queue isn't yet (a tower that is still starting).
+            (link as? Link.Live)?.resuming == false -> "Waiting for the tower."
+            else -> "Not connected."
+        }
+        return if (readAt > 0) "$what As of ${clock(readAt)}" else what
+    }
+
+    /** What a tap on the line says while nothing has failed yet. */
+    const val NOT_YET = "The phone is connecting. What you see is from the last time your queue was read. You can answer once it has been read again."
+
+    /**
      * The calm card while the phone has stopped trying: "The Mac is offline.
      * The phone stopped trying at 18:05, so it doesn't wake or drain the
      * battery; it tries again when you open the app, or tap Connect."
@@ -54,6 +77,14 @@ object LinkModel {
     fun offlineWords(link: Link.Offline, clock: (Long) -> String = { dayClock(it) }): String =
         "The Mac is offline. The phone stopped trying" + (if (link.sinceMs > 0) " (no answer since ${clock(link.sinceMs)})" else "") +
             ", so it doesn't wake or drain the battery; it tries again when you open the app, or tap Connect."
+
+    /** The phone itself is off every network: nothing about the Mac. */
+    fun offGrid(link: Link): Boolean = when (link) {
+        is Link.Retrying -> link.reason
+        is Link.Connecting -> link.failing
+        is Link.Offline -> link.reason
+        else -> null
+    } == dev.herdertower.phone.data.RouteWords.NO_NETWORK
 
     private fun otherNetwork(reason: String) = reason.startsWith(dev.herdertower.phone.data.RouteWords.OTHER_NETWORK)
 }

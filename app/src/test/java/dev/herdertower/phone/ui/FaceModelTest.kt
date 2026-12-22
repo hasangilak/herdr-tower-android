@@ -1,0 +1,165 @@
+package dev.herdertower.phone.ui
+
+import dev.herdertower.phone.api.Decision
+import dev.herdertower.phone.api.DecisionOption
+import dev.herdertower.phone.api.DecisionPr
+import dev.herdertower.phone.api.DecisionSession
+import dev.herdertower.phone.api.Scores
+import dev.herdertower.phone.data.TowerSession
+import dev.herdertower.phone.api.Pr
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FaceModelTest {
+    @Test fun aPrIsSaidByWhatItDoes() {
+        val p = DecisionPr(repo = "o/shop", number = 318, base = "dev", title = "feat(checkout): a third delivery choice", body = "x", summary = "Shoppers can pick Express delivery. Two columns are added; nothing else changes.")
+        assertEquals(FaceModel.Face("Shoppers can pick Express delivery", "Two columns are added; nothing else changes."), FaceModel.pr(p))
+        assertEquals("#318 into dev", FaceModel.prLine(p))
+        // Nobody described it: its title, without its ticket's code and its commit prefix.
+        assertEquals("A third delivery choice", FaceModel.pr(p.copy(body = "", summary = "")).head)
+    }
+
+    @Test fun aTitleLosesItsCodesNotItsWords() {
+        assertEquals("Add the help pages", FaceModel.plainTitle("ABC-911 feat(help-pages): add the help pages"))
+        assertEquals("Add the help pages", FaceModel.plainTitle("feat!: ABC-911 add the help pages"))
+        assertEquals("Add the help pages", FaceModel.plainTitle("[ABC-911] add the help pages"))
+        assertEquals("Release notes for spring", FaceModel.plainTitle("Release notes for spring"))
+        assertEquals("Support: count open gaps", FaceModel.plainTitle("Support: count open gaps"))
+        // Nothing but a code: better than nothing.
+        assertEquals("ABC-911", FaceModel.plainTitle("ABC-911"))
+    }
+
+    @Test fun theFirstSentenceEndsWhereANewOneBegins() {
+        assertEquals("Version 2.5 is out" to "It is faster.", FaceModel.firstSentence("Version 2.5 is out. It is faster."))
+        assertEquals("One sentence, e.g. this one" to "", FaceModel.firstSentence("One sentence, e.g. this one."))
+        assertEquals("Does it work?" to "Yes.", FaceModel.firstSentence("Does it work? Yes."))
+    }
+
+    @Test fun severalPrsAreCounted() {
+        val d = Decision(kind = "merge", title = "Merge PR #1 into dev, then PR #2 into dev (o/app)", prs = listOf(DecisionPr(number = 1), DecisionPr(number = 2)))
+        assertEquals("2 pull requests to merge", FaceModel.face(d).head)
+    }
+
+    @Test fun aCommandNobodyExplainsIsShownItself() {
+        val d = Decision(kind = "permission", title = "Allow a command", full = "rm -rf build/cache")
+        assertEquals(FaceModel.Face("Allow a command", "rm -rf build/cache", code = true), FaceModel.face(d))
+        val told = d.copy(summary = "It deletes the build's cache.")
+        assertEquals("It deletes the build's cache.", FaceModel.face(told).summary)
+        assertFalse(FaceModel.face(told).code)
+    }
+
+    @Test fun theLineIsPlaceAndTime() {
+        val d = Decision(space = "library", firstMs = 0, waiting = 0)
+        assertEquals("library", FaceModel.line(d, 1_000_000))
+        assertEquals("library · 12 min", FaceModel.line(d.copy(firstMs = 1), 12 * 60_000 + 1))
+        assertEquals("12 min", FaceModel.line(d.copy(firstMs = 1), 12 * 60_000 + 1, withSpace = false))
+        assertFalse(FaceModel.line(d.copy(firstMs = 1), 60_001).contains("blocked"))
+    }
+
+    @Test fun whyAndRiskAreSentencesWithoutNumbers() {
+        val d = Decision(kind = "question", why = "a choice", scores = Scores(risk = "high", riskWhy = "it reads production data", confidence = 0.9, brainConfidence = 0.9, decided = "escalate", decidedWhy = "high risk always comes to you"))
+        assertEquals("It came to you because high risk always comes to you.", FaceModel.why(d))
+        assertEquals("High risk: it reads production data.", FaceModel.risk(d))
+        assertTrue(listOf(FaceModel.why(d), FaceModel.risk(d)).none { it!!.contains("0.9") })
+        // The name of its kind is no reason.
+        assertNull(FaceModel.why(d.copy(scores = null)))
+        assertEquals("Needs your taste.", FaceModel.why(d.copy(scores = null, why = "needs your taste")))
+    }
+
+    @Test fun whoAsksInAList() {
+        fun s(n: String) = DecisionSession(address = n, name = n)
+        assertNull(FaceModel.who(Decision()))
+        assertEquals("shop", FaceModel.who(Decision(sessions = listOf(s("shop")))))
+        assertEquals("shop, docs and api", FaceModel.who(Decision(sessions = listOf(s("shop"), s("docs"), s("api")))))
+    }
+
+    @Test fun theTitleSaysTheCount() {
+        assertEquals("Nothing needs you", FaceModel.title(0))
+        assertEquals("1 needs you", FaceModel.title(1))
+        assertEquals("12 need you", FaceModel.title(12))
+    }
+
+    @Test fun everyReasonIsKeptThePicksFirst() {
+        val d = Decision(kind = "choice", options = listOf(DecisionOption("A"), DecisionOption("B", pick = true, why = "it reads at small sizes"), DecisionOption("C", why = "it is cheaper")))
+        assertEquals(listOf("B" to "it reads at small sizes", "C" to "it is cheaper"), FaceModel.reasons(d))
+    }
+
+    @Test fun aReplyIsOneLineOfPlainWords() {
+        assertEquals("Three things wait for you.", FaceModel.replyLine("**Three things wait for you.**\n\n- one\n- two"))
+        assertEquals("Yes. The shelf plan is ready.", FaceModel.replyLine("Yes.\nThe shelf plan is ready."))
+        assertEquals("the first of a list", FaceModel.replyLine("- the first of a list\n- the second"))
+        assertEquals("Sent a picture", FaceModel.replyLine("  "))
+    }
+
+    @Test fun theAnswerLineNeverSaysAnsweredTooEarly() {
+        val d = Decision(id = "d", kind = "choice", title = "Which colour?")
+        val h = TowerSession.HeldAnswer(d, "Green\n and blue", 0, fromMs = 1_000, forMs = 4_000)
+        assertEquals("Green and blue", AnswerLineModel.held(h))
+        assertEquals("Sending: Green and blue", AnswerLineModel.held(h.copy(going = true)))
+        assertEquals(1f, AnswerLineModel.left(h, 1_000), 0f)
+        assertEquals(.5f, AnswerLineModel.left(h, 3_000), 0f)
+        assertEquals(0f, AnswerLineModel.left(h, 9_000), 0f)
+        val a = TowerSession.AnsweredHere(d, "Green", 9)
+        assertEquals("Answered: Green", AnswerLineModel.done(a, DecisionModel.Went.In))
+        assertEquals("On its way: Green", AnswerLineModel.done(a, DecisionModel.Went.OnItsWay))
+        assertEquals("Not sent. It was dismissed already.", AnswerLineModel.done(a.copy(over = "It was dismissed already."), DecisionModel.Went.In))
+    }
+
+    @Test fun theQuestionAlwaysStaysAboveItsAnswers() {
+        // Room for everything: the answers' share of the screen.
+        assertEquals(504f, FaceModel.answersMost(card = 690f, room = 700f, asked = 90f, big = false), 0.1f)
+        // 22 Dec: at 200% letters with Undo above it, the card showed two answers and no question.
+        assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 140f, big = true), 0.1f)
+        // A question higher than the card scrolls; the first answer is there all the same.
+        assertEquals(76f, FaceModel.answersMost(card = 200f, room = 420f, asked = 400f, big = true), 0.1f)
+        assertEquals(56f, FaceModel.answersMost(card = 100f, room = 420f, asked = 400f, big = true), 0.1f)
+    }
+
+    @Test fun aHeldBackPrSaysWhyAndAWaitingRowSaysWhat() {
+        val p = DecisionPr(repo = "example/shop", number = 12, title = "feat(shop): sort the shelf by colour", base = "dev")
+        assertEquals("Not in this merge: it's a draft", FaceModel.heldBack(p, "#12 isn't in this merge: it's a draft", null))
+        assertEquals("Not in this merge: it has conflicts with dev", FaceModel.heldBack(p, "Merge #12 into dev", Pr(number = 12, mergeable = "conflicting")))
+        assertEquals("Merged into dev", FaceModel.heldBack(p, "Merge #12 into dev", Pr(number = 12, state = "merged")))
+        assertEquals("Not in this merge: it isn't ready", FaceModel.heldBack(p, "Merge #12 into dev", null))
+        val two = Decision(id = "m", kind = "merge", title = "Merge 2 PRs", prs = listOf(p, p.copy(number = 13, title = "fix: the label printer")))
+        assertEquals("Merge 2: Sort the shelf by colour", FaceModel.row(two))
+        assertEquals("Merge: Sort the shelf by colour", FaceModel.row(two.copy(prs = listOf(p))))
+        assertEquals("Which colour?", FaceModel.row(Decision(id = "q", kind = "question", title = "Which colour?")))
+    }
+
+    /** What the face leaves out is offered whole, also when nothing on it was cut by the screen. */
+    @Test fun whatTheFaceLeavesOutIsInDetails() {
+        val long = Decision(id = "d", kind = "raised", title = "The shelf map needs you", detail = "It opens on the wrong floor.\n\nIt has done so since Tuesday, and the labels are printed from it.")
+        val face = FaceModel.face(long)
+        assertEquals("It opens on the wrong floor.", face.summary)
+        assertEquals(long.detail, FaceModel.more(long, face))
+        val short = long.copy(detail = "It opens on the **wrong** floor.")
+        assertNull(FaceModel.more(short, FaceModel.face(short)))
+        val command = Decision(id = "d", kind = "permission", title = "Run a command", detail = "npm test\nnpm run lint")
+        assertNull(FaceModel.more(command, FaceModel.face(command)))
+    }
+
+    @Test fun aHighRiskIsOnTheFace() {
+        val d = Decision(id = "d", kind = "permission", title = "Run a command", scores = Scores(risk = "high", riskWhy = "it deletes rows in the live database"))
+        assertEquals("High risk: it deletes rows in the live database.", FaceModel.warning(d))
+        assertNull(FaceModel.warning(d.copy(scores = Scores(risk = "medium"))))
+        assertNull(FaceModel.warning(d.copy(scores = null)))
+    }
+
+    /** One button for several merges says where they go, and which of them breaks something. */
+    @Test fun aMergeOfSeveralNamesItsBranches() {
+        fun p(n: Long, base: String, breaks: Boolean = false) = DecisionPr("o/app", n, base, impact = if (breaks) dev.herdertower.phone.api.PrImpact(reports = listOf(dev.herdertower.phone.api.ImpactReport("breaks", "x"))) else null)
+        assertEquals(" into dev", FaceModel.oneBase(listOf(p(1, "dev"), p(2, "dev"))))
+        assertEquals("", FaceModel.oneBase(listOf(p(1, "dev"), p(2, "main"))))
+        assertEquals("the button has the branch, this line the PRs", "#1 and #2. In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"))))
+        // One PR that breaks something says it above its button, where it doesn't scroll away.
+        val one = Decision(kind = "merge", prs = listOf(p(3, "main", breaks = true)))
+        assertEquals("Breaks something other code uses", FaceModel.warning(one))
+        assertNull("a tower that doesn't look", FaceModel.warning(one, impact = false))
+        assertNull("several say it on their button", FaceModel.warning(one.copy(prs = one.prs + p(4, "main"))))
+        assertEquals("#3 breaks something other code uses. #1 and #2 into dev, then #3 into main. In this order, after you confirm.", FaceModel.mergeWhy(listOf(p(1, "dev"), p(2, "dev"), p(3, "main", breaks = true))))
+    }
+}

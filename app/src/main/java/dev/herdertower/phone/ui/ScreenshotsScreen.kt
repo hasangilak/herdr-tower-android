@@ -123,7 +123,7 @@ fun ScreenshotsScreen(session: TowerSession, onlySession: String?, open: String?
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     if (shots.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyBox("No shots yet. When a session changes something you can see, it sends a picture here.")
+                        NothingHere("No shots yet. When a session changes something you can see, it sends a picture here.", "The shots show here")
                     }
                     items(shots, key = { it.id }) { s -> ShotCard(session, s, acc) { viewing = s.id } }
                 }
