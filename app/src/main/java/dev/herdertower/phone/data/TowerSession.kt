@@ -544,7 +544,10 @@ class TowerSession(
         }
     }
 
-    private fun clientAt(c: Credentials, h: TowerHost) = TowerClient(c.endpointAt(h), { _creds.value?.token })
+    private fun clientAt(c: Credentials, h: TowerHost) = TowerClient(c.endpointAt(h), { _creds.value?.token }, app = { appVersion })
+
+    /** Read once, with the first call. */
+    private val appVersion by lazy { dev.herdertower.phone.api.AppVersion.of(context) }
 
     // Routes: the LAN, then Tailscale
 
@@ -572,7 +575,7 @@ class TowerSession(
 
     /** Tries one address: hello over a short connect, the pinned certificate checked as everywhere. */
     private suspend fun probe(c: Credentials, h: TowerHost): RouteTry {
-        val client = TowerClient(c.endpointAt(h), { _creds.value?.token }, connectTimeoutMs = PROBE_CONNECT_MS)
+        val client = TowerClient(c.endpointAt(h), { _creds.value?.token }, connectTimeoutMs = PROBE_CONNECT_MS, app = { appVersion })
         val outcome = try {
             withTimeoutOrNull(PROBE_TOTAL_MS) { client.hello(); RouteOutcome.Answered } ?: RouteOutcome.TimedOut
         } catch (e: CancellationException) {
@@ -2484,7 +2487,7 @@ class TowerSession(
         for ((i, h) in tries.withIndex()) {
             val last = i == tries.lastIndex
             try {
-                val pc = TowerClient(Endpoint(h.host, h.port, fingerprint), { null }, connectTimeoutMs = if (last) 5_000 else PROBE_CONNECT_MS)
+                val pc = TowerClient(Endpoint(h.host, h.port, fingerprint), { null }, connectTimeoutMs = if (last) 5_000 else PROBE_CONNECT_MS, app = { appVersion })
                 // This install's id: the Mac re-pairs the same device instead of adding another. A tower that
                 // refuses the field (a strict older one) is asked again without it.
                 val r = try {
@@ -2522,7 +2525,7 @@ class TowerSession(
         if (before != null && before.token != c.token && (!sameTower || before.deviceId != c.deviceId)) {
             scope.launch {
                 withTimeoutOrNull(10_000) {
-                    runCatching { TowerClient(before.endpoint, { before.token }).unpair() }
+                    runCatching { TowerClient(before.endpoint, { before.token }, app = { appVersion }).unpair() }
                         .onFailure { Log.i(TAG, "old pairing not revoked: ${it.javaClass.simpleName}") }
                 }
             }

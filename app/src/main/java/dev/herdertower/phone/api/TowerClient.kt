@@ -51,6 +51,8 @@ class TowerClient(
     base: OkHttpClient = OkHttpClient(),
     /** How long a connection may take: short when trying one address of several (the LAN, before Tailscale). */
     connectTimeoutMs: Long = 5_000,
+    /** The app's own version, for the tower to know and to show ([AppVersion.headers]); an older tower doesn't look at it. */
+    private val app: () -> AppVersion? = { null },
 ) {
     private val trust = PinnedTrustManager(endpoint.fingerprint)
 
@@ -99,6 +101,7 @@ class TowerClient(
 
     private fun request(url: HttpUrl, auth: Boolean = true): Request.Builder {
         val b = Request.Builder().url(url).header("Accept", "application/json")
+        app()?.headers?.forEach { (k, v) -> b.header(k, v) }
         if (auth) {
             val t = token() ?: throw UnauthorizedException("unauthorized", "This phone isn't paired.")
             b.header("Authorization", "Bearer $t")

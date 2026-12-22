@@ -67,6 +67,31 @@ class TowerClientTest {
         assertTrue("still several at once (${most.get()})", most.get() >= 3)
     }
 
+    /** Pairing, a plain call and the stream: the tower knows the app's version from the first word on. */
+    @Test fun everyCallTellsTheAppsVersion() = runBlocking {
+        val c = TowerClient(Endpoint(server.hostName, server.port, fp), { token }, app = { AppVersion("0.200", 200) })
+        fun told() = taken().let { it.headers["App-Version"] to it.headers["App-Build"] }
+        server.enqueue(json("""{"token": "htk_abc", "device": {"id": "d_1", "name": "Pixel 9"}, "fingerprint": "$fp", "api": 1}"""))
+        c.pair("48213907", "Pixel 9")
+        assertEquals("0.200" to "200", told())
+        server.enqueue(json("""{"spaces": []}"""))
+        c.spaces()
+        assertEquals("0.200" to "200", told())
+        server.enqueue(MockResponse.Builder().code(200).setHeader("Content-Type", "text/event-stream").body("event: hello\ndata: {\"api\": 1}\n\n").build())
+        runCatching { kotlinx.coroutines.withTimeoutOrNull(3_000) { c.events(voice = false).toList() } }
+        assertEquals("0.200" to "200", told())
+    }
+
+    @Test fun aVersionTheHeadersCantCarryIsLeftOutWhole() = runBlocking {
+        for (v in listOf(null, AppVersion("", 200), AppVersion("0.200", 0), AppVersion("0.200 é", 200))) {
+            server.enqueue(json("""{"spaces": []}"""))
+            TowerClient(Endpoint(server.hostName, server.port, fp), { token }, app = { v }).spaces()
+            val req = taken()
+            assertNull("$v", req.headers["App-Version"])
+            assertNull("$v", req.headers["App-Build"])
+        }
+    }
+
     @Test fun pairsWithoutATokenAndReturnsTheTokenOnce() = runBlocking {
         token = null
         server.enqueue(json("""{"token": "htk_abc", "device": {"id": "d_3fa9c2e1", "name": "Pixel 9"}, "fingerprint": "$fp", "api": 1}"""))
