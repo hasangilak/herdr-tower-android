@@ -135,7 +135,8 @@ fun SlimBar(title: String, amber: Boolean, rest: String) {
         val stop = LocalStop.current
         var room by remember { mutableIntStateOf(0) }
         Box(Modifier.weight(1f).onSizeChanged { room = it.width }, contentAlignment = Alignment.CenterStart) {
-            FlowRow(Modifier.fillMaxWidth().padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            // One line, whatever the letters: where the rest doesn't fit beside the title it is left out, for it comes and goes by itself too.
+            FlowRow(Modifier.fillMaxWidth().padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically, maxLines = 1) {
                 Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = if (amber) tc.decisionInk else tc.text, fontWeight = FontWeight.SemiBold)
                 var end by remember { mutableIntStateOf(0) }
                 val under = stop.talking && end > room - with(LocalDensity.current) { 48.dp.roundToPx() }
