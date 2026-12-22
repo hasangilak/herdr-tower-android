@@ -134,6 +134,7 @@ fun OpenQueue(
     val waiting = decisions.filter { d -> d.yours && held.none { it.decision.id == d.id } }
     // One that didn't go in comes back to the front, and says why.
     val wrong = waiting.lastOrNull { it.error != null }?.id
+    val wrongAt = rememberSaveable(wrong) { System.currentTimeMillis() }
     LaunchedEffect(wrong) {
         if (wrong != null) {
             // The card that is open stays: a line above it says so then. (A notification may just have opened another one, too.)
@@ -185,15 +186,17 @@ fun OpenQueue(
                         val went: @Composable () -> Unit = {
                             if (!tiny && done != null && waiting.none { it.id == done.decision.id }) SentLine(done, DecisionModel.went(done, decisions), rules.firstOrNull { it.id == done.decision.id }, session)
                         }
-                        if (!tight || last == null && missed == null) ReplySlot(session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), otherwise = { if (tight) went() })
+                        val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
+                        if (!tight || last == null) ReplySlot(
+                            session, onChat, Modifier.heightIn(max = view * if (tight) 0.3f else 0.45f), wrongAt = if (tight && missed != null) wrongAt else 0, otherwise = { if (tight) below() },
+                        )
                         if (last != null) HeldLine(last) {
                             session.takeBack()?.let {
                                 feel(Feel.Back)
                                 picked = it.decision.id
                                 if (it.typed) host.words = it.decision
                             }
-                        } else if (missed != null) WrongLine(missed) { picked = missed.id }
-                        else if (!tight) went()
+                        } else if (!tight) below()
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
                         if (focus != null) key(focus.id) {
                             OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.weight(1f, fill = false), answers = (!typing || view > 300.dp) && !(tiny && last != null))
@@ -257,12 +260,12 @@ private fun rememberExchange(session: TowerSession): ReplyModel.Exchange? {
 
 /** The tower's last reply in one line; a tap opens it where it is, above the card. */
 @Composable
-private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
+private fun ReplySlot(session: TowerSession, onChat: () -> Unit, modifier: Modifier = Modifier, /** When an answer didn't go in that wants the same line; 0 = none. */ wrongAt: Long = 0, /** In its place while there is no reply. */ otherwise: @Composable () -> Unit = {}) {
     var open by rememberSaveable { mutableLongStateOf(0L) }
     var closedAt by rememberSaveable { mutableLongStateOf(0L) }
     val x = rememberExchange(session)
     val now = rememberNow(x != null)
-    if (x == null || !ReplyModel.shows(x, closedAt, now)) return otherwise()
+    if (x == null || !ReplyModel.shows(x, closedAt, now) || !ReplyModel.first(x, wrongAt)) return otherwise()
     if (open == x.askedAt && open != 0L || x.act != null) {
         Box(modifier.clip(RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState())) { ReplyCard(session, space = null, onChat = onChat, onClosed = { closedAt = System.currentTimeMillis() }) }
         return

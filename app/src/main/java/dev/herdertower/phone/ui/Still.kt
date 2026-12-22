@@ -39,6 +39,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.abs
 
 /** How long an answer must have stood where it is before a press on it counts. The tower asks for the same (its refusal names `need_ms`). */
@@ -68,7 +69,7 @@ sealed interface Press {
  * no movement: they see where it goes. It excuses as much as it scrolled, so
  * a reply that comes in above during a scroll still counts as one.
  */
-class Still(private val stage: Stage = Stage, private val clock: () -> Long = SystemClock::uptimeMillis) {
+class Still(private val stage: Stage = Stage, /** So much of a tall answer in view is enough to aim at (px). */ private val finger: Int = Int.MAX_VALUE, private val clock: () -> Long = SystemClock::uptimeMillis) {
     private var card: Any? = null
     private var says: Any? = null
     private var on: Boolean? = null
@@ -103,11 +104,16 @@ class Still(private val stage: Stage = Stage, private val clock: () -> Long = Sy
 
     /** It stands at [x], [y] now, with [inView] of its [height] on the screen. */
     fun stands(x: Int, y: Int, height: Int, inView: Int) {
-        whole = height <= 0 || inView * 2 >= height
+        // With large letters, or beside the keyboard, a long answer can be taller than what there is to see: half of it would never be in view.
+        whole = height <= 0 || inView * 2 >= height || inView >= finger
         val now = clock()
         val own = stage.scrolledSince(placedAt, now)
         placedAt = now
-        if (placed && abs(x - this.x) <= SLOP && abs(y - this.y) <= SLOP) return
+        if (placed && abs(x - this.x) <= SLOP && abs(y - this.y) <= SLOP) {
+            // A small step of the user's own scroll goes along, or the next one would be measured from before it.
+            if (own.start < own.endInclusive && (y - this.y).toFloat() in (own.start - 1)..(own.endInclusive + 1)) this.y = y
+            return
+        }
         if (placed && (abs(x - this.x) > SLOP || (y - this.y).toFloat() !in (own.start - SLOP)..(own.endInclusive + SLOP))) again(NotSent.Moved)
         this.x = x
         this.y = y
@@ -194,7 +200,8 @@ val LocalNotSent = compositionLocalOf<((String) -> Unit)?> { null }
 
 @Composable
 fun rememberStill(says: Any?, on: Boolean = true): Still {
-    val still = remember { Still() }
+    val finger = with(LocalDensity.current) { 48.dp.roundToPx() }
+    val still = remember(finger) { Still(finger = finger) }
     val asks = LocalAsks.current
     SideEffect { still.shows(asks, says, on) }
     return still
