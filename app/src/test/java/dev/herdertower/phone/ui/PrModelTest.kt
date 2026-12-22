@@ -116,6 +116,17 @@ class PrModelTest {
         assertEquals(MergeStep.Merging(ready.confirm, override = true), MergeStep.overrideTapped(second as MergeStep.Override, now = 3_000))
     }
 
+    @Test fun aDoubleTapIsNeverTheSecondYes() {
+        val ready = MergeStep.looked(confirm(needsOverride = "1 check failing: lint."), now = 1_000) as MergeStep.Ready
+        // The look came in under the finger: that tap was meant for something else.
+        assertEquals(ready, MergeStep.mergeTapped(ready, now = 1_100))
+        val second = MergeStep.mergeTapped(ready, now = 5_000) as MergeStep.Override
+        listOf(5_000L, 5_050L, 5_300L, 5_599L).forEach { assertEquals(second, MergeStep.overrideTapped(second, now = it)) }
+        assertEquals(MergeStep.Merging(ready.confirm, override = true), MergeStep.overrideTapped(second, now = 5_600))
+        // The phone's clock was set back meanwhile: the button still works.
+        assertEquals(MergeStep.Merging(ready.confirm, override = true), MergeStep.overrideTapped(second, now = 2_000))
+    }
+
     @Test fun aBlockedPrDoesntMerge() {
         val ready = MergeStep.looked(confirm(can = false, blocked = "It's a draft: mark it ready for review first."), now = 1_000) as MergeStep.Ready
         assertEquals("It's a draft: mark it ready for review first.", ready.blocked)
