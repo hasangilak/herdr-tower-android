@@ -655,7 +655,8 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             session.answerSoon(d, null, text, undoMs, shownMs = shownMs)
             return true
         }
-        scope.launch { session.answerWords(d, text, shownMs).onFailure { failed(it, d) } }
+        // (Not known yet whether they are in: the card says so, or their own line once it is gone. A bar would still say it when they are.)
+        scope.launch { session.answerWords(d, text, shownMs).onFailure { if (TowerSession.neverWentIn(it)) failed(it, d) } }
         return true
     }
 

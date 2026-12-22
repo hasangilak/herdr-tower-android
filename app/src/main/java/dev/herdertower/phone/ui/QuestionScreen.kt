@@ -179,7 +179,8 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
             early = false
             session.answerQuestion(q.id, a, minOf(shownMs, pressed.values.minOrNull() ?: shownMs))
                 // (The tower read the dialog again: the page shows what it asks now.)
-                .onFailure { snack(if ((it as? TowerApiException)?.code == "changed") "Nothing sent: the questions have changed. Please check them." else DecisionModel.said("Couldn't answer", TowerSession.why(it))) }
+                // (Not known yet whether it is in: the page says so itself.)
+                .onFailure { if (TowerSession.neverWentIn(it)) snack(if ((it as? TowerApiException)?.code == "changed") "Nothing sent: the questions have changed. Please check them." else DecisionModel.said("Couldn't answer", TowerSession.why(it))) }
             going = false
         }
     }
