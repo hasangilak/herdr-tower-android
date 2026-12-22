@@ -603,8 +603,16 @@ object DecisionsApi {
         fun kept(a: String?, b: String?) = a.isNullOrBlank() || a.trim() == b?.trim()
         fun first(d: Decision) = d.asked?.takeIf { it.isNotBlank() } ?: d.titleFull?.takeIf { it.isNotBlank() }
         val title = if (first(seen) != null && first(now) != null) kept(first(seen), first(now)) else kept(seen.title, now.title)
-        return seen.kind == now.kind && sameAsking(seen, now) && title && kept(seen.detail, now.detail) && kept(seen.full, now.full) &&
+        return seen.kind == now.kind && sameAsking(seen, now) && title && kept(told(seen), told(now)) && kept(seen.full, now.full) &&
             (now.scores?.high != true || seen.scores?.high == true)
+    }
+
+    /** [Decision.detail] without the question, which the tower puts before it once the title has other words. A command's is taken to the letter. */
+    private fun told(d: Decision): String {
+        val all = d.detail.trim()
+        if (d.kind == "permission" || d.kind == "blocked") return all
+        val asked = listOfNotNull(d.asked, d.titleFull, d.title).map { it.trim() }.firstOrNull { it.isNotEmpty() && all.startsWith(it) } ?: return all
+        return all.removePrefix(asked).trim()
     }
 
     /** "It was answered already, on another screen or in its session." */

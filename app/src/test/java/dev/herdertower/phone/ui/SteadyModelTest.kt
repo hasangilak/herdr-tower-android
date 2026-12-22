@@ -51,6 +51,22 @@ class SteadyModelTest {
 
     private val stillFor = STILL_MS + 1
 
+    /** What a tower sends when its words for a question come (herdr-tower #50): another title, and the question before the rest of the text. */
+    @Test fun aQuestionInTheTowersWordsIsStillTheSame() {
+        val asks = "Should I build (d) and (c), or only (b)?"
+        val said = "I looked at the list. (b) is calmer, (c) puts the prices first, (d) is the gift note. $asks"
+        val was = card.copy(title = asks, titleFull = asks, asked = "", detail = said, summary = "I looked at the list.")
+        val now = was.copy(title = "Gift note and prices first, or only the calmer list?", asked = asks, detail = "$asks\n\n$said", full = said, summary = "As asked: $asks\nAll are tested.")
+        val c = open(was, now)
+        assertEquals(SteadyModel.News.Words, c.news)
+        assertTrue(c.takes("Green 1"))
+        assertEquals(asks, c.shown.title)
+        assertTrue("an answer given just before they came goes in", DecisionsApi.sameQuestion(was, now))
+        assertFalse("another text is another question", DecisionsApi.sameQuestion(was, now.copy(detail = "$asks\n\nI looked at the other list.")))
+        val run = card.copy(kind = "permission", title = "sudo", titleFull = "sudo", detail = "rm shelf")
+        assertFalse("a command, to the letter", DecisionsApi.sameQuestion(run, run.copy(detail = "sudo rm shelf")))
+    }
+
     /** [now] on a card that has stood there with [shown] for a while. */
     private fun open(shown: Decision, now: Decision, set: Question? = null, setNow: Question? = set): Steady =
         Keeping().run { look(shown, set, true, 0); look(now, setNow, true, stillFor) }
