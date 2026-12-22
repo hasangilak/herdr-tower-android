@@ -716,6 +716,8 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             fun close() { words = null; said = null }
             WordsDialog(
                 "Your answer", onClose = ::close,
+                // No card is left to open it from again: only Cancel gives the words up.
+                beside = { if (!ask.gone || copied || text.isBlank()) close() },
                 confirm = {
                     TextButton(enabled = text.isNotBlank(), onClick = {
                         val at = android.os.SystemClock.uptimeMillis()

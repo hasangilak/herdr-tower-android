@@ -39,11 +39,12 @@ import androidx.compose.ui.window.DialogProperties
  * large letters on a small phone) scrolls above them. The system's own dialog
  * is pushed up as a whole, with Send behind the keyboard. TalkBack says its
  * title when it opens, as it says "Dialog" for the system's.
+ * [beside]: a tap beside it, or Back; the same as Cancel unless words would be lost by it.
  */
 @Composable
-fun WordsDialog(title: String, onClose: () -> Unit, confirm: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val close by rememberUpdatedState(onClose)
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+fun WordsDialog(title: String, onClose: () -> Unit, beside: () -> Unit = onClose, confirm: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val close by rememberUpdatedState(beside)
+    Dialog(beside, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // The window is as large as the screen, so a tap beside the dialog is seen here.
         BoxWithConstraints(
             Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 8.dp),
