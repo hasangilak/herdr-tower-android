@@ -518,17 +518,20 @@ class TowerClientTest {
             override fun createSocket(host: java.net.InetAddress, port: Int) = createSocket()
             override fun createSocket(host: java.net.InetAddress, port: Int, local: java.net.InetAddress, localPort: Int) = createSocket()
         }
-        suspend fun fails(connect: (() -> Unit) -> Unit = { it() }, answer: MockResponse? = null): UnreachableException {
+        suspend fun fails(connect: (() -> Unit) -> Unit = { it() }, answer: MockResponse? = null, vararg at: String = arrayOf("127.0.0.1")): UnreachableException {
             answer?.let(server::enqueue)
-            val c = TowerClient(Endpoint(server.hostName, server.port, fp), { token }, okhttp3.OkHttpClient.Builder().socketFactory(sockets(connect)).build())
+            val http = okhttp3.OkHttpClient.Builder().socketFactory(sockets(connect)).dns { at.map(java.net.InetAddress::getByName) }.build()
+            val c = TowerClient(Endpoint("mac.test", server.port, fp), { token }, http)
             return runCatching { c.answerDecision("d1", "{}") }.exceptionOrNull() as UnreachableException
         }
         assertTrue("the Mac is asleep", fails({ throw java.net.SocketTimeoutException("connect timed out") }).neverSent)
         assertTrue("refused", fails({ throw java.net.ConnectException("refused") }).neverSent)
         assertFalse("its reply is lost", fails(answer = MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()).neverSent)
-        // OkHttp tries again by itself when the connection breaks: the first try may have arrived, whatever the second one meets.
+        // The Mac has two addresses, and OkHttp tries the other one by itself when the connection breaks: the first try may have arrived, whatever that one meets.
         var there = false
-        assertFalse("the second try", fails({ real -> if (there) throw java.net.ConnectException("refused"); real(); there = true }, MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()).neverSent)
+        var again = 0
+        assertFalse("the second try", fails({ real -> if (there) { again++; throw java.net.ConnectException("refused") }; real(); there = true }, MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build(), "127.0.0.1", "127.0.0.2").neverSent)
+        assertTrue("there was one", again > 0)
     }
 
     @Test fun theProbeReadsTheFingerprintForManualPairing() {

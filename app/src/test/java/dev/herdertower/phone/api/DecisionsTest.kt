@@ -396,6 +396,7 @@ class DecisionsTest {
         assertEquals(null, took("in its terminal: there is no need", "no"))
         assertEquals("their own colon and semicolon", true, took("Beds: Mine: no; Paths: Long; short", "Long; short"))
         assertEquals("what follows a colon of theirs is no answer", null, took("Beds: Mine: no; Paths: Long", "no"))
+        assertEquals("whoever's name is on it, its words don't say who else's they are", null, DecisionsApi.took(set.copy(by = "mac"), "Gravel", emptySet(), names))
         assertEquals("one question has no name before it", true, took("The one by the wall", "The one by the wall"))
         assertEquals("by its question, without a title", true, took("Which bed?: Mine; Paths: Long", "Mine"))
         val asked = set.copy(state = "open", answer = "", askedBack = listOf(AskedBack(1, "Which is dry?\nIs bark dear?")))

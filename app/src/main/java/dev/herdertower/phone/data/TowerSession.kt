@@ -1624,13 +1624,13 @@ class TowerSession(
     /**
      * What became of [answer], sent to [d] from here by [send]. "It didn't go in" is said only when that is known. The reply can be lost on
      * the way and the answer be in: then the tower is asked, as soon as it can be reached. [onNotice]: it was tapped on a notification, which
-     * says so too while it shows.
+     * says so too while it shows. [named]: the tower puts a name to it before it types; to one that goes to its question set it doesn't.
      */
-    private suspend fun settled(d: Decision, answer: String, typed: Boolean, onNotice: Boolean = false, send: suspend () -> Result<Unit>): Result<Unit> {
+    private suspend fun settled(d: Decision, answer: String, typed: Boolean, onNotice: Boolean = false, named: Boolean = true, send: suspend () -> Result<Unit>): Result<Unit> {
         // Before it goes: a question from then on is these words, an older one isn't.
         val cards = (queue + heldQueue).filter { it.id == d.id } + d
         val asked = cards.flatMap { c -> c.askedBack.map { it.n } }.toSet()
-        val by = cards.first().by
+        val by = cards.first().by.takeIf { named }
         val sentAt = System.currentTimeMillis()
         val r = send()
         val e = r.exceptionOrNull() ?: return r.also { wordsWentIn(d.id) }
@@ -1658,9 +1658,9 @@ class TowerSession(
                 }
                 if (onNotice && d.id in runCatching { decisionNotices.showing() }.getOrDefault(emptySet())) noticeFailed(d.id, BROKE)
                 // (Its card says it, and can be tapped again.)
-                if (!typed) _unsent.value = _unsent.value.filterNot { it.id == d.id && it.fate == Fate.Asking }
+                if (!typed) _unsent.value = _unsent.value.filterNot { it.id == d.id && it.words == answer && it.fate == Fate.Asking }
             }
-            if (took != true) _unsent.value = _unsent.value.map { if (it.id == d.id && it.fate == Fate.Asking) it.copy(fate = if (took == false) Fate.Refused else Fate.Unknown) else it }
+            if (took != true) _unsent.value = _unsent.value.map { if (it.id == d.id && it.words == answer && it.fate == Fate.Asking) it.copy(fate = if (took == false) Fate.Refused else Fate.Unknown) else it }
         }
         return r
     }
@@ -1670,8 +1670,9 @@ class TowerSession(
         decisionErrors.remove(d.id)
         _answeredHere.value = AnsweredHere(d, answer, System.currentTimeMillis())
         d.questionId?.let { set -> inSets { wentIn(set, System.currentTimeMillis() + READING_MS, d) } }
-        typedAnswers.remove(d.id)
-        unsentDone(d.id)
+        // (Other words, typed for this card while nobody knew, are still the user's.)
+        if (typedAnswers[d.id]?.trim() == answer.trim()) typedAnswers.remove(d.id)
+        _unsent.value = _unsent.value.filterNot { it.id == d.id && it.words == answer }
         (queue + heldQueue).firstOrNull { it.id == d.id }?.let(::backAgain)
         showDecisions()
         decisionNotices.answered(d.id)
@@ -1680,7 +1681,7 @@ class TowerSession(
     /**
      * Whether [words], sent to the card [id] (null: none is known) or its [set], are in: as the tower says once it can be reached; null when it
      * can't tell. While it types them into the session the card is still open on it, so that says "not in" only from [openFrom] on, or when the
-     * tower never had them: it writes down whose answer it is before it types, and that is [by], as when they went, twice in a row. (One of a
+     * tower never had them: it writes down whose answer it is before it types, and that is [by], as when they went, twice in a row (null: it doesn't). (One of a
      * phone's stays there when it came to nothing, and says nothing of the next.) The ones that wait for their session's turn to end are in:
      * they have a line and an Undo of their own, which can come a moment after the queue. [seen]: the card, each time it was read.
      */
@@ -1826,7 +1827,7 @@ class TowerSession(
                 return Result.failure(e ?: IllegalStateException(why))
             }
             // The card as it is now: what was tapped seconds ago, maybe on an old copy, goes only to the same question.
-            val r = settled(h.decision, h.answer, h.typed) { asItIsNow(h.decision).fold({ d ->
+            val r = settled(h.decision, h.answer, h.typed, named = h.set == null) { asItIsNow(h.decision).fold({ d ->
                 // By its words: the tower may have sorted its answers anew since.
                 val at = h.index?.let { i -> DecisionsApi.placeOf(d, h.answer, i) ?: -1 }
                 when {
