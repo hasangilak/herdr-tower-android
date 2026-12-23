@@ -507,6 +507,30 @@ class TowerClientTest {
         }
     }
 
+    /** Whether an answer can have arrived: only when some of its request went out. */
+    @Test fun whatNeverWentOutIsKnown() = runBlocking {
+        fun sockets(connect: (() -> Unit) -> Unit) = object : javax.net.SocketFactory() {
+            override fun createSocket() = object : java.net.Socket() {
+                override fun connect(to: java.net.SocketAddress, timeout: Int) = connect { super.connect(to, timeout) }
+            }
+            override fun createSocket(host: String, port: Int) = createSocket()
+            override fun createSocket(host: String, port: Int, local: java.net.InetAddress, localPort: Int) = createSocket()
+            override fun createSocket(host: java.net.InetAddress, port: Int) = createSocket()
+            override fun createSocket(host: java.net.InetAddress, port: Int, local: java.net.InetAddress, localPort: Int) = createSocket()
+        }
+        suspend fun fails(connect: (() -> Unit) -> Unit = { it() }, answer: MockResponse? = null): UnreachableException {
+            answer?.let(server::enqueue)
+            val c = TowerClient(Endpoint(server.hostName, server.port, fp), { token }, okhttp3.OkHttpClient.Builder().socketFactory(sockets(connect)).build())
+            return runCatching { c.answerDecision("d1", "{}") }.exceptionOrNull() as UnreachableException
+        }
+        assertTrue("the Mac is asleep", fails({ throw java.net.SocketTimeoutException("connect timed out") }).neverSent)
+        assertTrue("refused", fails({ throw java.net.ConnectException("refused") }).neverSent)
+        assertFalse("its reply is lost", fails(answer = MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()).neverSent)
+        // OkHttp tries again by itself when the connection breaks: the first try may have arrived, whatever the second one meets.
+        var there = false
+        assertFalse("the second try", fails({ real -> if (there) throw java.net.ConnectException("refused"); real(); there = true }, MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()).neverSent)
+    }
+
     @Test fun theProbeReadsTheFingerprintForManualPairing() {
         assertEquals(fp, CertificateProbe.fingerprint(server.hostName, server.port))
     }

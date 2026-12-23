@@ -6,7 +6,7 @@ import dev.herdertower.phone.api.Question
 import dev.herdertower.phone.api.QuestionTab
 import dev.herdertower.phone.api.Recommendation
 import dev.herdertower.phone.api.TabAnswer
-import dev.herdertower.phone.data.TowerSession
+import dev.herdertower.phone.data.Fate
 
 /**
  * What the user has picked so far for one question: options (one, or
@@ -96,14 +96,21 @@ object QuestionModel {
         else -> if (q.tabs.size > 1) "${q.tabs.size} questions" else "Question"
     }
 
-    /** The status, in words, when it's not simply waiting for the user. */
-    fun statusWords(q: Question): String? = when (q.status) {
+    /**
+     * What its page says about its answer, when it's not simply waiting for the
+     * user. That nobody knows whether one from here is in is [fate]'s to say:
+     * the tower lists the question as open then, as if nothing had been sent.
+     */
+    fun statusWords(q: Question, fate: Fate): String? = if (fate == Fate.Asking) "The connection broke. Asking the tower whether your answer is in…" else when (q.status) {
         "answering" -> "Typing your answers into ${q.who}…"
         "queued" -> "Your answer goes in when ${q.who} stops working."
-        "failed" -> if (q.error == TowerSession.UNSURE) "${q.error} If the question stays open, it didn't: try again." else "Couldn't answer: ${q.error ?: "it stopped"}. Try again, or answer in the terminal."
         "answered" -> "Answered."
-        else -> null
+        else -> if (fate == Fate.Unknown) "It isn't known yet whether your answer went in. If the question is still open in a minute, it didn't: try again."
+            else if (q.status == "failed") "Couldn't answer: ${q.error ?: "it stopped"}. Try again, or answer in the terminal." else null
     }
+
+    /** Whether an answer from here failed, or may have: Submit is "Try again" then. */
+    fun failed(q: Question, fate: Fate): Boolean = fate == Fate.Unknown && q.status == "open" || fate != Fate.Asking && q.status == "failed"
 
     /** The cards to show: the user's questions, oldest first, those for one [session] only when given. */
     fun forUser(all: List<Question>, session: String? = null): List<Question> =

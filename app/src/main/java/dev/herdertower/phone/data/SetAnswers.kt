@@ -54,6 +54,10 @@ class SetAnswers {
         var sent = ""
         var title = ""
         var card: String? = null
+        /** Its questions' names, as the tower puts them before their answers. */
+        var names = emptyList<String>()
+        /** The questions that stood on its card when the answer went, by their number; null: no card was there. */
+        var asked: Set<Int>? = null
         var space: String? = null
         /** What its card said when the answer went; [waits] while it can still say something else. */
         var again: DecisionBack? = null
@@ -68,6 +72,8 @@ class SetAnswers {
         var otherwise = Fate.Unknown
         /** Its answer was taken back: the set comes again, and what was given to it with it. */
         var back = false
+        /** The tower is asked to give the answer back: the list can say that it did before the reply does. */
+        var goingBack = false
         var atMs = 0L
 
         val said get() = draft?.said ?: sent
@@ -99,6 +105,7 @@ class SetAnswers {
         val at = now(id)
         return sets.getOrPut(at) { Kept(over = at !in listed) }.apply {
             q?.title?.takeIf { it.isNotBlank() }?.let { title = it }
+            q?.let { names = it.tabs.flatMap { t -> listOf(t.title, t.question) } }
             if (card != null) {
                 this.card = card.id
                 space = card.space
@@ -122,6 +129,8 @@ class SetAnswers {
         sent = words
         ask = false
         again = card?.again
+        // (The same words again after a lost reply: a question since the first try is theirs too.)
+        if (!doubt) asked = card?.askedBack?.map { it.n }?.toSet()
         waits = card != null
     }
 
@@ -148,13 +157,13 @@ class SetAnswers {
     }
 
     /** What to ask the tower about, once each: a set that is over, maybe by the answer from here. */
-    data class Ask(val id: String, val card: String?, val words: String)
+    data class Ask(val id: String, val card: String?, val words: String, val asked: Set<Int>?, val names: List<String>, /** When the set was over. */ val atMs: Long)
 
     fun asks(): List<Ask> = sets.filterValues { it.over && it.ask && it.fate in LEFT && it.sent.isNotBlank() }.map { (id, k) ->
         k.ask = false
         k.otherwise = k.fate
         k.fate = Fate.Asking
-        Ask(id, k.card, k.sent)
+        Ask(id, k.card, k.sent, k.asked, k.names, k.atMs)
     }
 
     /** What the tower said to [asks]: in, not in, or it doesn't know. */
@@ -198,11 +207,18 @@ class SetAnswers {
         return true
     }
 
+    /** The answer to [id] is being taken back, or isn't any more: until its reply is there a set that is open again is that. */
+    fun takingBack(id: String, on: Boolean) {
+        sets[now(id)]?.goingBack = on
+    }
+
     /** The answer to [id] was taken back before it went in: what was given is there again. */
     fun takenBack(id: String) {
         val k = sets[now(id)] ?: return
         k.fate = Fate.Begun
         k.waits = false
+        k.doubt = false
+        k.ask = false
         // (Not when it never left: it would count for a later time.)
         k.back = k.over
     }
@@ -226,6 +242,7 @@ class SetAnswers {
                 k.atMs = atMs
             }
             k.over -> askedAnew(k)
+            k.goingBack && k.fate == Fate.In && id in asking -> k.fate = Fate.Begun
             // Open for so long after its answer went in: it can be answered again, and nobody knows what became of that one.
             k.fate == Fate.In && id in asking && atMs >= k.until -> {
                 k.fate = Fate.Unknown
@@ -238,7 +255,7 @@ class SetAnswers {
     private fun askedAnew(k: Kept) {
         k.over = false
         if (k.fate == Fate.Sending) return
-        if (!k.back) {
+        if (!k.back && !k.goingBack) {
             k.draft = k.draft?.takeIf { k.fate != Fate.In && it.said.isNotBlank() }
                 ?.let { d -> d.words.filter { (t, w) -> t in d.own && w.isNotBlank() }.let { d.copy(picks = emptyMap(), words = it, own = it.keys, unread = it.keys) } }
             k.sent = ""

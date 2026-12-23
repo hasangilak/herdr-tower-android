@@ -8,6 +8,7 @@ import dev.herdertower.phone.api.Recommendation
 import dev.herdertower.phone.api.FilePart
 import dev.herdertower.phone.api.TabRecommendations
 import dev.herdertower.phone.data.Fate
+import dev.herdertower.phone.data.TowerSession
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -208,5 +209,18 @@ class SetPageTest {
         assertEquals("the first one", p.drafts[1]!!.other)
         assertTrue(p.drafts[1]!!.picks.isEmpty())
         assertEquals(setOf(1), p.unread)
+    }
+
+    /** That nobody knows whether an answer is in: the tower's next list says only that the question is open. */
+    @Test fun whatThePageSaysOfItsAnswer() {
+        val q = Question(id = "q1", name = "beds", tabs = listOf(tab("", "Which bed?", "Long")))
+        fun says(status: String, fate: Fate) = q.copy(status = status, error = TowerSession.UNSURE.takeIf { status == "failed" }).let { QuestionModel.statusWords(it, fate) to QuestionModel.failed(it, fate) }
+        val unsure = "It isn't known yet whether your answer went in. If the question is still open in a minute, it didn't: try again."
+        assertEquals("the phone's own mark", unsure to true, says("failed", Fate.Unknown))
+        assertEquals("the tower's list a second later", unsure to true, says("open", Fate.Unknown))
+        assertEquals("it is at it", "Typing your answers into beds…" to false, says("answering", Fate.Unknown))
+        assertEquals(null to false, says("open", Fate.Begun))
+        assertEquals(false, says("failed", Fate.Asking).second)
+        assertEquals("Couldn't answer: it changed. Try again, or answer in the terminal.", QuestionModel.statusWords(q.copy(status = "failed", error = "it changed"), Fate.Refused))
     }
 }

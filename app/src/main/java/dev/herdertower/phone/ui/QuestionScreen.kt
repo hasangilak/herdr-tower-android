@@ -168,6 +168,16 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     LaunchedEffect(page.changed) { pressed = pressed - page.changed }
     // Another page by now, with nothing to answer on it: from its beginning.
     LaunchedEffect(end) { if (end == SetPage.End.Lost) scroll.scrollTo(0) }
+    // What became of the answer stands below a long question, and the button in Submit's place says only "Try again": into view, but only when it is
+    // new while the page is there (not on a phone just turned), and never away from a question that is still to be read.
+    val failed = QuestionModel.failed(q, page.fate)
+    val says = QuestionModel.statusWords(q, page.fate)?.takeIf { !done }
+    val box = remember { BringIntoViewRequester() }
+    var said by remember(id) { mutableStateOf(says) }
+    LaunchedEffect(says) {
+        if (says != null && says != said && page.unread.isEmpty()) box.bringIntoView()
+        said = says
+    }
     var heard by remember(id) { mutableStateOf<Pair<Int, String>?>(null) }
 
     fun submit(shownMs: Long) {
@@ -277,10 +287,9 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
                     if (steps == 1) answers?.firstOrNull()?.let { a -> Text("Your answer: " + a.choice.words(q.tabs.firstOrNull()), style = MaterialTheme.typography.bodyMedium, color = tc.muted) }
                 }
             }
-            val asking = page.fate == Fate.Asking
-            (if (asking) "The connection broke. Asking the tower whether your answer is in…" else QuestionModel.statusWords(q))?.takeIf { !done }?.let { words ->
-                StatusBox(words, failed = q.status == "failed" && !asking, busy = busy)
-                if (q.status == "failed" && !asking) TextButton(onClick = { onSession(q.session) }) { Text("Open ${q.who} to answer in the terminal", color = tc.text) }
+            says?.let { words ->
+                StatusBox(words, Modifier.bringIntoViewRequester(box), failed = failed, busy = busy)
+                if (failed) TextButton(onClick = { onSession(q.session) }) { Text("Open ${q.who} to answer in the terminal", color = tc.text) }
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -294,7 +303,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
             if (q.tabs.isNotEmpty()) {
                 // (It stands where Next or Submit stood: a press meant for those shows nothing on, or the question's start would go unread.)
                 if (!reviewing && step in page.unread) BigButton(showRest(read, LocalDensity.current.fontScale > 1.3f), primary = false, sends = true) { scope.launch { read.more(scroll) } }
-                else if (last) BigButton(if (q.status == "failed") "Try again" else "Submit", enabled = answers != null && !busy, sends = true) { submit(it) }
+                else if (last) BigButton(if (failed) "Try again" else "Submit", enabled = answers != null && !busy, sends = true) { submit(it) }
                 else BigButton(if (step == q.tabs.lastIndex) "Review" else "Next") { go(step + 1) }
             }
         }
@@ -494,12 +503,9 @@ private fun NoTabs(q: Question, onSession: () -> Unit) {
 }
 
 @Composable
-private fun StatusBox(words: String, failed: Boolean, busy: Boolean) {
-    // Below a long question it is out of view, and the button in Submit's place says only "Try again".
-    val here = remember { BringIntoViewRequester() }
-    LaunchedEffect(words) { here.bringIntoView() }
+private fun StatusBox(words: String, modifier: Modifier, failed: Boolean, busy: Boolean) {
     Row(
-        Modifier.bringIntoViewRequester(here).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (failed) tc.failed.copy(alpha = 0.14f) else tc.card).padding(14.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (failed) tc.failed.copy(alpha = 0.14f) else tc.card).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) {
