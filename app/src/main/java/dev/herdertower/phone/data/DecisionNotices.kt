@@ -8,7 +8,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
+import android.util.TypedValue
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -25,7 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * The only notification the app posts: a decision the phone has not seen
  * yet, while the app isn't on screen, with its first two answers as
- * actions (none where one can merge, deploy or delete). Nothing else notifies: no finishes, no deliveries, no messages
+ * actions (none where one can merge, deploy or delete, or can't be read whole). Nothing else notifies: no finishes, no deliveries, no messages
  * between sessions. It goes when the decision is answered or closes, or
  * when the app comes on screen (its card shows there).
  */
@@ -194,7 +197,7 @@ class DecisionNotices internal constructor(
                 .setSilent(silent)
                 .setContentIntent(open)
                 .setAutoCancel(true)
-            actions(d).forEach { (index, label) ->
+            actions(d, ::readable).forEach { (index, label) ->
                 val answer = PendingIntent.getBroadcast(
                     context, (d.id + "#" + index).hashCode(),
                     Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_LABEL, d.options[index].label).putExtra(EXTRA_SINCE, android.os.SystemClock.elapsedRealtime()),
@@ -203,7 +206,7 @@ class DecisionNotices internal constructor(
                 // An answer is the user's own: on a locked phone it asks for the unlock first.
                 b.addAction(NotificationCompat.Action.Builder(0, label, answer).setAuthenticationRequired(true).build())
             }
-            b.addAction(0, "Open", open)
+            b.addAction(0, OPEN, open)
             // Swiped away (or Clear all): the decision is dismissed on the tower too, so it doesn't wait there. An answer that was read is
             // only read: its card stays.
             if (swipeDismisses(d)) b.setDeleteIntent(
@@ -214,6 +217,21 @@ class DecisionNotices internal constructor(
                 ),
             )
             nm?.notify(TAG + d.id, NOTE_ID, b.build())
+        }
+
+        /**
+         * Whether the system shows these answers and "Open" whole. It gives a notification's buttons one row, a line for
+         * each, and cuts what doesn't fit with "…". Measured as it lays them out, at the user's letter size on the phone's
+         * narrow side, with a tenth to spare for a maker's own letters.
+         */
+        private fun readable(labels: List<String>): Boolean {
+            val res = context.resources
+            val dp = res.displayMetrics.density
+            val ink = Paint().apply {
+                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, res.displayMetrics)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+            return rowFits((labels + OPEN).map { ink.measureText(it) / dp }, res.configuration.smallestScreenWidthDp.toFloat())
         }
 
         private fun channel() {
@@ -240,9 +258,7 @@ class DecisionNotices internal constructor(
             val session = context.tower.session
             session.scope.launch {
                 try {
-                    // A receiver has about ten seconds.
-                    withTimeoutOrNull(9_000) { session.answerFromNotice(id, label, shownMs) }
-                        ?: session.noticeFailed(id, "the Mac didn't answer in time")
+                    session.answerFromNotice(id, label, shownMs)
                 } finally {
                     pending.finish()
                 }
@@ -272,7 +288,9 @@ class DecisionNotices internal constructor(
         private const val MAX_SEEN = 1000
         /** About what fits the notification's title line. */
         private const val TITLE_FITS = 30
+        /** The most letters of an answer on a button, however wide the screen is. */
         private const val LABEL_FITS = 40
+        private const val OPEN = "Open"
         private const val DETAIL_FITS = 240
         const val ACTION_OPEN = "dev.herdertower.phone.DECISION"
         const val ACTION_ANSWER = "dev.herdertower.phone.DECISION_ANSWER"
@@ -331,17 +349,18 @@ class DecisionNotices internal constructor(
          * The answers a notification offers: the first two as the card shows
          * them (the tower's pick first), each with its index. None for one that needs a look first (its card says
          * what it would do first, in the app), for a decision with nothing to pick, or for one that answers a question of
-         * the user's: who asked first reads that, then decides.
+         * the user's: who asked first reads that, then decides. And none when one of them can't be read whole on its
+         * button ([readable]): what is cut off can be the "but keep the backup", so its card is opened instead.
          */
-        fun actions(d: Decision): List<Pair<Int, String>> =
-            if (!DecisionsApi.answerable(d) || DecisionsApi.needsLook(d) || d.news != null) emptyList()
-            else DecisionsApi.answerOrder(d).filter { d.options[it].label.isNotBlank() }.take(2).map { it to short(d.options[it].label) }
-                // Two that begin alike would be the same button twice.
-                .let { two -> if (two.distinctBy { it.second }.size == two.size) two else emptyList() }
+        fun actions(d: Decision, readable: (List<String>) -> Boolean = { true }): List<Pair<Int, String>> {
+            if (!DecisionsApi.answerable(d) || DecisionsApi.needsLook(d) || d.news != null) return emptyList()
+            val two = DecisionsApi.answerOrder(d).filter { d.options[it].label.isNotBlank() }.take(2).map { it to d.options[it].label.trim().replace(Regex("\\s+"), " ") }
+            val words = two.map { it.second }
+            return if (words.all { it.length <= LABEL_FITS } && words.distinct().size == words.size && readable(words)) two else emptyList()
+        }
 
-        /** An answer's words on a button: cut at a word, and seen to be cut. */
-        private fun short(label: String): String =
-            if (label.length <= LABEL_FITS) label else label.take(LABEL_FITS).let { if (label[LABEL_FITS].isWhitespace()) it else it.substringBeforeLast(' ') }.trimEnd(',', ';', ':', '.', ' ') + "…"
+        /** Whether buttons with words this wide fit in a notification's row on a screen [screen] wide, all in dp. */
+        internal fun rowFits(words: List<Float>, screen: Float): Boolean = words.sumOf { maxOf(it + 24.0, 48.0) + 4.0 } <= (screen - 48) * 0.9
 
         /**
          * Whether a notification may be posted: the app's notifications on,

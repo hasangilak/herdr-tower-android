@@ -1,49 +1,52 @@
 package dev.herdertower.phone.ui
 
-import kotlinx.coroutines.delay
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.Alignment
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
+import android.os.SystemClock
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
-import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 /** How long an answer must have stood where it is before a press on it counts. The tower asks for the same (its refusal names `need_ms`). */
 const val STILL_MS = 700L
@@ -338,10 +341,12 @@ fun NotSentAbove(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().he
     LocalNotSentWords.current?.let { NotSentWords(it, Modifier.fillMaxWidth().wrapContentHeight(Alignment.Bottom, unbounded = true)) }
 }
 
-/** Why the last press didn't count. It takes no tap through to what it lies on. */
+/** Why the last press didn't count. It takes no tap through to what it lies on; [onTap]: there is something to see about it. */
 @Composable
-fun NotSentWords(text: String, modifier: Modifier) = Box(
-    modifier.clip(RoundedCornerShape(12.dp)).background(tc.screen).pointerInput(Unit) {}.padding(horizontal = 12.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Assertive },
+fun NotSentWords(text: String, modifier: Modifier, onTap: (() -> Unit)? = null) = Box(
+    modifier.clip(RoundedCornerShape(12.dp)).background(tc.screen)
+        .then(if (onTap != null) Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Show it", onClick = onTap) else Modifier.pointerInput(Unit) {})
+        .padding(horizontal = 12.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Assertive },
     contentAlignment = Alignment.CenterStart,
 ) { Text(text, style = MaterialTheme.typography.bodySmall, color = tc.screenText) }
 

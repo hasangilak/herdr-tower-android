@@ -268,8 +268,34 @@ class DecisionNoticesTest {
         assertEquals(1, find(d(a, b), b))
         assertEquals(null, find(d(a, b), a.take(40)))
         assertEquals(0, find(d(a, "No"), a.take(40)))
-        val x = DecisionNotices.actions(d(a, "No")).first().second
-        assertEquals("Keep the map as a page of its own behind…", x)
+    }
+
+    /** What is cut off can be the "but keep the backup": who can't read an answer to its end isn't offered it, nor the other one alone. */
+    @Test fun anAnswerThatCanNotBeReadWholeIsNotOffered() {
+        fun d(vararg labels: String) = Decision(id = "d", scores = Scores(risk = "low"), does = emptyList(), options = labels.map { DecisionOption(it) })
+        fun long(n: Int) = "Take the long bed for the beans and leave the round one as it is until the frost is over".padEnd(n, '!').take(n)
+        assertEquals(listOf(long(40), "No"), DecisionNotices.actions(d(long(40), "No")).map { it.second })
+        for (n in listOf(41, 90)) {
+            assertEquals("$n letters", emptyList<Pair<Int, String>>(), DecisionNotices.actions(d(long(n), "No")))
+            assertEquals("the second one", emptyList<Pair<Int, String>>(), DecisionNotices.actions(d("No", long(n))))
+            assertEquals("alone", emptyList<Pair<Int, String>>(), DecisionNotices.actions(d(long(n))))
+        }
+        // Short enough, and too wide for this phone's row all the same.
+        val asked = mutableListOf<List<String>>()
+        assertEquals(emptyList<Pair<Int, String>>(), DecisionNotices.actions(d(long(40), "No")) { asked += it; false })
+        assertEquals("both together", listOf(listOf(long(40), "No")), asked)
+        // The third is on the card only, as ever.
+        assertEquals(2, DecisionNotices.actions(d("Yes", "No", long(90))).size)
+    }
+
+    /** Widths as measured on Android 15: "No", "Open", and an answer of 25, 40 letters. */
+    @Test fun aRowOfButtonsFitsOrIsCut() {
+        val (no, open) = 18f to 32f
+        assertTrue(DecisionNotices.rowFits(listOf(155f, no, open), 411f))
+        assertFalse(DecisionNotices.rowFits(listOf(250f, no, open), 411f))
+        assertFalse("a small phone", DecisionNotices.rowFits(listOf(155f, no, open), 320f))
+        assertTrue("a tablet", DecisionNotices.rowFits(listOf(250f, no, open), 600f))
+        assertTrue(DecisionNotices.rowFits(listOf(30f, no, open), 320f))
     }
 
     /** Rule 5: a decision back from hold notifies once, as a new one, with why; one on hold never does. */

@@ -29,6 +29,19 @@ object FaceModel {
         return Face(head, if (code) about else DescriptionModel.opening(about).ifEmpty { about }, code && about.isNotEmpty())
     }
 
+    /**
+     * How many lines the headline [head] may take. Three; but a question that
+     * stands whole nowhere else on the card is shown whole: one with a
+     * [warned] card, and one the tower left in its own words because it
+     * merges, deploys or deletes ([Decision.asked] is empty). A much longer
+     * one is whole in Details.
+     */
+    fun headLines(d: Decision, head: String, warned: Boolean): Int =
+        if (d.kind != "merge" && head.length <= OWN_WORDS && d.asked.isNullOrBlank() && (warned || d.asked != null)) Int.MAX_VALUE else 3
+
+    /** So long (characters) a question in its own words stays its card's title: the tower's own measure. */
+    private const val OWN_WORDS = 170
+
     /** A PR by what it does: the first sentence of its description, then the rest; its title, cleaned, when nobody described it. */
     fun pr(p: DecisionPr): Face {
         val about = when (val a = DescriptionModel.about(p)) {
@@ -78,6 +91,17 @@ object FaceModel {
         }
         return "Not in this merge: ${why.trimEnd('.')}"
     }
+
+    /**
+     * An answer's reason in two: what the answer was called first, or what it
+     * is in other words, when the tower gave it new ones ("First called: (b)":
+     * its first line, never cut, on every answer), and why.
+     */
+    fun reason(why: String): Pair<String, String> {
+        val first = why.trim().substringBefore('\n').trim()
+        return if (OTHER_WORDS.any(first::startsWith)) first to why.trim().substringAfter('\n', "").trim() else "" to why.trim()
+    }
+    private val OTHER_WORDS = listOf("First called: ", "In other words: ")
 
     /** Why the tower picks it, without saying again that it does: the one filled answer is its pick. */
     fun pickWhy(why: String): String = why.trim().removePrefix("the tower's pick").removePrefix("The tower's pick").trimStart(':', '.', ',', ' ').replaceFirstChar { it.uppercase() }

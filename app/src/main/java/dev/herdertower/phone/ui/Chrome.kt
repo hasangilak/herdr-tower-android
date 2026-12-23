@@ -235,15 +235,21 @@ fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, wh
 
 /** A pill button: amber when it's the screen's one action ([primary]), outlined otherwise. */
 @Composable
-fun PillButton(text: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null, onClick: () -> Unit) {
+fun PillButton(
+    text: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null,
+    /** In as many lines as it takes: for an answer, which goes out in full and has to be read in full. */
+    whole: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = if (whole) RoundedCornerShape(24.dp) else CircleShape
     val fg = when {
         !enabled -> tc.faint
         primary -> tc.onMain
         else -> tc.text
     }
     Row(
-        modifier.heightIn(min = 48.dp).clip(CircleShape)
-            .then(if (primary && enabled) Modifier.background(tc.main) else Modifier.border(1.dp, tc.edge, CircleShape))
+        modifier.heightIn(min = 48.dp).clip(shape)
+            .then(if (primary && enabled) Modifier.background(tc.main) else Modifier.border(1.dp, tc.edge, shape))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { if (!enabled) disabled() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -254,7 +260,7 @@ fun PillButton(text: String, modifier: Modifier = Modifier, primary: Boolean = f
             Icon(it, null, Modifier.size(18.dp), tint = fg)
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge, color = fg, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = fg, fontWeight = FontWeight.SemiBold, maxLines = if (whole) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

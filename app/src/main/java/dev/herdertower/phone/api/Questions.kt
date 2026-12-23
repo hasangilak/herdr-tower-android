@@ -64,6 +64,8 @@ data class Question(
     @SerialName("at_ms") val atMs: Long = 0,
     /** Its risk and confidence once the brain recommended an answer (a tower with `scoring`). */
     val scores: Scores? = null,
+    /** The set this one takes the place of: the same dialog, read again under a new id. Its questions can be others by now ([QuestionsApi.sameTab]). */
+    val replaces: String? = null,
 ) {
     /** Who asks: the session's name, else its address. */
     val who: String get() = name?.takeIf { it.isNotBlank() } ?: session
@@ -168,6 +170,24 @@ object QuestionsApi {
 
     /** A question from a `question` event's data: the set itself, or null for `closed`. */
     fun event(data: String): QuestionEvent = TowerJson.decodeFromString(QuestionEvent.serializer(), data)
+
+    /**
+     * The same question on both, as the tower compares them: its title, its
+     * words, its kind and its options in their order. One not read yet is
+     * never the same.
+     */
+    fun sameTab(a: QuestionTab, b: QuestionTab): Boolean =
+        a.question.isNotBlank() && a.title == b.title && sameWords(a.question, b.question) &&
+            a.multi == b.multi && a.allowsOther == b.allowsOther && a.options.map { it.label } == b.options.map { it.label }
+
+    /** As read off a screen, a question is wrapped anywhere and maybe cut with "…". */
+    private fun sameWords(a: String, b: String): Boolean {
+        val (s, q) = listOf(a, b).map { it.filterNot(Char::isWhitespace) }
+        return s == q || s.endsWith("…") && s.length > 12 && q.startsWith(s.dropLast(1))
+    }
+
+    /** The set that stands for [id] among the [open] ones: the one that took its place, else itself; null when it is over. */
+    fun standsFor(open: List<Question>, id: String): Question? = open.firstOrNull { it.replaces == id && it.id != id } ?: open.firstOrNull { it.id == id }
 
     /** Applies an event to the open sets. */
     fun apply(open: List<Question>, ev: QuestionEvent): List<Question> = when (ev.op) {

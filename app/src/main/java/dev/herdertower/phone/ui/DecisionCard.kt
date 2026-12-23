@@ -1,6 +1,8 @@
 package dev.herdertower.phone.ui
 
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +52,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -69,6 +73,7 @@ import dev.herdertower.phone.api.PrsApi
 import dev.herdertower.phone.data.DecisionOver
 import dev.herdertower.phone.data.TowerSession
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What a decision's card says, in words (the card and the tests read these). */
@@ -235,6 +240,17 @@ object DecisionModel {
     /** How many answers show as full-width buttons; the rest are smaller, beside each other. */
     const val BIG_ANSWERS = 2
 
+    /**
+     * The answers that show smaller, beside each other, without a line under
+     * them. None when one of them was called something else first ("First
+     * called: (c)"): that stands on every answer, or nobody knows which of
+     * them the session's own "(c)" is.
+     */
+    fun smallAnswers(d: Decision): List<Int> {
+        val rest = answerOrder(d).drop(BIG_ANSWERS)
+        return if (d.kind == "merge" || !answerable(d) || rest.any { FaceModel.reason(d.options[it].why).first.isNotEmpty() }) emptyList() else rest
+    }
+
     /** A PR's checks in the card's words (the tower's own when it gives them) and whether they're bad news. */
     fun checks(pr: DecisionPr): Pair<String, PrModel.Tone>? {
         val tone = when (pr.checks) {
@@ -251,8 +267,8 @@ object DecisionModel {
         return word to tone
     }
 
-    /** The question as the card's headline: never one cut short ("…"), which is shown as it was asked. */
-    fun headline(d: Decision): String = if (d.title.endsWith("…")) d.titleFull?.takeIf { it.isNotBlank() } ?: d.title else d.title
+    /** The question as the card's headline: never one cut short ("…"), which is shown as it was asked; unless that stands right under it already ([Decision.asked]). */
+    fun headline(d: Decision): String = if (d.title.endsWith("…") && d.asked.isNullOrBlank()) d.titleFull?.takeIf { it.isNotBlank() } ?: d.title else d.title
 
     /** Its text is a command or a plan the user approves: shown word for word, not as prose (a command only on request, once the tower says what it does: `summary`). */
     fun verbatim(d: Decision): Boolean = d.kind == "permission" || d.kind == "blocked" || dev.herdertower.phone.api.PlansApi.isRevisionCard(d)
@@ -266,7 +282,7 @@ object DecisionModel {
     fun unshown(d: Decision): String? {
         if (d.summary.isBlank()) return null
         if (verbatim(d)) return d.full.trim().ifEmpty { null }
-        val asked = d.titleFull?.trim().orEmpty().takeIf { it.isNotEmpty() && it != headline(d).trim() }
+        val asked = d.titleFull?.trim().orEmpty().takeIf { it.isNotEmpty() && it != headline(d).trim() && it !in d.summary }
         return listOfNotNull(asked, d.full.trim().ifEmpty { null }).joinToString("\n\n").ifEmpty { null }
     }
 
@@ -410,8 +426,8 @@ object DecisionModel {
         return if (words.isEmpty()) head else "$head: $words"
     }
 
-    /** [before], and why; the tower's own "Not sent: …" is the whole sentence already. */
-    fun said(before: String, why: String): String = if (why.startsWith("Not sent")) why else "$before: $why"
+    /** [before], and why; the tower's own "Not sent: …" is the whole sentence already, and so is that nobody knows. */
+    fun said(before: String, why: String): String = if (why.startsWith("Not sent") || why == TowerSession.UNSURE) why else "$before: $why"
 
     /** Why an answer didn't go in, on its card. */
     fun notIn(why: String): String = said("It didn't go in", why)
@@ -428,6 +444,9 @@ object DecisionModel {
  */
 class DecisionHost(private val session: TowerSession, private val scope: CoroutineScope, private val snack: (String) -> Unit) {
     var words by mutableStateOf<Decision?>(null)
+    /** The words of [words] were sent and taken back. */
+    private var undone = false
+    fun wordsBack(d: Decision) { undone = true; words = d }
     var merging by mutableStateOf<Pr?>(null)
     /** What that PR does, in a sentence or two, as its card says it. */
     private var about by mutableStateOf<String?>(null)
@@ -454,7 +473,25 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
      * in order, from here.
      */
     /** False, with why, while the queue on screen is an old one: nothing is answered from it. */
-    private fun canAnswer(): Boolean = session.current().also { if (!it) snack(DecisionModel.OLD) }
+    private fun canAnswer(): Boolean = session.current().also { if (!it) tell(DecisionModel.OLD) }
+
+    /** Said inside the dialog the user types in: the app's own line would stand behind it. */
+    private var said by mutableStateOf<String?>(null)
+    /** Connected again: what was said of an old card is over. */
+    @Composable
+    private fun OldNoMore() {
+        val current by session.queueCurrent.collectAsStateWithLifecycle()
+        LaunchedEffect(current) { if (current && said == DecisionModel.OLD) said = null }
+    }
+    private fun tell(text: String) {
+        if (words != null || asking != null || holding != null) said = text else snack(text)
+    }
+
+    /** False, with why, when the card of [d] asks something else by now: what goes by its id alone would meet a question nobody has read. */
+    private fun stillAsks(d: Decision, not: String): Boolean {
+        val now = session.decisions.value.firstOrNull { it.id == d.id } ?: return true
+        return TypedFor.asksSame(d, now).also { if (!it) tell("$not: this has changed meanwhile. Look again.") }
+    }
 
     fun mergeAllTapped(d: Decision, list: List<DecisionPr>) {
         if (!canAnswer()) return
@@ -497,7 +534,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         scope.launch {
             session.answerQuestion(q.id, listOf(dev.herdertower.phone.api.TabAnswer(0, choice)), shownMs)
                 .onSuccess { snack("Answered: $label") }
-                .onFailure { snack(DecisionModel.said("Couldn't answer", TowerSession.describe(it))) }
+                .onFailure { snack(DecisionModel.said("Couldn't answer", TowerSession.why(it))) }
         }
     }
 
@@ -531,12 +568,12 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     var holding by mutableStateOf<Decision?>(null)
 
     /** On hold, with the user's words: off the queue and every count until it changes. */
-    fun hold(d: Decision, reason: String) {
-        if (!canAnswer()) return
+    fun hold(d: Decision, reason: String, done: (Boolean) -> Unit = {}) {
+        if (!canAnswer() || !stillAsks(d, "Not put on hold")) return done(false)
         scope.launch {
             session.holdDecision(d, reason)
-                .onSuccess { snack("On hold: it's off your queue until it changes.") }
-                .onFailure { snack(if (it is DecisionOver) it.message.orEmpty() else "Couldn't hold it: ${TowerSession.describe(it)}") }
+                .onSuccess { snack("On hold: it's off your queue until it changes."); done(true) }
+                .onFailure { tell(if (it is DecisionOver) it.message.orEmpty() else "Couldn't hold it: ${TowerSession.describe(it)}"); done(false) }
         }
     }
 
@@ -593,7 +630,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             d.prs.getOrNull(index)?.let(::merge) ?: snack("That pull request isn't there any more.")
             return
         }
-        scope.launch { session.answerDecision(d, index, shownMs).onFailure { failed(it, d) } }
+        scope.launch { session.answerTapped(d, index, shownMs).onFailure { if (TowerSession.neverWentIn(it)) failed(it, d) } }
     }
 
     /** More for a merge card's PRs (all, or [pr] alone): the card stays open; [done] says whether it went (the field clears then). */
@@ -602,20 +639,25 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         scope.launch {
             session.askMoreOnPrs(d, text, pr)
                 .onSuccess { snack(DecisionModel.noteSent(it)); done(true) }
-                .onFailure { snack(if (it is DecisionOver) it.message.orEmpty() else "Couldn't send it: ${TowerSession.describe(it)}"); done(false) }
+                .onFailure { tell(if (it is DecisionOver) it.message.orEmpty() else "Couldn't send it: ${TowerSession.describe(it)}"); done(false) }
         }
     }
 
+    /** What is typed for a merge card's sessions and hasn't gone yet: the same words in its field and in the dialog. */
+    fun asked(id: String): String = session.typedElse["ask:$id"].orEmpty()
+    fun keepAsked(id: String, text: String) = session.typedElse.keep("ask:$id", text)
+
     /** The user's own words; whether they went on their way (else the field keeps them). */
     fun sendWords(d: Decision, text: String, shownMs: Long): Boolean {
-        if (!canAnswer()) return false
+        if (!canAnswer() || !stillAsks(d, "Not sent")) return false
         sent = null
         if (undoMs > 0) {
             feel(Feel.Taken)
             session.answerSoon(d, null, text, undoMs, shownMs = shownMs)
             return true
         }
-        scope.launch { session.answerDecisionOther(d, text, shownMs).onFailure { failed(it, d) } }
+        // (Not known yet whether they are in: the card says so, or their own line once it is gone. A bar would still say it when they are.)
+        scope.launch { session.answerWords(d, text, shownMs).onFailure { if (TowerSession.neverWentIn(it)) failed(it, d) } }
         return true
     }
 
@@ -625,7 +667,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     private fun failed(e: Throwable, d: Decision) {
         // Its card says why, where the answer was tapped: not twice.
         if (e !is DecisionOver && session.decisions.value.any { it.id == d.id && it.error != null }) return
-        snack(if (e is DecisionOver) e.message.orEmpty() else DecisionModel.said("Couldn't answer", TowerSession.describe(e)))
+        snack(if (e is DecisionOver) e.message.orEmpty() else DecisionModel.said("Couldn't answer", TowerSession.why(e)))
     }
 
     /** Answers being taken back now, by their card (or question). */
@@ -654,7 +696,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
     }
 
     fun dismiss(d: Decision) {
-        if (!canAnswer()) return
+        if (!canAnswer() || !stillAsks(d, "Not dismissed")) return
         scope.launch { session.dismissDecision(d).onSuccess { snack("Dismissed.") }.onFailure { snack(TowerSession.describe(it)) } }
     }
 
@@ -666,22 +708,65 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
 
     @Composable
     fun Dialogs() {
+        OldNoMore()
         words?.let { d ->
             CoversCards()
-            // Taken back, or refused: the words are there again.
+            // Not sent, taken back or refused: the words are there again.
             var text by remember(d.id) { mutableStateOf(session.typedAnswers[d.id].orEmpty()) }
-            // What is typed answers the question the field opened with: it was in view since then.
-            val since = remember(d.id) { android.os.SystemClock.uptimeMillis() }
+            val queue by session.decisions.collectAsStateWithLifecycle()
+            // (Opened by Undo when its card is over already: it has left the queue, though this dialog never saw it there.)
+            val typed = remember(d.id) { TypedFor(d, android.os.SystemClock.uptimeMillis(), listed = undone && session.stands(d.id) == null) }
+            val ask = remember(typed, queue) { typed.look(queue.firstOrNull { it.id == d.id }, android.os.SystemClock.uptimeMillis()) }
+            // A press refused since the question changed: the notice says that nothing went.
+            var refused by remember(ask) { mutableStateOf(false) }
+            var copied by remember(ask) { mutableStateOf(false) }
+            // A changed question is read before it is answered, a long one too.
+            val read = remember(ask) { ReadThrough() }
+            val scroll = rememberScrollState()
+            LaunchedEffect(ask) { said = null }
+            val context = LocalContext.current
+            fun close() { words = null; undone = false; said = null }
             WordsDialog(
-                "Your answer", onClose = { words = null },
+                "Your answer", onClose = ::close,
+                // No card is left to open it from again: only Cancel gives the words up.
+                beside = { if (!ask.gone || copied || text.isBlank()) close() }, scroll = scroll,
                 confirm = {
+                    val unread = ask.sends && ask.changed && read.doneAt == null
+                    val large = LocalDensity.current.fontScale > 1.3f
                     TextButton(enabled = text.isNotBlank(), onClick = {
-                        if (sendWords(d, text.trim(), android.os.SystemClock.uptimeMillis() - since)) words = null
-                    }) { Text("Send") }
+                        val at = android.os.SystemClock.uptimeMillis()
+                        when {
+                            // (It stands where Send stood: a press meant for that must not scroll the question's start away.)
+                            unread && at - ask.since < STILL_MS -> refused = true
+                            unread -> {
+                                refused = true
+                                scope.launch { read.more(scroll) }
+                            }
+                            !ask.counts(at, read.doneAt) -> if (ask.changed || ask.gone) refused = true else said = JUST_HERE
+                            ask.gone -> {
+                                copyWords(context, text)
+                                copied = true
+                                session.unsentDone(d.id)
+                            }
+                            // Its card shows what changed; the words are there again when the field is opened from it.
+                            !ask.sends -> close()
+                            // What is typed answers the question in view: it was there since then.
+                            sendWords(ask.shown, text.trim(), at - ask.since) -> close()
+                        }
+                    }) { Text(if (ask.gone) "Copy" else if (unread) showRest(read, large) else if (!ask.sends) "See the card" else "Send") }
                 },
             ) {
-                Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted)
-                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("Say what should happen") })
+                // The notice and what is asked now come into view together, also where the dialog has to scroll.
+                val notice = remember(typed) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                LaunchedEffect(ask) {
+                    if (ask.gone || ask.changed) notice.fromItsTop()
+                }
+                Column(Modifier.bringIntoViewRequester(notice), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (ask.gone || ask.changed) InDialog(TypedFor.notice(ask, refused, copied))
+                    Text(ask.question, Modifier.readThrough(read), style = MaterialTheme.typography.bodyMedium, color = if (ask.changed) tc.text else tc.muted, fontWeight = if (ask.changed) FontWeight.SemiBold else null)
+                }
+                OutlinedTextField(text, { text = it; said = null; copied = false; session.typedAnswers.keep(d.id, it) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("Say what should happen") })
+                said?.let { InDialog(it) }
             }
         }
         merging?.let { p ->
@@ -736,16 +821,17 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         }
         asking?.let { d ->
             CoversCards()
-            var text by remember(d.id) { mutableStateOf("") }
+            var text by remember(d.id) { mutableStateOf(asked(d.id)) }
             var going by remember(d.id) { mutableStateOf(false) }
             // Which PR, when the card has several; null: all of them.
             var which by remember(d.id) { mutableStateOf<String?>(null) }
             WordsDialog(
-                "Ask for a change", onClose = { asking = null },
+                "Ask for a change", onClose = { asking = null; said = null },
                 confirm = {
                     TextButton(enabled = text.isNotBlank() && !going, onClick = {
                         going = true
-                        askMore(d, text.trim(), which) { ok -> going = false; if (ok) asking = null }
+                        said = null
+                        askMore(d, text.trim(), which) { ok -> going = false; if (ok) { keepAsked(d.id, ""); if (asking?.id == d.id) asking = null } }
                     }) { Text(if (going) "Sending…" else "Send") }
                 },
             ) {
@@ -754,28 +840,56 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
                     Toggle("All ${d.prs.size}", on = which == null) { which = null }
                     d.prs.forEach { p -> Toggle("#${p.number}", on = which == p.key) { which = p.key } }
                 }
-                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
+                OutlinedTextField(text, { text = it; said = null; keepAsked(d.id, it) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, placeholder = { Text("What should be different?") })
+                said?.let { InDialog(it) }
             }
         }
         holding?.let { d ->
             CoversCards()
-            var reason by remember(d.id) { mutableStateOf("") }
+            var reason by remember(d.id) { mutableStateOf(session.typedElse["hold:" + d.id].orEmpty()) }
+            var going by remember(d.id) { mutableStateOf(false) }
             WordsDialog(
-                "Put it on hold", onClose = { holding = null },
+                "Put it on hold", onClose = { holding = null; said = null },
                 confirm = {
-                    TextButton(onClick = {
-                        hold(d, reason.trim())
-                        holding = null
+                    TextButton(enabled = !going, onClick = {
+                        going = true
+                        said = null
+                        hold(d, reason.trim()) { ok -> going = false; if (ok) { session.typedElse.remove("hold:" + d.id); if (holding?.id == d.id) holding = null } }
                     }) { Text("Hold") }
                 },
             ) {
                 Text(d.title, style = MaterialTheme.typography.bodyMedium, color = tc.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text("It stays open, off your queue and uncounted, and comes back by itself when it changes.", style = MaterialTheme.typography.bodySmall, color = tc.faint)
-                OutlinedTextField(reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 1, maxLines = 4, placeholder = { Text("What it waits for (optional)") })
+                OutlinedTextField(reason, { reason = it; said = null; session.typedElse.keep("hold:" + d.id, it) }, Modifier.fillMaxWidth(), minLines = 1, maxLines = 4, placeholder = { Text("What it waits for (optional)") })
+                said?.let { InDialog(it) }
             }
         }
     }
 }
+
+/** Words typed so far, kept until they went in: an empty field keeps none. */
+private fun MutableMap<String, String>.keep(key: String, text: String) { if (text.isBlank()) remove(key) else put(key, text) }
+
+/** Puts the user's own words on the clipboard. */
+internal fun copyWords(context: android.content.Context, words: String) {
+    context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Your answer", words.trim()))
+}
+
+/** Brings its first line into view, however long it is, and comes back once the screen shows that. */
+internal suspend fun androidx.compose.foundation.relocation.BringIntoViewRequester.fromItsTop() {
+    // (What changed is laid out first.)
+    repeat(2) { withFrameNanos { } }
+    bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, 1f, 1f))
+    repeat(2) { withFrameNanos { } }
+}
+
+/** A line of the app's inside a dialog the user types in, read aloud when it comes. */
+@Composable
+internal fun InDialog(text: String) = Text(
+    text, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.decisionInk.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 8.dp)
+        .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+    style = MaterialTheme.typography.bodyMedium, color = tc.text,
+)
 
 @Composable
 fun rememberDecisionHost(session: TowerSession): DecisionHost {
@@ -802,17 +916,17 @@ fun DecisionCard(
     tag: String? = null,
     showSpace: Boolean = true,
 ) {
-    val steady = rememberSteady(d)
     val known by host.prs.collectAsStateWithLifecycle()
     val sets by host.questions.collectAsStateWithLifecycle()
-    val asks = SteadyModel.asks(steady.shown, known, DecisionModel.blockedSet(steady.shown, sets)?.id)
-    CompositionLocalProvider(LocalAsks provides asks) { CardOf(steady.shown, now, host, onQuestion, onSession, modifier, tag, showSpace, steady.showAll.takeIf { steady.more }, steady.answer) }
+    val steady = rememberSteady(d, DecisionModel.blockedSet(d, sets))
+    val asks = SteadyModel.asks(steady.shown, known, steady.set?.id)
+    CompositionLocalProvider(LocalAsks provides asks) { CardOf(steady, now, host, onQuestion, onSession, modifier, tag, showSpace) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardOf(
-    d: Decision,
+    steady: Steady,
     now: Long,
     host: DecisionHost,
     onQuestion: (String) -> Unit,
@@ -820,21 +934,19 @@ private fun CardOf(
     modifier: Modifier,
     tag: String?,
     showSpace: Boolean,
-    /** Words came since the card opened: shows them. */
-    onMore: (() -> Unit)?,
-    /** They answer what the user asked on it. */
-    answered: Boolean,
 ) {
+    val d = steady.shown
     val context = LocalContext.current
     val snack = LocalSnack.current
+    // What sends something goes only while the card still says what is so.
+    fun sends(label: String? = null, act: (Long) -> Unit): (Long) -> Unit = { ms -> if (steady.takes(label)) act(ms) else snack(SteadyModel.notSent(steady.news).substringBefore('\n')) }
     var menu by remember { mutableStateOf(false) }
     val known by host.prs.collectAsStateWithLifecycle()
-    val sets by host.questions.collectAsStateWithLifecycle()
     // Its "Merge all" the tower runs, if any: each PR's place in it, and Stop.
     val towerState by host.state.collectAsStateWithLifecycle()
     val chain = if (d.kind == "merge") remember(towerState?.merges, d.id) { dev.herdertower.phone.api.MergesApi.of(dev.herdertower.phone.api.MergesApi.parse(towerState?.merges), d.id) } else null
     // A blocked session whose dialog the tower has read since: answered here, with its own options.
-    val blocked = DecisionModel.blockedSet(d, sets)
+    val blocked = steady.set
     Card(modifier, strong = true) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Back from hold, or asked again: in amber, above the rest.
@@ -922,10 +1034,10 @@ private fun CardOf(
                     chain?.let { ChainBox(it, onStop = null) }
                     // Several go in: one button names exactly those, merged in order (each still shows what it does first).
                     val all = if (perPr(d) && !d.legacy) DecisionModel.mergeAllLabel(d, known) else null
-                    if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known), enabled = current) { host.mergeAllTapped(d, DecisionModel.goes(d, known)) }
+                    if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known), enabled = current, onClick = sends { host.mergeAllTapped(d, DecisionModel.goes(d, known)) })
                     // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
                     val order = DecisionModel.answerOrder(d)
-                    val small = if (d.kind == "merge" || !DecisionModel.answerable(d)) emptyList() else order.drop(DecisionModel.BIG_ANSWERS)
+                    val small = DecisionModel.smallAnswers(d)
                     if (DecisionModel.answerable(d)) order.filter { it !in small }.forEach { i -> val o = DecisionModel.shown(d, i, known)
                         // Left out of the merge: its words say so ("#840 isn't in this merge: it's a draft"), not a button.
                         val out = DecisionModel.leftOut(d, i, known)
@@ -941,19 +1053,19 @@ private fun CardOf(
                             QuietImpactLine(p.impact)
                         }
                         val label = if (out) DecisionModel.leftOutLabel(d, i, known) else if (all != null) d.prs.getOrNull(i)?.let { "Merge only #${it.number} into ${it.base.ifBlank { "its base" }}" } ?: o.label else o.label
-                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, enabled = !out && current, busy = going(i)) { host.answer(d, i, it) }
+                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, enabled = !out && current, busy = going(i), onClick = sends(o.label.takeIf { d.kind != "merge" }) { host.answer(d, i, it) })
                     }
                     if (small.isNotEmpty()) FlowRow(if (small.any(::going)) Modifier else back(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         small.forEach { i ->
                             val still = rememberStill(d.options[i].label, current)
-                            PillButton(d.options[i].label, Modifier.still(still), enabled = current, onClick = still.tap { host.answer(d, i, it) })
+                            PillButton(d.options[i].label, Modifier.still(still), enabled = current, whole = true, onClick = still.tap(sends(d.options[i].label) { host.answer(d, i, it) }))
                         }
                     }
                     // Under the Merge button: more for its PRs, in the user's words, and what was asked already.
                     if (DecisionModel.takesPrWords(d)) PrWords(d, host)
                     if (blocked != null) {
                         val opts = DecisionModel.blockedOptions(blocked)
-                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why, enabled = current) { host.answerSet(d, blocked, o.label, it) } }
+                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why, enabled = current, onClick = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) }) }
                         else BigAnswer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", primary = true) { onQuestion(blocked.id) }
                         d.sessions.firstOrNull { it.address == blocked.session }?.let { s ->
                             TextButton(onClick = { host.show(s) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(DecisionModel.showLabel(d, s), color = tc.muted) }
@@ -970,7 +1082,14 @@ private fun CardOf(
                         Text("Other answer", color = tc.muted)
                     }
                     // Under the answers: it moves none of them.
-                    if (onMore != null) TextButton(onClick = onMore, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (answered) "Your question is answered. Show it" else "There is more on this card now. Show it", color = tc.text) }
+                    if (steady.more) TextButton(onClick = steady.showAll, modifier = Modifier.heightIn(min = 48.dp)) { Text(
+                        when {
+                            steady.news == SteadyModel.News.Changed -> "This card has changed. Show it"
+                            steady.answer -> "Your question is answered. Show it"
+                            steady.news == SteadyModel.News.Answers -> "There are new answers now. Show them"
+                            else -> "There is more on this card now. Show it"
+                        }, color = tc.text,
+                    ) }
                 } }
             }
         }
@@ -985,7 +1104,7 @@ private fun CardOf(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PrWords(d: Decision, host: DecisionHost) {
-    var text by remember(d.id) { mutableStateOf("") }
+    var text by remember(d.id) { mutableStateOf(host.asked(d.id)) }
     var pick by remember(d.id) { mutableStateOf<String?>(null) }
     var sending by remember(d.id) { mutableStateOf(false) }
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -993,7 +1112,7 @@ private fun PrWords(d: Decision, host: DecisionHost) {
             Text(DecisionModel.noteLine(d, n), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
         OutlinedTextField(
-            text, { text = it }, Modifier.fillMaxWidth(), enabled = !sending, minLines = 1, maxLines = 6,
+            text, { text = it; host.keepAsked(d.id, it) }, Modifier.fillMaxWidth(), enabled = !sending, minLines = 1, maxLines = 6,
             placeholder = { Text(DecisionModel.PR_WORDS_HINT, color = tc.faint) },
             colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(focusedTextColor = tc.text, unfocusedTextColor = tc.text, focusedBorderColor = tc.accent, unfocusedBorderColor = tc.edge, cursorColor = tc.accent),
             shape = RoundedCornerShape(18.dp),
@@ -1007,7 +1126,7 @@ private fun PrWords(d: Decision, host: DecisionHost) {
                 sending = true
                 host.askMore(d, text, pick) { ok ->
                     sending = false
-                    if (ok) { text = ""; pick = null }
+                    if (ok) { text = ""; host.keepAsked(d.id, ""); pick = null }
                 }
             }
         }
@@ -1169,22 +1288,24 @@ private fun Sending(sending: Boolean, inButton: Boolean, answers: @Composable ()
  * ([onOpen]), where that isn't on screen already.
  */
 @Composable
-fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, /** The answer to what they asked is on its card. */ told: Boolean = false, onOpen: (() -> Unit)? = null) {
+fun AnsweredRow(a: TowerSession.AnsweredHere, went: DecisionModel.Went, modifier: Modifier = Modifier, /** What became of the question they asked on it, once that is known. */ heard: AnswerLineModel.Heard = AnswerLineModel.Heard.Waits, onOpen: (() -> Unit)? = null) {
     val failed = went == DecisionModel.Went.Failed
+    val told = heard != AnswerLineModel.Heard.Waits
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tc.card)
             .then(if ((failed && !a.onHold || told) && onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = "Open this decision", onClick = onOpen) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when (went) {
+        if (heard == AnswerLineModel.Heard.Nobody) Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text)
+        else when (went) {
             DecisionModel.Went.Reading, DecisionModel.Went.OnItsWay -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.live)
             DecisionModel.Went.In, DecisionModel.Went.Asked -> Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = tc.ok)
             DecisionModel.Went.Failed -> Icon(Icons.Filled.ErrorOutline, null, Modifier.size(18.dp), tint = tc.failed)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(if (told) "Your question is answered" else DecisionModel.wentLine(a, went), style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(when (heard) { AnswerLineModel.Heard.Answered -> AnswerLineModel.ANSWERED; AnswerLineModel.Heard.Nobody -> AnswerLineModel.NOBODY; else -> DecisionModel.wentLine(a, went) }, style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(a.decision.title, style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

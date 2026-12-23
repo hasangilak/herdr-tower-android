@@ -52,6 +52,37 @@ class DecisionsTest {
         assertTrue(DecisionsApi.failing(Decision(kind = "merge", prs = listOf(pr.copy(checks = "pass")))))
     }
 
+    @Test fun aQuestionThatReachedNobodyIsReadWithAndWithoutItsMark() {
+        fun card(mark: String) = TowerJson.decodeFromString(Decision.serializer(), """{"id":"d1","kind":"question","title":"Ship it?","again":{"why":"line","at_ms":10},
+            "asked_back":[{"n":1,"words":"is it tested?","at_ms":10,"answer":"","by":"","answered_ms":null$mark}]}""")
+        val marked = card(""","unreached":"The tower isn't running"""")
+        assertTrue(marked.unheard)
+        assertEquals("The tower isn't running", marked.askedBack.single().unreached)
+        for (none in listOf("", ""","unreached":""""", ""","unreached":null""")) {
+            assertFalse("none: $none", card(none).askedBack.single().nobody)
+            assertFalse("its line has the question's own time: it waits", card(none).unheard)
+            assertTrue("a tower before that: another time", card(none).copy(again = DecisionBack("line", 40)).unheard)
+        }
+    }
+
+    /** The tower's line for it has the time that was found out, which is no question's: the reason in its words tells whose it is. */
+    @Test fun theLineAboutAQuestionNobodyGotIsStillAboutTheirQuestion() {
+        val lost = AskedBack(1, "is it tested?", 10, unreached = "The tower isn't running. Start it with tower up.")
+        val seen = Decision(id = "d1", again = DecisionBack("Waiting for the answer to \"is it tested?\", asked", 10), askedBack = listOf(lost.copy(unreached = "")))
+        val line = "Your question \"is it tested?\" reached nobody (The tower isn't running. Start it with tower up). Asked"
+        val now = seen.copy(again = DecisionBack(line, 40), askedBack = listOf(lost))
+        assertTrue(now.againIsTheirQuestion)
+        assertTrue("the same question to the user: a held answer goes in", DecisionsApi.sameAsking(seen, now))
+        assertTrue("with the question's own time too", now.copy(again = DecisionBack(line, 10)).againIsTheirQuestion)
+        // What really asks again has other words, and says so.
+        val again = now.copy(again = DecisionBack("Asked again: you answered No", 40))
+        assertFalse(again.againIsTheirQuestion)
+        assertFalse(DecisionsApi.sameAsking(seen, again))
+        // A reason of nothing stands in every line.
+        for (none in listOf(".", " . ", "...")) assertFalse("'$none'", again.copy(askedBack = listOf(lost.copy(unreached = none))).againIsTheirQuestion)
+        assertFalse("answered since", now.copy(askedBack = listOf(lost.copy(answer = "Yes.", answeredMs = 30))).againIsTheirQuestion)
+    }
+
     @Test fun aMutedSpacesDecisionIsLeftOutOfTheMainQueue() {
         val all = listOf(Decision(id = "a"), Decision(id = "b", muted = true), Decision(id = "c", state = "answering"))
         assertEquals(listOf("a", "c"), DecisionsApi.main(all).map { it.id })
@@ -272,6 +303,13 @@ class DecisionsTest {
         assertTrue("words that were only added", DecisionsApi.sameQuestion(seen, seen.copy(titleFull = "Run the tidy-up now?", full = "All of it", summary = "Sorts", count = 2)))
         assertFalse("another question", DecisionsApi.sameQuestion(seen, seen.copy(title = "Empty the shelf?")))
         assertFalse("another command", DecisionsApi.sameQuestion(seen.copy(full = "sort"), seen.copy(full = "sort --all")))
+        // The tower words it anew: its title and its whole title are the new words then, and `asked` has the first ones.
+        val codes = seen.copy(title = "S2-04 as (b)?", titleFull = "S2-04 as (b)?", asked = "")
+        val worded = codes.copy(title = "Who gets the gift note?", titleFull = "Who gets the gift note?", asked = "S2-04 as (b)?")
+        assertTrue("other words for it", DecisionsApi.sameQuestion(codes, worded) && DecisionsApi.sameQuestion(worded, codes))
+        assertTrue("and others again", DecisionsApi.sameQuestion(worded, worded.copy(title = "Who gets the note?", titleFull = "Who gets the note?")))
+        assertFalse("another question in the same words' place", DecisionsApi.sameQuestion(worded, worded.copy(asked = "S2-05 as (b)?")))
+        assertFalse("another question, not worded anew", DecisionsApi.sameQuestion(worded, codes.copy(title = "S2-05 as (b)?", titleFull = "S2-05 as (b)?")))
         assertFalse("asked again", DecisionsApi.sameQuestion(seen, seen.copy(again = DecisionBack(atMs = 7))))
         val risk = Scores(risk = "low", riskWhy = "", confidence = 0.9, brainConfidence = 0.9, decided = "escalate", decidedWhy = "", line = "")
         assertFalse("the risk turned out high", DecisionsApi.sameQuestion(seen.copy(scores = risk), seen.copy(scores = risk.copy(risk = "high"))))
@@ -304,5 +342,66 @@ class DecisionsTest {
         assertTrue(d.askedBack.isEmpty() && d.news == null)
         assertNull(TowerJson.decodeFromString(TowerState.serializer(), """{"phase":"idle"}""").answersWaiting)
         assertFalse(TowerJson.decodeFromString(DecisionAnswered.serializer(), """{"id":"d"}""").reading)
+    }
+
+    /** What the tower keeps of a card proves that an answer whose reply was lost is in, or that it isn't. */
+    @Test fun whatACardWasAnsweredWith() {
+        fun took(d: Decision, words: String) = DecisionsApi.took(d, words, emptySet())
+        val d = Decision(id = "d1", state = "answered", by = "phone:p1", answer = "Green,  but darker")
+        assertEquals(true, took(d, "Green, but darker\n"))
+        assertEquals("another phone, or cut", null, took(d, "Green"))
+        assertEquals(false, took(d.copy(by = "mac"), "Green"))
+        assertEquals(null, took(d.copy(by = ""), "Green"))
+        assertEquals(false, took(d.copy(state = "open", answer = ""), "Green"))
+        assertEquals(false, took(d.copy(state = "dismissed"), "Green"))
+        assertEquals(null, took(d, ""))
+    }
+
+    /** They were a question: only one that is new since they went, and only as they were typed. */
+    @Test fun anOldQuestionOnACardIsNotTheAnswer() {
+        fun card(state: String, vararg questions: String) = Decision(id = "d1", state = state, by = "mac", answer = "No", askedBack = questions.mapIndexed { i, q -> AskedBack(i + 1, q, answer = "Yes.") })
+        assertEquals("another question, an hour ago", false, DecisionsApi.took(card("open", "Why not Green?"), "Green", setOf(1)))
+        assertEquals("new, and has the word in it", false, DecisionsApi.took(card("open", "Why not Green?"), "Green", emptySet()))
+        assertEquals("the Mac said no", false, DecisionsApi.took(card("answered", "Yes, but is it backed up?"), "Yes", setOf(1)))
+        assertEquals("the same words, asked before", false, DecisionsApi.took(card("open", "is it backed up"), "is it backed up", setOf(1)))
+        assertEquals(true, DecisionsApi.took(card("open", "Why not Green?", "is it  backed up"), "is it backed up\n", setOf(1)))
+        assertEquals("answered after that", true, DecisionsApi.took(card("answered", "is it backed up"), "is it backed up", emptySet()))
+        assertEquals("which are new isn't known", null, DecisionsApi.took(card("open", "is it backed up"), "is it backed up", null))
+    }
+
+    /** The words of an answer that waits for its session's turn, as the tower writes them. */
+    @Test fun whatAWaitingAnswerSays() {
+        fun says(answer: String, words: String) = DecisionsApi.says(WaitingAnswer(question = "q1", answer = answer), words)
+        assertTrue(says("The one by the wall", "The one by the wall\n"))
+        assertTrue("each on its line", says("1. Long\n2. No bark", "No bark"))
+        assertTrue(says("1. Mine\n2. No bark", "Mine\n\nNo bark"))
+        assertTrue("beside what was picked", says("1. Long; Round; and one more\n2. No bark", "and one more"))
+        assertTrue("their own number", says("2. of May", "2. of May"))
+        assertTrue(says("Two lines\nof mine", "Two lines\nof mine"))
+        assertFalse("a word in it", says("1. Long\n2. No bark", "bark"))
+        assertFalse("one of them only", says("1. Mine\n2. No bark", "Mine\n\nGravel"))
+        assertFalse(says("Long", ""))
+    }
+
+    /** Several questions: what each was answered, whole. */
+    @Test fun whatASetWasAnsweredWith() {
+        val names = listOf("Beds", "Which bed?", "Paths", "What goes on the paths?")
+        val set = Decision(id = "d1", state = "answered", questionId = "q1", answer = "Beds: The long one; Paths: No bark")
+        fun took(answer: String, words: String) = DecisionsApi.took(set.copy(answer = answer), words, emptySet(), names)
+        assertEquals(true, took(set.answer, "The long one\n\nNo bark"))
+        assertEquals("one was picked", true, took(set.answer, "No bark"))
+        assertEquals("one of them only", null, took(set.answer, "The long one\n\nGravel"))
+        assertEquals("a word in it", null, took(set.answer, "bark"))
+        assertEquals(null, took("Beds: Nothing; Paths: No bark", "No"))
+        assertEquals(null, took("in its terminal: there is no need", "no"))
+        assertEquals("their own colon and semicolon", true, took("Beds: Mine: no; Paths: Long; short", "Long; short"))
+        assertEquals("what follows a colon of theirs is no answer", null, took("Beds: Mine: no; Paths: Long", "no"))
+        assertEquals("whoever's name is on it, its words don't say who else's they are", null, DecisionsApi.took(set.copy(by = "mac"), "Gravel", emptySet(), names))
+        assertEquals("one question has no name before it", true, took("The one by the wall", "The one by the wall"))
+        assertEquals("by its question, without a title", true, took("Which bed?: Mine; Paths: Long", "Mine"))
+        val asked = set.copy(state = "open", answer = "", askedBack = listOf(AskedBack(1, "Which is dry?\nIs bark dear?")))
+        assertEquals("their fields in one question", true, DecisionsApi.took(asked, "Is bark dear?", emptySet(), names))
+        assertEquals(true, DecisionsApi.took(asked, "Which is dry?\n\nIs bark dear?", emptySet(), names))
+        assertEquals(false, DecisionsApi.took(asked, "bark", emptySet(), names))
     }
 }

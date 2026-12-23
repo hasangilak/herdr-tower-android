@@ -151,6 +151,9 @@ fun OpenQueue(
     val doneWaits = done?.let { a -> later.firstOrNull { it.target == a.decision.id } }
     var saidAbove by remember { mutableStateOf(false) }
     val laterBelow = if (saidAbove && LocalDensity.current.fontScale <= 1.3f) later - setOfNotNull(doneWaits) else later
+    // (The line above the card has a Copy for the last one.)
+    val unsent by session.unsent.collectAsStateWithLifecycle()
+    val unsentBelow = if (saidAbove && done?.over != null) unsent.filter { it.id != done.decision.id } else unsent
     val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val missed = waiting.lastOrNull { (it.error != null || done?.lost == true && it.id == done.decision.id) && it.id != focus?.id }
@@ -213,7 +216,10 @@ fun OpenQueue(
                                 }
                             }
                         }
-                        val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, asked?.takeIf { it.news != null || it.unheard }?.again?.atMs)
+                        val heard = asked?.let { AnswerLineModel.heard(it, done!!) }
+                        // (That nobody got it has no time of its own: the card's line keeps the question's. It counts from when it is seen here.)
+                        val heardAt = rememberSaveable(asked?.id, heard) { System.currentTimeMillis() }
+                        val wantsAt = if (!says || done == null) 0 else AnswerLineModel.wantsAt(done, DecisionModel.went(done, decisions), doneWaits != null, if (heard == AnswerLineModel.Heard.Nobody) heardAt else asked?.takeIf { it.news != null }?.again?.atMs)
                         val below: @Composable () -> Unit = { if (missed != null) WrongLine(missed) { picked = missed.id } else went() }
                         // A lost connection has its line at the top already; and in large letters what can go wrong needs the room more than a reply does (what a command did is said for a moment, with its Undo).
                         val risky = LocalDensity.current.fontScale > 1.3f && focus?.let { FaceModel.warning(it, LocalImpact.current) } != null
@@ -225,7 +231,7 @@ fun OpenQueue(
                             session.takeBack()?.let {
                                 feel(Feel.Back)
                                 picked = it.decision.id
-                                if (it.typed) host.words = it.decision
+                                if (it.typed) host.wordsBack(it.decision)
                             }
                         } else if (!tight) below()
                         // By its own key: what was unfolded in one card isn't unfolded in the next.
@@ -233,11 +239,13 @@ fun OpenQueue(
                             if (gone != null) Receipt(gone, session, host)
                             else if (focus != null) key(focus.id) {
                                 OpenCard(focus, now, host, onQuestion, onSession, room = view, least = (view - UNDER) * share - LINE * if (tight) 1 else 2, modifier = Modifier.onSizeChanged { place.high = it.height }, answers = (!typing || view > 300.dp) && !(tiny && last != null))
-                            } else {
-                                Text(
+                            } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (!current || unsentBelow.isEmpty()) Text(
                                     if (current) "The next one shows here." else if (readAt > 0) "Nothing waited at ${dayClock(readAt)}." else if (reach) "Reading your queue…" else "Your queue shows here when the Mac can be reached.",
                                     Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
                                 )
+                                // In the card's place, under the thumb: under it they would be off the screen.
+                                unsentBelow.forEach { key(it.id) { UnsentRow(it, session) } }
                             }
                         }
                     }
@@ -247,6 +255,7 @@ fun OpenQueue(
                     items(rest, key = { "r" + it.id }) { d -> WaitingRow(d, now) { picked = d.id } }
                 }
                 items(laterBelow, key = { "w" + it.target }) { w -> WaitsRow(w, host) { picked = it } }
+                if (focus != null || gone != null) items(unsentBelow, key = { "u" + it.id }) { UnsentRow(it, session) }
                 // Answered elsewhere, or by the tower.
                 items(busy, key = { "b" + it.id }) { DecisionDone(it) }
                 if (onHold.isNotEmpty()) {
@@ -338,7 +347,7 @@ fun SpaceCards(
         session.takeBack()?.let {
             feel(Feel.Back)
             picked = it.decision.id
-            if (it.typed) host.words = it.decision
+            if (it.typed) host.wordsBack(it.decision)
         }
     } else if (missed != null) WrongLine(missed) {
         picked = missed.id
@@ -368,6 +377,7 @@ fun SpaceCards(
             }
         }
     }
+    session.unsent.collectAsStateWithLifecycle().value.filter { it.space.equals(space, ignoreCase = true) && !(sent && done.over != null && it.id == done.decision.id) }.forEach { key("u" + it.id) { UnsentRow(it, session) } }
     decisions.filter { d -> !d.yours && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }.forEach { DecisionDone(it) }
     if (onHold.isNotEmpty()) SectionLabel(DecisionModel.holdLabel(onHold.size))
     onHold.forEach { d -> key(d.id) { HeldRow(d, now, host, onQuestion, onSession, room, showSpace = false) } }
@@ -411,8 +421,9 @@ private fun WaitingRow(d: Decision, now: Long, showSpace: Boolean = true, onClic
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(head, style = MaterialTheme.typography.bodyLarge, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        // The user asked something on it: that the answer is there is what they look for.
-        if (d.news != null) Text("Your question is answered", style = MaterialTheme.typography.bodySmall, color = tc.live, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The user asked something on it: that the answer is there, or that none will come, is what they look for.
+        if (d.news != null) Text(AnswerLineModel.ANSWERED, style = MaterialTheme.typography.bodySmall, color = tc.live, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else if (d.askedBack.any { it.nobody }) Text(AnswerLineModel.NOBODY, style = MaterialTheme.typography.bodySmall, color = tc.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         else Text(FaceModel.line(d, now, showSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

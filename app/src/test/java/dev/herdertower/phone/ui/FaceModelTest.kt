@@ -283,6 +283,52 @@ class FaceModelTest {
         assertFalse("nothing asked", Decision(again = DecisionBack("asked again", 40)).unheard)
     }
 
+    /** Later towers mark the question itself, and their line keeps the time it was asked: the time says nothing then. */
+    @Test fun aQuestionThatReachedNobodySaysSoItself() {
+        val asked = AskedBack(1, "is it tested?", 10)
+        val lost = asked.copy(unreached = "The tower isn't running")
+        fun card(at: Long, vararg q: AskedBack) = Decision(id = "d", askedBack = q.toList(), again = DecisionBack("why", at))
+        fun here(words: String) = TowerSession.AnsweredHere(Decision(id = "d"), words, 1, asked = true)
+        fun says(d: Decision, words: String = "is it tested?", large: Boolean = false) = AnswerLineModel.asked(d, here(words), large)
+
+        assertEquals("Your question reached nobody", says(card(10, lost)))
+        assertEquals("Nobody got it", says(card(10, lost), large = true))
+        assertTrue(card(10, lost).unheard)
+        assertEquals("reached after all: the mark goes", "Asked: is it tested?", says(card(10, asked)))
+        assertEquals("Your question is answered", says(card(20, lost.copy(answer = "Yes.", answeredMs = 20))))
+
+        // Two on one card: each has its own fate.
+        val other = AskedBack(2, "who made it?", 15)
+        assertEquals("the other one is lost, this one waits", "Asked: is it tested?", says(card(15, asked, other.copy(unreached = "no tower"))))
+        assertEquals("Your question reached nobody", says(card(15, asked, other.copy(unreached = "no tower")), "who made it?"))
+        val told = asked.copy(answer = "Yes.", answeredMs = 20)
+        assertEquals("the first has its answer, the last asked reached nobody", "Your question reached nobody", says(card(20, told, other.copy(unreached = "no tower")), "who made it?"))
+        assertEquals("Your question is answered", says(card(20, told, other.copy(unreached = "no tower"))))
+
+        // The line of the tower has them all: it stands on the face, and nothing twice.
+        assertTrue(FaceModel.cameBack(card(20, told, other.copy(unreached = "no tower"))) != null)
+        assertEquals(emptyList<AskedBack>(), FaceModel.shownExchange(card(20, told, other.copy(unreached = "no tower"))))
+
+        // The other one reached nobody after that: the line has a time of its own then, and says both.
+        val both = card(40, told, other.copy(unreached = "no tower")).let { it.copy(again = it.again!!.copy(why = "1. You asked \"is it tested?\": Yes. Answered.\n2. Your question \"who made it?\" reached nobody (no tower). Asked")) }
+        assertEquals("the first answer stands there once", emptyList<AskedBack>(), FaceModel.shownExchange(both))
+        assertEquals("this one is answered all the same", "Your question is answered", says(both))
+        assertEquals("Your question reached nobody", says(both, "who made it?"))
+    }
+
+    /** Before the new layout only the answer was told there: what an older tower says by the time stays on the card. */
+    @Test fun theOldLayoutTellsItByTheMarkOnly() {
+        val asked = AskedBack(1, "is it tested?", 10)
+        val a = TowerSession.AnsweredHere(Decision(id = "d"), "is it tested?", 1, asked = true)
+        fun heard(q: AskedBack, at: Long, by: TowerSession.AnsweredHere = a) = AnswerLineModel.heardOf(by, listOf(Decision(id = "d", askedBack = listOf(q), again = DecisionBack("why", at))))
+        assertEquals(AnswerLineModel.Heard.Waits, heard(asked, 10))
+        assertEquals(AnswerLineModel.Heard.Waits, heard(asked, 40))
+        assertEquals(AnswerLineModel.Heard.Nobody, heard(asked.copy(unreached = "no tower"), 10))
+        assertEquals(AnswerLineModel.Heard.Answered, heard(asked.copy(answer = "Yes.", answeredMs = 20), 20))
+        assertEquals("an answer, no question", AnswerLineModel.Heard.Waits, heard(asked.copy(unreached = "no tower"), 10, a.copy(asked = false)))
+        assertEquals("its card is gone", AnswerLineModel.Heard.Waits, AnswerLineModel.heardOf(a, emptyList()))
+    }
+
     /** A card from further down is answered and asks something back: it waits its turn, the card that is open by then stays. */
     @Test fun aPickedCardThatComesBackDoesNotTakeThePlace() {
         val (a, b) = listOf("a", "b").map { Decision(id = it, kind = "question", title = it) }
@@ -294,5 +340,32 @@ class FaceModelTest {
         assertNull("the queue was empty in between", DecisionModel.stillPicked("b", stood = "b", now = null))
         assertEquals("opened from its notification before it is on the list", "b", DecisionModel.stillPicked("b", stood = "a", now = "a"))
         assertEquals("b", DecisionModel.stillPicked("b", stood = "b", now = "b"))
+    }
+
+    @Test fun whatAnAnswerWasCalledFirstIsALineOfItsOwn() {
+        assertEquals("First called: (b)" to "the tests pass", FaceModel.reason("First called: (b)\nthe tests pass"))
+        assertEquals("In other words: Prices first" to "", FaceModel.reason("In other words: Prices first"))
+        assertEquals("a reason in two lines is just that", "" to "the tests pass\nand it is smaller", FaceModel.reason("the tests pass\nand it is smaller"))
+        assertEquals("" to "", FaceModel.reason(""))
+    }
+
+    /** Nobody says yes to a delete they can't read to its end: what stands whole nowhere else on the card is its headline, whole. */
+    @Test fun aQuestionInItsOwnWordsIsNotCut() {
+        val own = "Shall I delete the 14 old label files in the shed folder, which nothing reads since the move in spring, now that the backup is done?"
+        val d = Decision(kind = "question", title = own, asked = "")
+        assertEquals(Int.MAX_VALUE, FaceModel.headLines(d, own, warned = false))
+        assertEquals("a tower that doesn't tell, and a warning", Int.MAX_VALUE, FaceModel.headLines(d.copy(asked = null), own, warned = true))
+        assertEquals("a tower that doesn't tell", 3, FaceModel.headLines(d.copy(asked = null), own, warned = false))
+        assertEquals("it stands whole under the headline", 3, FaceModel.headLines(d.copy(asked = own), "Delete the old label files?", warned = true))
+        assertEquals("a whole page is in Details", 3, FaceModel.headLines(d, own + own, warned = true))
+        assertEquals("a merge says what it does", 3, FaceModel.headLines(d.copy(kind = "merge"), own, warned = true))
+    }
+
+    /** "As before" has a line under an answer only when it is a big one: what it was called first needs that line on each of them. */
+    @Test fun anAnswerWithItsFirstNameIsABigOne() {
+        val d = Decision(kind = "question", title = "Which plan?", options = listOf(
+            dev.herdertower.phone.api.DecisionOption("Wood", why = "reads well"), dev.herdertower.phone.api.DecisionOption("Plastic", pick = true), dev.herdertower.phone.api.DecisionOption("Leave them", why = "no work")))
+        assertEquals(listOf(2), DecisionModel.smallAnswers(d))
+        assertEquals(emptyList<Int>(), DecisionModel.smallAnswers(d.copy(options = d.options.map { it.copy(why = "First called: (c)") })))
     }
 }

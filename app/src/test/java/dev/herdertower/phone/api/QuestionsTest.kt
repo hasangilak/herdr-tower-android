@@ -26,6 +26,28 @@ class QuestionsTest {
 
     private val q = TowerJson.decodeFromString(Question.serializer(), doc)
 
+    /** The same dialog, read again, comes under a new id that names the one before; for a moment both are open. */
+    @Test fun aSetReadAgainStandsForTheOneBefore() {
+        val again = TowerJson.decodeFromString(Question.serializer(), doc.replace("q2bd2c2bc9b6a", "q9").dropLast(1) + ""","replaces":"${q.id}"}""")
+        assertEquals("q9", QuestionsApi.standsFor(listOf(q, again), q.id)?.id)
+        assertEquals("q9", QuestionsApi.standsFor(listOf(again), q.id)?.id)
+        assertEquals("q9", QuestionsApi.standsFor(listOf(q, again), "q9")?.id)
+        assertEquals(q.id, QuestionsApi.standsFor(listOf(q), q.id)?.id)
+        assertNull(QuestionsApi.standsFor(emptyList(), q.id))
+    }
+
+    @Test fun theSameQuestionIsToldAsTheTowerTellsIt() {
+        val a = q.tabs[0]
+        fun same(b: QuestionTab) = QuestionsApi.sameTab(a, b)
+        assertTrue(same(a.copy(answered = true, options = a.options.map { it.copy(description = "more") })))
+        assertTrue("wrapped by the terminal", same(a.copy(question = "Which database should\n the app use?")))
+        assertTrue("cut by the screen", QuestionsApi.sameTab(a.copy(question = "Which database should…"), a))
+        assertFalse(same(a.copy(question = "Which database should go?")))
+        assertFalse("another order: a place means another answer", same(a.copy(options = a.options.reversed())))
+        assertFalse(same(a.copy(multi = !a.multi)))
+        assertFalse("not read yet", QuestionsApi.sameTab(a.copy(question = ""), a.copy(question = "")))
+    }
+
     @Test fun readsTheSet() {
         assertEquals("Claude in eyzflow", q.who)
         assertEquals(3, q.tabs.size)

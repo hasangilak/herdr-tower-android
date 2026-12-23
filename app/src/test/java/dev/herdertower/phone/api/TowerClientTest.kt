@@ -67,6 +67,31 @@ class TowerClientTest {
         assertTrue("still several at once (${most.get()})", most.get() >= 3)
     }
 
+    /** Pairing, a plain call and the stream: the tower knows the app's version from the first word on. */
+    @Test fun everyCallTellsTheAppsVersion() = runBlocking {
+        val c = TowerClient(Endpoint(server.hostName, server.port, fp), { token }, app = { AppVersion("0.200", 200) })
+        fun told() = taken().let { it.headers["App-Version"] to it.headers["App-Build"] }
+        server.enqueue(json("""{"token": "htk_abc", "device": {"id": "d_1", "name": "Pixel 9"}, "fingerprint": "$fp", "api": 1}"""))
+        c.pair("48213907", "Pixel 9")
+        assertEquals("0.200" to "200", told())
+        server.enqueue(json("""{"spaces": []}"""))
+        c.spaces()
+        assertEquals("0.200" to "200", told())
+        server.enqueue(MockResponse.Builder().code(200).setHeader("Content-Type", "text/event-stream").body("event: hello\ndata: {\"api\": 1}\n\n").build())
+        runCatching { kotlinx.coroutines.withTimeoutOrNull(3_000) { c.events(voice = false).toList() } }
+        assertEquals("0.200" to "200", told())
+    }
+
+    @Test fun aVersionTheHeadersCantCarryIsLeftOutWhole() = runBlocking {
+        for (v in listOf(null, AppVersion("", 200), AppVersion("0.200", 0), AppVersion("0.200 é", 200))) {
+            server.enqueue(json("""{"spaces": []}"""))
+            TowerClient(Endpoint(server.hostName, server.port, fp), { token }, app = { v }).spaces()
+            val req = taken()
+            assertNull("$v", req.headers["App-Version"])
+            assertNull("$v", req.headers["App-Build"])
+        }
+    }
+
     @Test fun pairsWithoutATokenAndReturnsTheTokenOnce() = runBlocking {
         token = null
         server.enqueue(json("""{"token": "htk_abc", "device": {"id": "d_3fa9c2e1", "name": "Pixel 9"}, "fingerprint": "$fp", "api": 1}"""))
@@ -480,6 +505,33 @@ class TowerClientTest {
         } catch (e: UnreachableException) {
             assertTrue(e.message!!.isNotEmpty())
         }
+    }
+
+    /** Whether an answer can have arrived: only when some of its request went out. */
+    @Test fun whatNeverWentOutIsKnown() = runBlocking {
+        fun sockets(connect: (() -> Unit) -> Unit) = object : javax.net.SocketFactory() {
+            override fun createSocket() = object : java.net.Socket() {
+                override fun connect(to: java.net.SocketAddress, timeout: Int) = connect { super.connect(to, timeout) }
+            }
+            override fun createSocket(host: String, port: Int) = createSocket()
+            override fun createSocket(host: String, port: Int, local: java.net.InetAddress, localPort: Int) = createSocket()
+            override fun createSocket(host: java.net.InetAddress, port: Int) = createSocket()
+            override fun createSocket(host: java.net.InetAddress, port: Int, local: java.net.InetAddress, localPort: Int) = createSocket()
+        }
+        suspend fun fails(connect: (() -> Unit) -> Unit = { it() }, answer: MockResponse? = null, vararg at: String = arrayOf("127.0.0.1")): UnreachableException {
+            answer?.let(server::enqueue)
+            val http = okhttp3.OkHttpClient.Builder().socketFactory(sockets(connect)).dns { at.map(java.net.InetAddress::getByName) }.build()
+            val c = TowerClient(Endpoint("mac.test", server.port, fp), { token }, http)
+            return runCatching { c.answerDecision("d1", "{}") }.exceptionOrNull() as UnreachableException
+        }
+        assertTrue("the Mac is asleep", fails({ throw java.net.SocketTimeoutException("connect timed out") }).neverSent)
+        assertTrue("refused", fails({ throw java.net.ConnectException("refused") }).neverSent)
+        assertFalse("its reply is lost", fails(answer = MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()).neverSent)
+        // The Mac has two addresses, and OkHttp tries the other one by itself when the connection breaks: the first try may have arrived, whatever that one meets.
+        var there = false
+        var again = 0
+        assertFalse("the second try", fails({ real -> if (there) { again++; throw java.net.ConnectException("refused") }; real(); there = true }, MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build(), "127.0.0.1", "127.0.0.2").neverSent)
+        assertTrue("there was one", again > 0)
     }
 
     @Test fun theProbeReadsTheFingerprintForManualPairing() {

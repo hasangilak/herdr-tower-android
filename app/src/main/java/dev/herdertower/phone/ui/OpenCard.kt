@@ -88,8 +88,15 @@ import dev.herdertower.phone.api.Pr
 /** Less room than this for the card: a small phone, or the keyboard. */
 private val SHORT = 460.dp
 
+/** The empty room under a card's last line of words. */
+private val UNDER_WORDS = 10.dp
+
+/** What the button beside "Something else…" can say: it is as wide as the widest of them ([SteadyModel.word]), whatever it says now. */
+private val SMALL_WORDS = listOf("Details ▾", "New details ▾", "New answers ▾", "This changed ▾")
+private val BIG_WORDS = listOf("Details ▾", "Answer ▾")
+
 /** One answer of the open card. The [pick] is first and the only filled one; [why] stands under its words. */
-private class Answer(val label: String, val pick: Boolean = false, val why: String = "", val enabled: Boolean = true, val busy: Boolean = false, val said: String? = null, /** Its line is never cut. */ val whole: Boolean = false, val act: (Long) -> Unit)
+private class Answer(val label: String, val pick: Boolean = false, val why: String = "", val enabled: Boolean = true, val busy: Boolean = false, val said: String? = null, /** Its line is never cut. */ val whole: Boolean = false, /** What it was called first: a line of its own above [why], never cut. */ val first: String = "", val act: (Long) -> Unit)
 
 /** A command longer than this is cut on the card's face (it scrolls there), whole in Details. */
 private const val COMMAND_LINES = 12
@@ -117,9 +124,9 @@ fun OpenCard(
     /** While the user types to the tower on a small screen there is no room for both: its words stay, its answers wait. */
     answers: Boolean = true,
 ) {
-    val steady = rememberSteady(d)
     val known by host.prs.collectAsStateWithLifecycle()
     val sets by host.questions.collectAsStateWithLifecycle()
+    val steady = rememberSteady(d, DecisionModel.blockedSet(d, sets))
     var notSent by remember(d.id) { mutableStateOf<Pair<String, Long>?>(null) }
     val big = LocalDensity.current.fontScale > 1.3f
     LaunchedEffect(notSent) {
@@ -129,14 +136,14 @@ fun OpenCard(
         notSent = null
     }
     CompositionLocalProvider(
-        LocalAsks provides SteadyModel.asks(steady.shown, known, DecisionModel.blockedSet(steady.shown, sets)?.id),
+        LocalAsks provides SteadyModel.asks(steady.shown, known, steady.set?.id),
         LocalNotSent provides { notSent = it to android.os.SystemClock.uptimeMillis() },
-    ) { FaceOf(steady.shown, now, host, onQuestion, onSession, room, least, modifier, showSpace, answers, steady.showAll.takeIf { steady.more }, steady.answer, notSent?.first) }
+    ) { FaceOf(steady, now, host, onQuestion, onSession, room, least, modifier, showSpace, answers, notSent?.first) }
 }
 
 @Composable
 private fun FaceOf(
-    d: Decision,
+    steady: Steady,
     now: Long,
     host: DecisionHost,
     onQuestion: (String) -> Unit,
@@ -146,46 +153,53 @@ private fun FaceOf(
     modifier: Modifier,
     showSpace: Boolean,
     answers: Boolean,
-    /** Words came since the card opened: shows them. */
-    onMore: (() -> Unit)?,
-    /** The answer to the user's question is among them. */
-    answered: Boolean,
     /** Why the last press didn't count, for a moment. */
     notSent: String?,
 ) {
+    val d = steady.shown
+    val blocked = steady.set
+    val say = LocalNotSent.current
+    // The answer to the user's question is among what came since.
+    val answered = steady.answer
     val known by host.prs.collectAsStateWithLifecycle()
-    val sets by host.questions.collectAsStateWithLifecycle()
     val towerState by host.state.collectAsStateWithLifecycle()
     val chain = if (d.kind == "merge") remember(towerState?.merges, d.id) { MergesApi.of(MergesApi.parse(towerState?.merges), d.id) } else null
-    val blocked = DecisionModel.blockedSet(d, sets)
     val face = remember(d) { FaceModel.face(d) }
     val warning = FaceModel.warning(d, LocalImpact.current)
     var warned by remember(d.id, warning == null) { mutableIntStateOf(0) }
+    val headLines = FaceModel.headLines(d, face.head, warning != null)
     var open by rememberSaveable(d.id) { mutableStateOf(false) }
     var headCut by remember(d.id) { mutableStateOf(false) }
     var aboutCut by remember(d.id) { mutableStateOf(false) }
     val words = rememberScrollState()
     // Not before it is measured: a card that has just come up would say "More to read" for a moment whatever it holds.
-    val goesOn = words.maxValue != Int.MAX_VALUE && words.canScrollForward
+    // Nor for the empty room under the last line alone.
+    val goesOn = words.maxValue != Int.MAX_VALUE && words.maxValue - words.value > with(LocalDensity.current) { UNDER_WORDS.roundToPx() }
     // Details open under what is read already: they come into view, the headline stays reachable above.
     var detailsAt by remember(d.id) { mutableIntStateOf(0) }
     // Opened for what came late: that can be the summary, so it reads on right under the question.
     var headEnds by remember(d.id) { mutableIntStateOf(0) }
     var late by remember(d.id) { mutableIntStateOf(0) }
+    // Another question came: that is read first.
+    var other by remember(d.id) { mutableStateOf(false) }
     LaunchedEffect(open, late) {
-        if (late > 0) words.animateScrollTo(headEnds) else if (open && detailsAt > 0) words.animateScrollTo(detailsAt) else if (!open) words.animateScrollTo(0)
+        if (late > 0) words.animateScrollTo(if (other) 0 else headEnds) else if (open && detailsAt > 0) words.animateScrollTo(detailsAt) else if (!open) words.animateScrollTo(0)
     }
     val showLate = {
-        onMore?.invoke()
-        late++
-        // (What the user asked stands on the face, not in the details.)
-        if (!answered) open = true
+        // What the user asked stands on the face, not in the details, and so do other answers.
+        val told = answered || steady.nobody
+        val read = steady.words && !told
+        other = steady.news == SteadyModel.News.Changed
+        steady.showAll()
+        if (read || told) late++
+        if (read) open = true
     }
     val big = LocalDensity.current.fontScale > 1.3f
     // A short screen: a smaller headline and a reason of one line, so a line or two of what it is about still show above the answers.
     val short = room < SHORT
     val shape = RoundedCornerShape(22.dp)
-    val headStyle = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }.copy(fontWeight = FontWeight.SemiBold)
+    val longHead = MaterialTheme.typography.titleMedium.copy(lineHeight = 21.sp)
+    val bigHead = MaterialTheme.typography.titleLarge.let { if (short) it.copy(fontSize = 19.sp, lineHeight = 23.sp) else it.copy(lineHeight = 27.sp) }.copy(fontWeight = FontWeight.SemiBold)
     val lineStyle = MaterialTheme.typography.labelLarge
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -194,17 +208,21 @@ private fun FaceOf(
         val sideways = maxWidth > 480.dp && room < 360.dp
         // How far down the question reaches: that much always stays above the answers. Measured before it is drawn, or they would stand
         // somewhere else in the first moment; then as it is.
+        val wide = with(density) { (maxWidth - 32.dp).roundToPx().coerceAtLeast(1) }
+        // One that is shown whole and takes more than three lines is in smaller letters, or a small screen has no room for its answers.
+        val headStyle = remember(face.head, headLines, wide, bigHead, density) {
+            if (headLines > 3 && measurer.measure(face.head, bigHead, constraints = Constraints(maxWidth = wide)).lineCount > 3) bigHead.copy(fontSize = longHead.fontSize, lineHeight = longHead.lineHeight, letterSpacing = longHead.letterSpacing) else bigHead
+        }
         var asked by remember(d.id, maxWidth, headStyle, density) {
-            val wide = with(density) { (maxWidth - 32.dp).roundToPx().coerceAtLeast(1) }
             val line = measurer.measure("M", lineStyle, maxLines = 1).size.height
-            mutableIntStateOf(with(density) { maxOf(line, MENU.roundToPx()) + 6.dp.roundToPx() } + measurer.measure(face.head, headStyle, TextOverflow.Ellipsis, maxLines = 3, constraints = Constraints(maxWidth = wide)).size.height)
+            mutableIntStateOf(with(density) { maxOf(line, MENU.roundToPx()) + 6.dp.roundToPx() } + measurer.measure(face.head, headStyle, TextOverflow.Ellipsis, maxLines = headLines, constraints = Constraints(maxWidth = wide)).size.height)
         }
         val most = with(density) { FaceModel.answersMost(maxHeight.value - warned.toDp().value, room.value, asked.toDp().value, big, least.value - warned.toDp().value) }.dp
         val frame = Modifier.fillMaxWidth().clip(shape).background(tc.card.copy(alpha = (tc.card.alpha * 1.7f).coerceAtMost(1f)))
             .border(1.5.dp, tc.decisionInk.copy(alpha = 0.55f), shape)
         val says: @Composable (Modifier) -> Unit = { place ->
             Column(
-                place.padding(top = 6.dp).nestedScroll(TextScroll).verticalScroll(words).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+                place.padding(top = 6.dp).nestedScroll(TextScroll).verticalScroll(words).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = UNDER_WORDS),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,9 +237,9 @@ private fun FaceOf(
                         asked = it.positionInParent().y.toInt() + it.size.height
                         headEnds = asked
                     }.semantics { heading() }, style = headStyle, color = tc.text,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
+                    maxLines = headLines, overflow = TextOverflow.Ellipsis, onTextLayout = { headCut = it.hasVisualOverflow },
                 )
-                Exchange(d, onAnswer = showLate.takeIf { answered && onMore != null })
+                Exchange(d, onNews = showLate.takeIf { answered || steady.nobody }, nobody = steady.nobody)
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
                 if (d.kind == "merge") CompositionLocalProvider(LocalInText provides true) { MergeFace(d, host, known) { aboutCut = it } }
                 else if (face.summary.isNotEmpty()) Text(
@@ -259,7 +277,7 @@ private fun FaceOf(
                     chain?.running == true -> ChainBox(chain, onStop = { host.stopChain(chain.id) })
                     else -> {
                         chain?.let { ChainBox(it, onStop = null) }
-                        answersOf(d, host, known, blocked, onQuestion).forEach { a -> AnswerButton(a, short, Modifier.alpha(if (d.sending && !a.busy) 0.35f else 1f)) }
+                        answersOf(steady, host, known, onQuestion) { say?.invoke(SteadyModel.notSent(steady.news)) }.forEach { a -> AnswerButton(a, short, Modifier.alpha(if (d.sending && !a.busy) 0.35f else 1f)) }
                     }
                 }
                 Box {
@@ -271,7 +289,7 @@ private fun FaceOf(
                         if (more != null && (d.open || d.sending)) TextButton(onClick = more.second, enabled = d.open, modifier = Modifier.heightIn(min = 48.dp).alpha(if (d.open) 1f else 0.35f)) { Text(more.first, color = tc.text, fontWeight = FontWeight.Medium, maxLines = 1) }
                         else Spacer(Modifier.width(1.dp))
                         TextButton(onClick = {
-                            if (onMore != null) showLate() else {
+                            if (steady.more) showLate() else {
                                 late = 0
                                 open = !open
                             }
@@ -279,12 +297,13 @@ private fun FaceOf(
                             // Words that came late wait here. As wide as its widest word whatever it says: whether the row wraps stays, and nothing above it moves.
                             val strong = FontWeight.SemiBold
                             Box(contentAlignment = if (wrapped) Alignment.CenterStart else Alignment.CenterEnd) {
-                                Text(if (big) "Details ▾" else "New details ▾", Modifier.alpha(0f).clearAndSetSemantics {}, fontWeight = strong, maxLines = 1)
-                                Text(if (onMore != null) (if (answered) "Answer ▾" else if (big) "New ▾" else "New details ▾") else if (open) "Less ▴" else "Details ▾", color = if (onMore != null) tc.text else tc.muted, fontWeight = if (onMore != null) strong else null, maxLines = 1)
+                                val news = SteadyModel.word(steady.news, answered, big)
+                                (if (big) BIG_WORDS else SMALL_WORDS).forEach { Text(it, Modifier.alpha(0f).clearAndSetSemantics {}, fontWeight = strong, maxLines = 1) }
+                                Text(news ?: if (open) "Less ▴" else "Details ▾", color = if (news != null) tc.text else tc.muted, fontWeight = if (news != null) strong else null, maxLines = 1)
                             }
                         }
                     }
-                    if (notSent != null && under) NotSentWords(notSent, Modifier.matchParentSize())
+                    if (notSent != null && under) NotSentWords(notSent, Modifier.matchParentSize(), showLate.takeIf { steady.more && notSent in SteadyModel.NOT_SENT })
                 }
             }
         }
@@ -297,13 +316,13 @@ private fun FaceOf(
             Box(place) {
                 says(Modifier)
                 // Over the words where there is no room for it below: it takes none, so nothing moves by it.
-                if (notSent != null && !under) NotSentWords(notSent, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 4.dp))
-                else if (goesOn || onMore != null && !under) Text(
+                if (notSent != null && !under) NotSentWords(notSent, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 4.dp), showLate.takeIf { steady.more && notSent in SteadyModel.NOT_SENT })
+                else if (goesOn || steady.more && !under) Text(
                     // Short where there is little room: it must not lie on the question itself.
                     // Words that came late are said here too when the row that says it is out of view.
-                    if (onMore != null && !under) (if (answered) "Answer ▾" else "New ▾") else if (short || big) "More ↓" else "More to read ↓",
+                    if (steady.more && !under) SteadyModel.word(steady.news, answered, true).orEmpty() else if (short || big) "More ↓" else "More to read ↓",
                     Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp).clip(RoundedCornerShape(10.dp)).background(tc.screen)
-                        .then(if (onMore != null && !under) Modifier.clickable(role = Role.Button, onClickLabel = if (answered) "Show the answer" else "Show the new details", onClick = showLate).semantics { contentDescription = if (answered) "Your question is answered" else "New details" } else Modifier.semantics { contentDescription = "More to read" })
+                        .then(if (steady.more && !under) Modifier.clickable(role = Role.Button, onClickLabel = if (answered) "Show the answer" else "Show what is new", onClick = showLate).semantics { contentDescription = if (answered) "Your question is answered" else SteadyModel.word(steady.news, false, false).orEmpty().removeSuffix(" ▾") } else Modifier.semantics { contentDescription = "More to read" })
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium, color = tc.screenText,
                 )
@@ -335,14 +354,18 @@ private fun moreWords(d: Decision, host: DecisionHost, onQuestion: (String) -> U
 }
 
 /** The card's answers in order, the tower's pick first; a merge has one for all its PRs, or its PR's own. */
-private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, blocked: dev.herdertower.phone.api.Question?, onQuestion: (String) -> Unit): List<Answer> = buildList {
+private fun answersOf(steady: Steady, host: DecisionHost, known: Map<String, Pr>, onQuestion: (String) -> Unit, outOfDate: () -> Unit): List<Answer> = buildList {
+    val d = steady.shown
+    val blocked = steady.set
+    // What sends something goes only while the card still says what is so: the answer by its words, all else by what is asked.
+    fun sends(label: String? = null, act: (Long) -> Unit): (Long) -> Unit = { ms -> if (steady.takes(label)) act(ms) else outOfDate() }
     if (d.kind == "merge") {
         val all = if (perPr(d) && !d.legacy) DecisionModel.mergeAllLabel(d, known) else null
         val goes = DecisionModel.goes(d, known)
         when {
-            all != null -> add(Answer(all + FaceModel.oneBase(goes), pick = true, why = FaceModel.mergeWhy(goes), whole = true) { host.mergeAllTapped(d, goes) })
+            all != null -> add(Answer(all + FaceModel.oneBase(goes), pick = true, why = FaceModel.mergeWhy(goes), whole = true, act = sends { host.mergeAllTapped(d, goes) }))
             goes.size == 1 -> goes.first().let { p ->
-                add(Answer("Merge" + (if (d.prs.size > 1) " #${p.number}" else "") + FaceModel.oneBase(goes), pick = true, why = FaceModel.checks(p)) { host.answer(d, d.prs.indexOf(p), it) })
+                add(Answer("Merge" + (if (d.prs.size > 1) " #${p.number}" else "") + FaceModel.oneBase(goes), pick = true, why = FaceModel.checks(p), act = sends { host.answer(d, d.prs.indexOf(p), it) }))
             }
             // None goes in: what each waits for is on its line above. What its session can do about it is the answer then.
             d.prs.size == 1 -> {
@@ -350,18 +373,18 @@ private fun answersOf(d: Decision, host: DecisionHost, known: Map<String, Pr>, b
                 val offer = pr?.let { PrModel.resolveOffer(it, host.resolveOn.value, host.resolves[it.id]) }
                 // Merged or closed meanwhile, its card about to go: that is said, not a button that can't be pressed.
                 add(Answer(pr?.let(PrModel::closedLine) ?: DecisionModel.leftOutLabel(d, 0, known), enabled = false) {})
-                if (pr != null && offer != null) add(Answer(offer, pick = true, why = "Its session does it. It is yours to merge after.", busy = host.resolves[pr.id] is ResolveStep.Asking) { host.resolve(d, pr) })
+                if (pr != null && offer != null) add(Answer(offer, pick = true, why = "Its session does it. It is yours to merge after.", busy = host.resolves[pr.id] is ResolveStep.Asking, act = sends { host.resolve(d, pr) }))
             }
         }
         return@buildList
     }
     if (DecisionModel.answerable(d)) DecisionModel.answerOrder(d).forEach { i ->
         val o = d.options[i]
-        add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(o.why) else "", busy = d.sending && host.sent == d.id to i, said = if (o.pick) "The tower's pick" else null) { host.answer(d, i, it) })
+        add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(FaceModel.reason(o.why).second) else "", first = FaceModel.reason(o.why).first, busy = d.sending && host.sent == d.id to i, said = if (o.pick) "The tower's pick" else null, act = sends(o.label) { host.answer(d, i, it) }))
     }
     if (blocked != null) {
         val opts = DecisionModel.blockedOptions(blocked)
-        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(o.why) else "", said = if (o.pick) "The tower's pick" else null) { host.answerSet(d, blocked, o.label, it) }) }
+        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(FaceModel.reason(o.why).second) else "", first = FaceModel.reason(o.why).first, said = if (o.pick) "The tower's pick" else null, act = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) })) }
         else add(Answer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", pick = true) { onQuestion(blocked.id) })
         d.sessions.firstOrNull { it.address == blocked.session }?.let { s -> add(Answer(DecisionModel.showLabel(d, s)) { host.show(s) }) }
     } else when (DecisionModel.fallback(d)) {
@@ -380,7 +403,7 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
     val shape = RoundedCornerShape(16.dp)
     // An old card (no connection, or the queue not read yet): its answers show and can't be tapped.
     val on = a.enabled && LocalCurrent.current
-    val still = rememberStill(a.label to a.why, on)
+    val still = rememberStill(Triple(a.label, a.first, a.why), on)
     val fg = if (!on) tc.muted else if (a.pick) tc.onDecision else tc.text
     Row(
         modifier.still(still).alpha(if (!on || still.ready()) 1f else WAITS).fillMaxWidth().heightIn(min = 48.dp).clip(shape)
@@ -392,6 +415,7 @@ private fun AnswerButton(a: Answer, short: Boolean, modifier: Modifier = Modifie
         Column(Modifier.weight(1f)) {
             // A long answer is whole in smaller letters: what is tapped is always read in full.
             Text(a.label, style = if (a.label.length > 60) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, color = fg, fontWeight = FontWeight.SemiBold)
+            if (a.first.isNotEmpty()) Text(a.first, style = MaterialTheme.typography.bodySmall, color = if (a.pick && on) tc.onDecision else tc.muted)
             if (a.why.isNotBlank()) Text(a.why, style = MaterialTheme.typography.bodySmall, color = if (a.pick && on) tc.onDecision else tc.muted, maxLines = if (a.whole) Int.MAX_VALUE else if (short) 1 else 2, overflow = TextOverflow.Ellipsis)
         }
         if (a.busy) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp, color = fg)
@@ -464,17 +488,17 @@ private fun Minds(p: DecisionPr, broken: Boolean = true) {
 /**
  * How the card came back, right under the question: what the user asked on it
  * with its answer, or the tower's line while it waits. An answer that comes
- * while the card is open takes the line's own place ([onAnswer] shows it), so
- * nothing under it moves.
+ * while the card is open, or that [nobody] got the question, takes the line's
+ * own place ([onNews] shows it), so nothing under it moves.
  */
 @Composable
-private fun Exchange(d: Decision, onAnswer: (() -> Unit)?) {
+private fun Exchange(d: Decision, onNews: (() -> Unit)?, nobody: Boolean) {
     FaceModel.cameBack(d)?.let { line ->
         val style = MaterialTheme.typography.bodyMedium
-        if (onAnswer == null) Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.decisionInk)
-        else Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Show the answer", onClick = onAnswer)) {
+        if (onNews == null) Text(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.decisionInk)
+        else Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = if (nobody) "Show why" else "Show the answer", onClick = onNews)) {
             Text(line, Modifier.alpha(0f).clearAndSetSemantics {}, style = style)
-            Text("Your question is answered. Show it ▾", Modifier.matchParentSize().semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = tc.live, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+            Text(if (nobody) "${AnswerLineModel.NOBODY}. Show why ▾" else "${AnswerLineModel.ANSWERED}. Show it ▾", Modifier.matchParentSize().semantics { liveRegion = LiveRegionMode.Polite }, style = style, color = if (nobody) tc.decisionInk else tc.live, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
         }
     }
     FaceModel.shownExchange(d).forEach { Asked(it) }
@@ -484,7 +508,7 @@ private fun Exchange(d: Decision, onAnswer: (() -> Unit)?) {
 @Composable
 private fun Asked(a: AskedBack) = Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(DecisionNotices.asked(a), style = MaterialTheme.typography.bodyMedium, color = tc.muted)
-    Text(if (a.answered) DecisionNotices.says(a) else "No answer yet.", style = MaterialTheme.typography.bodyMedium, color = if (a.answered) tc.text else tc.muted, fontWeight = if (a.answered) FontWeight.Medium else null)
+    Text(if (a.answered) DecisionNotices.says(a) else if (a.nobody) "It reached nobody." else "No answer yet.", style = MaterialTheme.typography.bodyMedium, color = if (a.answered) tc.text else tc.muted, fontWeight = if (a.answered) FontWeight.Medium else null)
 }
 
 /** Everything the face leaves out, in sentences: what was cut there, who asks, why it is the user's, the risk, then the message or command whole. */

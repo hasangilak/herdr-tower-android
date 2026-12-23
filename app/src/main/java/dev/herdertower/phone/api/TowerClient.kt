@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.EventListener
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -51,6 +52,8 @@ class TowerClient(
     base: OkHttpClient = OkHttpClient(),
     /** How long a connection may take: short when trying one address of several (the LAN, before Tailscale). */
     connectTimeoutMs: Long = 5_000,
+    /** The app's own version, for the tower to know and to show ([AppVersion.headers]); an older tower doesn't look at it. */
+    private val app: () -> AppVersion? = { null },
 ) {
     private val trust = PinnedTrustManager(endpoint.fingerprint)
 
@@ -69,6 +72,11 @@ class TowerClient(
         .writeTimeout(20, TimeUnit.SECONDS)
         // The tower serves one request per connection.
         .addNetworkInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("Connection", "close").build()) }
+        .eventListener(object : EventListener() {
+            override fun requestHeadersStart(call: Call) {
+                call.request().tag(Began::class.java)?.began = true
+            }
+        })
         .build()
 
     /**
@@ -97,8 +105,14 @@ class TowerClient(
         return b.build()
     }
 
+    /** Whether any of a request went out: OkHttp tries again on its own, and one try is enough for the tower to have it. */
+    private class Began {
+        @Volatile var began = false
+    }
+
     private fun request(url: HttpUrl, auth: Boolean = true): Request.Builder {
-        val b = Request.Builder().url(url).header("Accept", "application/json")
+        val b = Request.Builder().url(url).header("Accept", "application/json").tag(Began::class.java, Began())
+        app()?.headers?.forEach { (k, v) -> b.header(k, v) }
         if (auth) {
             val t = token() ?: throw UnauthorizedException("unauthorized", "This phone isn't paired.")
             b.header("Authorization", "Bearer $t")
@@ -118,7 +132,7 @@ class TowerClient(
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                cont.resumeWithException(translate(e))
+                cont.resumeWithException(translate(e, neverSent = call.request().tag(Began::class.java)?.began == false))
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -619,16 +633,16 @@ class TowerClient(
             return null
         }
 
-        /** Network failures in words a person understands; a changed certificate stays recognisable. */
-        fun translate(e: IOException): IOException {
+        /** Network failures in words a person understands; a changed certificate stays recognisable. [neverSent]: nothing of the request had gone out. */
+        fun translate(e: IOException, neverSent: Boolean = false): IOException {
             mismatchIn(e)?.let { return SSLMismatch(it) }
             return when (e) {
                 is TowerApiException, is UnreachableException, is SSLMismatch -> e
-                is SocketTimeoutException -> UnreachableException("The tower didn't answer in time.", e)
-                is ConnectException, is NoRouteToHostException -> UnreachableException("The Mac is out of reach.", e)
-                is UnknownHostException -> UnreachableException("Unknown address.", e)
-                is SSLException -> UnreachableException("Secure connection failed: ${e.message}", e)
-                else -> UnreachableException(e.message ?: "Connection failed.", e)
+                is SocketTimeoutException -> UnreachableException("The tower didn't answer in time.", e, neverSent)
+                is ConnectException, is NoRouteToHostException -> UnreachableException("The Mac is out of reach.", e, neverSent)
+                is UnknownHostException -> UnreachableException("Unknown address.", e, neverSent)
+                is SSLException -> UnreachableException("Secure connection failed: ${e.message}", e, neverSent)
+                else -> UnreachableException(e.message ?: "Connection failed.", e, neverSent)
             }
         }
     }

@@ -21,9 +21,9 @@ data class DecisionSession(
     val label: String get() = name.ifBlank { address }
 }
 
-/** One answer a decision offers; [pick] is the tower's own. */
+/** One answer a decision offers; [pick] is the tower's own. [was]: what it was called before the tower gave it other words (null: nothing else). */
 @Serializable
-data class DecisionOption(val label: String = "", val why: String = "", val pick: Boolean = false)
+data class DecisionOption(val label: String = "", val why: String = "", val pick: Boolean = false, val was: String? = null)
 
 /**
  * A pull request a merge decision lists, in the order to merge them:
@@ -81,6 +81,8 @@ data class Decision(
     val title: String = "",
     /** The whole title, as asked (a tower from 24c1c47 on; null before). */
     @SerialName("title_full") val titleFull: String? = null,
+    /** What was asked first, word for word, when [title] says it in other words or only its beginning ("": it says just that; null: a tower that doesn't tell). [summary] starts with it. */
+    val asked: String? = null,
     val why: String = "",
     val options: List<DecisionOption> = emptyList(),
     /** The tower's pick: an option's label. */
@@ -149,11 +151,23 @@ data class Decision(
     /** It is still in the queue: open, or its answer going in. */
     val live: Boolean get() = state == "open" || state == "answering" || sending
 
-    /** [again] says what became of a question of the user's on it: it asks what it asked before. */
-    val againIsTheirQuestion: Boolean get() = again?.atMs?.let { at -> askedBack.any { it.atMs == at || it.answeredMs == at } } == true
+    /**
+     * [again] says what became of a question of the user's on it: it asks what it asked before. The line has that question's time; one about
+     * a question that nobody got can have a time of its own, and then the reason in its words tells.
+     */
+    val againIsTheirQuestion: Boolean get() = again?.let { line ->
+        askedBack.any { line.atMs != null && (it.atMs == line.atMs || it.answeredMs == line.atMs) || it.nobody && it.reason.isNotEmpty() && it.reason in line.why }
+    } == true
 
-    /** A question of the user's on it that nobody got: the tower stopped trying to hand it on, and [again] says so. No answer comes by itself. */
-    val unheard: Boolean get() = again?.atMs != null && !againIsTheirQuestion && askedBack.any { !it.answered }
+    /**
+     * A question of the user's on it that nobody got: the tower stopped trying to hand it on. No answer comes by itself.
+     * The question says so itself; from a tower before that, only the time of [again] does, which is none of the question's own.
+     */
+    val unheard: Boolean get() = askedBack.any { it.nobody } || again?.atMs != null && !againIsTheirQuestion && askedBack.any { !it.answered }
+
+    /** The same for the question asked in [words]: of several on the card only that one, where the tower says which. */
+    fun unheard(words: String): Boolean =
+        if (askedBack.any { it.nobody }) askedBack.lastOrNull { it.words.trim() == words.trim() }?.nobody ?: true else unheard
 
     /** The answer to a question of the user's, when that is the last thing that happened to it. */
     val news: AskedBack? get() = again?.atMs?.let { at -> askedBack.filter { it.answered && it.answeredMs == at }.maxByOrNull { it.n } }
@@ -178,7 +192,9 @@ data class DecisionHold(
 /**
  * A question the user typed on a card ("is it tested?"): it settles nothing,
  * the tower answers it. [n]: its number on the card, from 1; [answer] "" while
- * it waits; [by] who answered (`the tower`, or a session's name).
+ * it waits; [by] who answered (`the tower`, or a session's name);
+ * [unreached] why no tower could be reached with it, only while that is so
+ * ("" also from a tower that doesn't say it here).
  */
 @Serializable
 data class AskedBack(
@@ -188,8 +204,15 @@ data class AskedBack(
     val answer: String = "",
     val by: String = "",
     @SerialName("answered_ms") val answeredMs: Long? = null,
+    val unreached: String = "",
 ) {
     val answered: Boolean get() = answer.isNotBlank()
+
+    /** Nobody has it, so no answer comes by itself. */
+    val nobody: Boolean get() = !answered && unreached.isNotBlank()
+
+    /** [unreached] as it stands within a line of the tower's. */
+    internal val reason: String get() = unreached.trim().trimEnd('.')
 }
 
 /**
@@ -404,6 +427,19 @@ object DecisionsApi {
     }
     private const val OLD_LABEL = 40
 
+    /**
+     * Where the answer the user read as [label], the [at]th on the card then,
+     * stands in [now]: by its words, wherever it is, or by what it was called
+     * first ([DecisionOption.was]), only at its own place, as the tower takes
+     * it. Null when it is no answer any more, or could be two of them.
+     */
+    fun placeOf(now: Decision, label: String, at: Int?): Int? {
+        val named = now.options.indices.filter { now.options[it].label == label }
+        val was = at?.takeIf { now.options.getOrNull(it)?.was == label }
+        val all = (named + listOfNotNull(was)).distinct()
+        return all.singleOrNull() ?: at?.takeIf { it in named && was == null }
+    }
+
     /** The main queue: what is shown and counted (a muted space's decisions are in its own view only, one on hold under On hold only). */
     fun main(list: List<Decision>): List<Decision> = list.filterNot { it.muted || it.held }
 
@@ -580,13 +616,81 @@ object DecisionsApi {
      * The same id can ask something else a moment later: closed and asked
      * again ([Decision.again]), another question, another command, or a risk
      * that turned out high. What was only added since (the whole title, the
-     * message) changes nothing.
+     * message) changes nothing, nor do other words for the same question: the
+     * tower keeps what was asked first in [Decision.asked], and its
+     * [Decision.titleFull] has the new ones then.
      */
     fun sameQuestion(seen: Decision, now: Decision): Boolean {
         fun kept(a: String?, b: String?) = a.isNullOrBlank() || a.trim() == b?.trim()
-        val title = if (!seen.titleFull.isNullOrBlank() && !now.titleFull.isNullOrBlank()) kept(seen.titleFull, now.titleFull) else kept(seen.title, now.title)
-        return seen.kind == now.kind && sameAsking(seen, now) && title && kept(seen.detail, now.detail) && kept(seen.full, now.full) &&
+        fun first(d: Decision) = d.asked?.takeIf { it.isNotBlank() } ?: d.titleFull?.takeIf { it.isNotBlank() }
+        val title = if (first(seen) != null && first(now) != null) kept(first(seen), first(now)) else kept(seen.title, now.title)
+        return seen.kind == now.kind && sameAsking(seen, now) && title && kept(told(seen), told(now)) && kept(seen.full, now.full) &&
             (now.scores?.high != true || seen.scores?.high == true)
+    }
+
+    /**
+     * [Decision.detail] without what the tower put before it. When its
+     * headline isn't the whole title, the rest of the title leads the detail:
+     * all of it under other words, its cut-off end when it was only cut. What
+     * comes after, a command above all, counts to the letter.
+     */
+    private fun told(d: Decision): String {
+        val all = d.detail.trim()
+        val whole = d.titleFull?.trim().orEmpty()
+        val head = d.title.trim()
+        if (whole.isEmpty() || whole == head) return all
+        val start = head.removeSuffix("…")
+        val end = if (whole.startsWith(start)) whole.removePrefix(start).trimStart(' ', ',', ';', ':') else null
+        val lead = listOfNotNull(whole, end?.let { "…$it" }, end).firstOrNull { it.isNotEmpty() && (all == it || all.startsWith("$it\n\n")) } ?: return all
+        return all.removePrefix(lead).trim()
+    }
+
+    /**
+     * Whether [d] has [words], sent from here with no reply, as its answer:
+     * true when it has them, or got them as a question of the user's; false
+     * when it is open, was put away, or somebody else answered something
+     * else; null when that can't be told. [asked]: the questions that stood on
+     * it when they went (by their number), which prove nothing; null when
+     * nobody knows which. (The answer to a question set names nobody, and has
+     * each of its questions' answers behind the question's name: [names].)
+     */
+    fun took(d: Decision, words: String, asked: Set<Int>?, names: List<String> = emptyList()): Boolean? {
+        val all = words.split("\n\n").filter(String::isNotBlank)
+        if (all.isEmpty()) return null
+        // (The words of several fields are one question, each on its own lines.)
+        val theirs = d.askedBack.filter { a -> all.all { java.util.Collections.indexOfSubList(lines(a.words), lines(it)) >= 0 } }
+        val parts = if (d.questionId != null) parts(d.answer, names) else listOf(spaced(d.answer))
+        val over = d.state != "open" && d.state != "dismissed"
+        return when {
+            over && (if (d.questionId != null) all.all { spaced(it) in parts } else parts.single() == spaced(words)) -> true
+            asked != null && theirs.any { it.n !in asked } -> true
+            asked == null && theirs.isNotEmpty() -> null
+            !over -> false
+            d.questionId != null || d.by.isBlank() || d.by.startsWith("phone") -> null
+            else -> false
+        }
+    }
+
+    /** Whether the waiting answer [w] is [words]. A set's has a line for each question ("2. Bark; dry"): what was picked, then what was typed. */
+    fun says(w: WaitingAnswer, words: String): Boolean {
+        val raw = lines(w.answer)
+        val bare = raw.map { it.replace(Regex("^\\d+\\. "), "") }
+        val all = words.split("\n\n").map(::lines).filter { it.isNotEmpty() }
+        return all.isNotEmpty() && all.all { t -> listOf(raw, bare).any { java.util.Collections.indexOfSubList(it, t) >= 0 } || bare.any { it.endsWith("; " + t.joinToString(" ")) } }
+    }
+
+    private fun spaced(text: String): String = text.trim().replace(Regex("\\s+"), " ")
+    private fun lines(text: String): List<String> = text.lines().map(::spaced).filter(String::isNotEmpty)
+
+    /** The answers in a set's [answer] ("Beds: The long one; Paths: No bark"), whole: a name counts only where a question's answer can begin. */
+    private fun parts(answer: String, names: List<String>): List<String> {
+        val all = spaced(answer)
+        val starts = names.map(::spaced).filter(String::isNotEmpty).distinct().flatMap { name ->
+            generateSequence(all.indexOf("$name: ")) { all.indexOf("$name: ", it + 1) }.takeWhile { it >= 0 }
+                .filter { it == 0 || all.startsWith("; ", it - 2) }.map { it to it + name.length + 2 }
+        }.sortedBy { it.first }
+        if (starts.firstOrNull()?.first != 0) return listOf(all)
+        return starts.mapIndexed { i, (_, from) -> all.substring(from, starts.getOrNull(i + 1)?.let { it.first - 2 } ?: all.length) }
     }
 
     /** "It was answered already, on another screen or in its session." */
