@@ -36,6 +36,10 @@ class QuietModelsTest {
         assertNull(DecisionModel.againLine(d.copy(again = dev.herdertower.phone.api.DecisionBack(" ", 9000)), clock))
         val back = d.copy(back = dev.herdertower.phone.api.DecisionBack("PR #829 merged", 8000))
         assertEquals("Back from hold: PR #829 merged", DecisionModel.topLine(back, clock))
+        // Its answer never reached the session: `back` is there too, the same as `again`, and it never was on hold.
+        val lost = dev.herdertower.phone.api.DecisionBack("Your answer didn't reach the session: it was busy.", 5)
+        assertEquals("said once", "Your answer didn't reach the session: it was busy at 20:37", DecisionModel.topLine(Decision(again = lost, back = lost)) { "20:37" })
+        assertEquals("back from hold after that", "Back from hold: PR #829 merged", DecisionModel.topLine(Decision(again = lost, back = dev.herdertower.phone.api.DecisionBack("PR #829 merged", 9))) { "20:37" })
         assertNull(DecisionModel.againLine(back, clock))
     }
 

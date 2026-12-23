@@ -129,6 +129,11 @@ data class Decision(
     @Transient val error: String? = null,
 ) {
     /** On hold: under On hold only, never counted. */
+    /**
+     * Why it is back from hold, if it is. A card whose answer never reached its
+     * session has [back] too, the same as its [again], only to be notified once.
+     */
+    val fromHold: DecisionBack? get() = back?.takeIf { it != again }
     val held: Boolean get() = hold != null
 
     /**

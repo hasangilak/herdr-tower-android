@@ -1943,6 +1943,74 @@ class TowerSessionTest {
         }
     }
 
+    /** The first answer got there after all, or is still on its way: other words are refused, and the card says something new just before or after that. They stay. */
+    @Test fun wordsRefusedForTheFirstAnswerStay() = runBlocking {
+        val why = "Not sent: your first answer reached beds after all. Send it again if you still want it."
+        fun back(at: Int) = """"again":{"why":"Your answer didn't reach the session: it was busy","at_ms":$at},"back":{"why":"Your answer didn't reach the session: it was busy","at_ms":$at}"""
+        for (early in listOf(false, true)) {
+            val at = java.util.concurrent.atomic.AtomicInteger(5)
+            queueOf("d1", "d2")
+            val others = extra
+            val refuses = java.util.concurrent.atomic.AtomicBoolean(true)
+            extra = { r ->
+                val new = if (at.get() > 5) ""","options":[{"label":"Allow once"},{"label":"No"},{"label":"Keep it"}]""" else ""
+                val card = decision("d1").replace(Regex(""","options":\[.*?]""")) { new.ifEmpty { it.value } }.dropLast(1) + ",${back(at.get())}}"
+                when (r.url.encodedPath) {
+                    "/v1/decisions/d1/answer" -> if (refuses.get()) { if (early) { at.set(9); Thread.sleep(500) }; json("""{"error":{"code":"changed","message":"$why"}}""", 409) } else others(r)
+                    "/v1/decisions/d1" -> json("""{"decision":$card}""")
+                    "/v1/decisions" -> if (refuses.get() || sentAnswers().size < 2) json("""{"decisions":[$card,${decision("d2")}]}""") else others(r)
+                    else -> others(r)
+                }
+            }
+            calls.clear()
+            val s = session(voice = false)
+            s.setForeground(true)
+            until(what = "the queue") { s.decisions.value.size == 2 && s.current() }
+            assertNull("it never was on hold", s.decisions.value.first { it.id == "d1" }.fromHold)
+            onMain { s.answerSoon(s.decisions.value.first { it.id == "d1" }, null, "Keep it", 60_000); s.sendHeld() }
+            if (early) { delay(150); onMain { s.refreshLists() } }
+            until(what = "refused") { s.heldAnswers.value.isEmpty() }
+            at.set(9)
+            onMain { s.refreshLists() }
+            until(what = "$early: the card says something new") { s.decisions.value.first { it.id == "d1" }.let { it.again?.atMs == 9L && it.options.last().label == "Keep it" } }
+            delay(200)
+            assertEquals("$early", "Keep it", s.typedAnswers["d1"])
+            assertEquals("$early: as it is", why, dev.herdertower.phone.ui.DecisionModel.notIn(s.decisions.value.first { it.id == "d1" }.error!!))
+            assertTrue("$early", s.unsent.value.isEmpty() && s.answeredHere.value == null)
+            // Sent again, it goes in.
+            refuses.set(false)
+            onMain { s.answerSoon(s.decisions.value.first { it.id == "d1" }, null, "Keep it", 60_000); s.sendHeld() }
+            until(what = "$early: in") { s.typedAnswers["d1"] == null && s.answeredHere.value?.answer == "Keep it" }
+            assertEquals(2, sentAnswers().size)
+        }
+    }
+
+    /** The same on the page of a set: what was given stays. */
+    @Test fun whatWasGivenToASetStaysWhenItIsRefusedForTheFirst() = runBlocking {
+        val why = "Not sent: your first answer is still on its way into beds."
+        for (early in listOf(false, true)) {
+            val at = java.util.concurrent.atomic.AtomicInteger(5)
+            val s = setTyped { if (early) { at.set(9); Thread.sleep(500) }; json("""{"error":{"code":"changed","message":"$why"}}""", 409) }
+            val before = extra
+            extra = { r ->
+                if (r.url.encodedPath == "/v1/decisions" && r.method == "GET") json("""{"decisions":[{"id":"d1","kind":"question","title":"Which bed?","space":"garden","state":"open","question_id":"q1","options":[{"label":"Long"}],"again":{"why":"Your answer didn't reach the session","at_ms":${at.get()}},"back":{"why":"Your answer didn't reach the session","at_ms":${at.get()}}}]}""")
+                else before(r)
+            }
+            onMain { s.refreshLists() }
+            until(what = "the card came back") { s.decisions.value.single().again?.atMs == 5L }
+            val sent = async(Dispatchers.Main) { s.answerQuestion("q1", ownWords("The one by the wall")) }
+            if (early) { delay(150); onMain { s.refreshLists() } }
+            assertTrue(sent.await().isFailure)
+            at.set(9)
+            onMain { s.refreshLists() }
+            until(what = "$early: something new") { s.decisions.value.single().again?.atMs == 9L }
+            s.setsAre(bedSet)
+            delay(200)
+            assertEquals("$early", "The one by the wall" to emptySet<Int>(), s.setDraft("q1")!!.let { it.words[0] to it.unread })
+            assertEquals("$early: it can be sent again", "open" to Fate.Refused, s.questions.value.single().status to s.setsKept.value.fate("q1"))
+        }
+    }
+
     /** What the app posts, as a list. */
     private class Posted : DecisionNotices.Out {
         val said = CopyOnWriteArrayList<String>()

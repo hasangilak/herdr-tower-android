@@ -227,7 +227,7 @@ private fun FaceOf(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        listOfNotNull(FaceModel.line(d, now, showSpace).ifEmpty { null }, if (d.back != null) "back from hold" else null).joinToString(" · "),
+                        listOfNotNull(FaceModel.line(d, now, showSpace).ifEmpty { null }, if (d.fromHold != null) "back from hold" else null).joinToString(" · "),
                         Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     CardMenu(d, host, onQuestion, onSession)
