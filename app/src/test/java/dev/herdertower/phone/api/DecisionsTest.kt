@@ -396,6 +396,12 @@ class DecisionsTest {
         assertEquals(null, took("in its terminal: there is no need", "no"))
         assertEquals("their own colon and semicolon", true, took("Beds: Mine: no; Paths: Long; short", "Long; short"))
         assertEquals("what follows a colon of theirs is no answer", null, took("Beds: Mine: no; Paths: Long", "no"))
+        // A name that begins with another's, or has one in it: the longer one counts.
+        fun named(answer: String, words: String, vararg names: String) = DecisionsApi.took(set.copy(answer = answer), words, emptySet(), names.toList())
+        for (n in listOf(arrayOf("Beds", "Beds: which one"), arrayOf("Beds: which one", "Beds"))) assertEquals(true, named("Beds: which one: The long one; Beds: No", "The long one", *n))
+        assertEquals(true, named("Beds; Paths: Bark", "Bark", "Paths", "Beds; Paths"))
+        val words = listOf("Beds", "Beds: which one", "which one", "Paths", "Beds; Paths", "one; Beds", "", "x")
+        for (a in words) for (b in words) for (x in words) for (y in words) for (n in listOf(listOf(a, b), listOf(b, a), words)) named("$a: $x; $b: $y", x, *n.toTypedArray())
         assertEquals("whoever's name is on it, its words don't say who else's they are", null, DecisionsApi.took(set.copy(by = "mac"), "Gravel", emptySet(), names))
         assertEquals("one question has no name before it", true, took("The one by the wall", "The one by the wall"))
         assertEquals("by its question, without a title", true, took("Which bed?: Mine; Paths: Long", "Mine"))

@@ -165,7 +165,7 @@ object DecisionModel {
         "${i + 1} of ${all.size} in this merge: " + all.joinToString(", then ") { "#${it.number}" }
 
     /** "Back from hold: PR #829 merged, which it waited for", on a card that came back; null otherwise. */
-    fun backLine(d: Decision): String? = d.back?.takeIf { d.hold == null }?.why?.trim()?.takeIf { it.isNotEmpty() }?.let { "Back from hold: $it" }
+    fun backLine(d: Decision): String? = d.fromHold?.takeIf { d.hold == null }?.why?.trim()?.takeIf { it.isNotEmpty() }?.let { "Back from hold: $it" }
 
     /**
      * The same card asked again (the same id, minutes after it closed): the

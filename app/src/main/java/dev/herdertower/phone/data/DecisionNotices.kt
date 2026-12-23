@@ -301,7 +301,7 @@ class DecisionNotices internal constructor(
 
         /** "Production data · 3 sessions wait". That nothing waits on it is only worth saying when there is no reason to give. */
         fun line(d: Decision): String =
-            d.back?.why?.takeIf { it.isNotBlank() }?.let { "Back from hold: $it" }
+            d.fromHold?.why?.takeIf { it.isNotBlank() }?.let { "Back from hold: $it" }
                 ?: d.again?.why?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() }
                 ?: listOf(d.why.trim().replaceFirstChar { it.uppercase() }, if (d.waiting > 0 || d.why.isBlank()) DecisionsApi.stake(d) else "", if (d.count > 1) "asked ${d.count}×" else "").filter { it.isNotBlank() }.joinToString(" · ")
 

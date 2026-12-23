@@ -129,6 +129,11 @@ data class Decision(
     @Transient val error: String? = null,
 ) {
     /** On hold: under On hold only, never counted. */
+    /**
+     * Why it is back from hold, if it is. A card whose answer never reached its
+     * session has [back] too, the same as its [again], only to be notified once.
+     */
+    val fromHold: DecisionBack? get() = back?.takeIf { it != again }
     val held: Boolean get() = hold != null
 
     /**
@@ -682,13 +687,17 @@ object DecisionsApi {
     private fun spaced(text: String): String = text.trim().replace(Regex("\\s+"), " ")
     private fun lines(text: String): List<String> = text.lines().map(::spaced).filter(String::isNotEmpty)
 
-    /** The answers in a set's [answer] ("Beds: The long one; Paths: No bark"), whole: a name counts only where a question's answer can begin. */
+    /**
+     * The answers in a set's [answer] ("Beds: The long one; Paths: No bark"),
+     * whole: a name counts only where a question's answer can begin, and not
+     * within another's name ("Beds" in "Beds: which one").
+     */
     private fun parts(answer: String, names: List<String>): List<String> {
         val all = spaced(answer)
         val starts = names.map(::spaced).filter(String::isNotEmpty).distinct().flatMap { name ->
             generateSequence(all.indexOf("$name: ")) { all.indexOf("$name: ", it + 1) }.takeWhile { it >= 0 }
                 .filter { it == 0 || all.startsWith("; ", it - 2) }.map { it to it + name.length + 2 }
-        }.sortedBy { it.first }
+        }.sortedWith(compareBy({ it.first }, { -it.second })).fold(emptyList<Pair<Int, Int>>()) { kept, s -> if (kept.isEmpty() || s.first >= kept.last().second) kept + s else kept }
         if (starts.firstOrNull()?.first != 0) return listOf(all)
         return starts.mapIndexed { i, (_, from) -> all.substring(from, starts.getOrNull(i + 1)?.let { it.first - 2 } ?: all.length) }
     }

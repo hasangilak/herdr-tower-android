@@ -314,6 +314,8 @@ class DecisionNoticesTest {
         n.follow(listOf(back), background = true)
         assertEquals(listOf("d1", "d1"), out.posted)
         assertEquals("Back from hold: PR #829 merged, which it waited for", DecisionNotices.line(back))
+        val lost = dev.herdertower.phone.api.DecisionBack("Your answer didn't reach the session: it was busy.", 5)
+        assertEquals("it never was on hold", "Your answer didn't reach the session: it was busy", DecisionNotices.line(back.copy(again = lost, back = lost)))
         // After a restart the mark is still there; back once more (later) notifies again.
         val again = DecisionNotices({ true }, out, kept)
         again.follow(listOf(back), background = true)
