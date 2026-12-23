@@ -258,9 +258,7 @@ class DecisionNotices internal constructor(
             val session = context.tower.session
             session.scope.launch {
                 try {
-                    // A receiver has about ten seconds.
-                    withTimeoutOrNull(9_000) { session.answerFromNotice(id, label, shownMs) }
-                        ?: session.noticeFailed(id, TowerSession.UNSURE)
+                    session.answerFromNotice(id, label, shownMs)
                 } finally {
                     pending.finish()
                 }

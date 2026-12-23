@@ -630,7 +630,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
             d.prs.getOrNull(index)?.let(::merge) ?: snack("That pull request isn't there any more.")
             return
         }
-        scope.launch { session.answerDecision(d, index, shownMs).onFailure { failed(it, d) } }
+        scope.launch { session.answerTapped(d, index, shownMs).onFailure { if (TowerSession.neverWentIn(it)) failed(it, d) } }
     }
 
     /** More for a merge card's PRs (all, or [pr] alone): the card stays open; [done] says whether it went (the field clears then). */

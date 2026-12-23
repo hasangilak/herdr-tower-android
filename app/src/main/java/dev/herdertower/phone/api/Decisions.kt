@@ -649,29 +649,48 @@ object DecisionsApi {
      * Whether [d] has [words], sent from here with no reply, as its answer:
      * true when it has them, or got them as a question of the user's; false
      * when it is open, was put away, or somebody else answered something
-     * else; null when that can't be told. (The answer to a question set
-     * names nobody, and has the words of all its questions.)
+     * else; null when that can't be told. [asked]: the questions that stood on
+     * it when they went (by their number), which prove nothing; null when
+     * nobody knows which. (The answer to a question set names nobody, and has
+     * each of its questions' answers behind the question's name: [names].)
      */
-    fun took(d: Decision, words: String): Boolean? {
+    fun took(d: Decision, words: String, asked: Set<Int>?, names: List<String> = emptyList()): Boolean? {
         val all = words.split("\n\n").filter(String::isNotBlank)
-        val set = d.questionId != null
+        if (all.isEmpty()) return null
+        // (The words of several fields are one question, each on its own lines.)
+        val theirs = d.askedBack.filter { a -> all.all { java.util.Collections.indexOfSubList(lines(a.words), lines(it)) >= 0 } }
+        val parts = if (d.questionId != null) parts(d.answer, names) else listOf(spaced(d.answer))
+        val over = d.state != "open" && d.state != "dismissed"
         return when {
-            all.isEmpty() -> null
-            d.askedBack.any { a -> all.all { within(a.words, it) } } -> true
-            d.state == "open" || d.state == "dismissed" -> false
-            if (set) all.all { within(d.answer, it) } else spaced(d.answer) == spaced(words) -> true
-            set || d.by.isBlank() || d.by.startsWith("phone") -> null
+            over && (if (d.questionId != null) all.all { spaced(it) in parts } else parts.single() == spaced(words)) -> true
+            asked != null && theirs.any { it.n !in asked } -> true
+            asked == null && theirs.isNotEmpty() -> null
+            !over -> false
+            d.questionId != null || d.by.isBlank() || d.by.startsWith("phone") -> null
             else -> false
         }
     }
 
-    private fun spaced(text: String): String = text.trim().replace(Regex("\\s+"), " ")
+    /** Whether the waiting answer [w] is [words]. A set's has a line for each question ("2. Bark; dry"): what was picked, then what was typed. */
+    fun says(w: WaitingAnswer, words: String): Boolean {
+        val raw = lines(w.answer)
+        val bare = raw.map { it.replace(Regex("^\\d+\\. "), "") }
+        val all = words.split("\n\n").map(::lines).filter { it.isNotEmpty() }
+        return all.isNotEmpty() && all.all { t -> listOf(raw, bare).any { java.util.Collections.indexOfSubList(it, t) >= 0 } || bare.any { it.endsWith("; " + t.joinToString(" ")) } }
+    }
 
-    /** Whether [text] has [words] in it, from one end of a word to the other. */
-    private fun within(text: String, words: String): Boolean {
-        val (t, w) = spaced(text) to spaced(words)
-        return generateSequence(t.indexOf(w)) { t.indexOf(w, it + 1) }.takeWhile { it >= 0 }
-            .any { i -> (i == 0 || !t[i - 1].isLetterOrDigit()) && t.getOrNull(i + w.length)?.isLetterOrDigit() != true }
+    private fun spaced(text: String): String = text.trim().replace(Regex("\\s+"), " ")
+    private fun lines(text: String): List<String> = text.lines().map(::spaced).filter(String::isNotEmpty)
+
+    /** The answers in a set's [answer] ("Beds: The long one; Paths: No bark"), whole: a name counts only where a question's answer can begin. */
+    private fun parts(answer: String, names: List<String>): List<String> {
+        val all = spaced(answer)
+        val starts = names.map(::spaced).filter(String::isNotEmpty).distinct().flatMap { name ->
+            generateSequence(all.indexOf("$name: ")) { all.indexOf("$name: ", it + 1) }.takeWhile { it >= 0 }
+                .filter { it == 0 || all.startsWith("; ", it - 2) }.map { it to it + name.length + 2 }
+        }.sortedBy { it.first }
+        if (starts.firstOrNull()?.first != 0) return listOf(all)
+        return starts.mapIndexed { i, (_, from) -> all.substring(from, starts.getOrNull(i + 1)?.let { it.first - 2 } ?: all.length) }
     }
 
     /** "It was answered already, on another screen or in its session." */

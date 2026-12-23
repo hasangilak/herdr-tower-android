@@ -49,7 +49,7 @@ class SetAnswersTest {
             assertTrue("it is open", asked(known, over).asks().isEmpty())
             for ((says, fate) in listOf(true to null, false to Fate.Refused, null to otherwise)) {
                 val s = asked(known, over).apply { gone() }
-                assertEquals(listOf(SetAnswers.Ask("q1", "d1", words)), s.asks())
+                assertEquals(listOf(SetAnswers.Ask("q1", "d1", words, emptySet(), listOf("Beds", "Which bed?", "Paths", "What goes on the paths?"), 10)), s.asks())
                 assertEquals(Fate.Asking, s.view().fate("q1"))
                 assertTrue("nothing is said meanwhile", s.left().isEmpty())
                 s.told("q1", says)
@@ -59,6 +59,16 @@ class SetAnswersTest {
             }
         }
         assertTrue("a plain refusal is known", asked(known = true, over = false).apply { gone() }.asks().isEmpty())
+    }
+
+    /** Which questions stood on the card when the answer went: one that came by a first try whose reply was lost isn't among them. */
+    @Test fun theQuestionsOnTheCardAreThoseBeforeTheAnswer() {
+        fun with(vararg n: Int) = card.copy(askedBack = n.map { AskedBack(it, "Is bark dear?") })
+        fun SetAnswers.lost(vararg n: Int, say: String = words) = apply { sending("q1", say, q("q1"), with(*n)); failed("q1", known = false, over = false, atMs = 5) }
+        fun SetAnswers.asked() = apply { gone() }.asks().single().asked
+        assertEquals(setOf(1), begun().lost(1).asked())
+        assertEquals("the same once more", setOf(1), begun().lost(1).lost(1, 2).asked())
+        assertEquals("other words", setOf(1, 2), begun().lost(1).lost(1, 2, say = "Gravel").asked())
     }
 
     /** Sent again after a lost reply, and refused then: the first one may be what closed it. */
@@ -170,6 +180,23 @@ class SetAnswersTest {
         val lost = begun().apply { go(); failed("q1", known = false, over = false, 5) }
         assertTrue(lost.cameBack("q1", again, listOf(AskedBack(1, words, 6))))
         assertNull(lost.draft("q1")!!.words[1])
+    }
+
+    /** The tower lists the set as open first and replies to the Undo then: that is the usual order. */
+    @Test fun theListOfWhatIsTakenBackCanComeFirst() {
+        for (over in listOf(true, false)) {
+            fun waits() = begun().apply { go(); wentIn("q1", 60_000); if (over) gone() }
+            val s = waits().apply { takingBack("q1", true); listed(listOf(q("q1")), 90_000) }
+            assertEquals("over: $over", typed, s.draft("q1"))
+            assertEquals(Fate.Begun, s.view().fate("q1"))
+            s.apply { takingBack("q1", false); takenBack("q1"); listed(listOf(q("q1")), 90_001) }
+            assertEquals(typed, s.draft("q1"))
+            assertTrue("nothing to ask about", s.apply { gone(90_002) }.asks().isEmpty())
+            assertEquals("only begun again", listOf(Fate.Begun to words), s.left())
+            // Too late for an Undo: asked once more later, it starts anew.
+            val late = waits().apply { takingBack("q1", true); takingBack("q1", false); gone(); listed(listOf(q("q1")), 90_000) }
+            assertNull(late.draft("q1"))
+        }
     }
 
     /** Undo while the answer waits for its session's turn: the set comes again, as it was. */
