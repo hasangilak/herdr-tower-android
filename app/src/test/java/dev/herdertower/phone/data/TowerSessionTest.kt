@@ -1843,6 +1843,86 @@ class TowerSessionTest {
         return s to typed
     }
 
+    /** A blocked card's own answer goes to its question, and there the tower puts no name on the card before it types: a card without one is no sign. */
+    @Test fun aBlockedCardWithoutANameIsNoSign() = runBlocking {
+        val card = java.util.concurrent.atomic.AtomicReference(""""state":"open"""")
+        val s = setTyped { MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build() }
+        val before = extra
+        extra = { r ->
+            if (r.url.encodedPath == "/v1/decisions/d1" && r.method == "GET") json("""{"decision":{"id":"d1","kind":"question","title":"Which bed?","question_id":"q1",${card.get()}}}""") else before(r)
+        }
+        val set = TowerSession.SetAnswer(s.questions.value.single(), listOf(dev.herdertower.phone.api.TabAnswer(0, dev.herdertower.phone.api.Choice.Pick(0))))
+        calls.clear()
+        onMain { s.answerSoon(s.decisions.value.single(), null, "Long", 60_000, set); s.sendHeld() }
+        until(9_000, "asked three times") { calls.count { it.startsWith("GET /v1/decisions/d1") } >= 3 }
+        assertEquals(1, calls.count { it.startsWith("POST /v1/questions/q1/answer") })
+        delay(300)
+        assertEquals(TowerSession.UNSURE, s.decisions.value.single().error)
+        card.set(""""state":"answered","by":"","answer":"Long"""")
+        until(9_000, "it is in") { s.answeredHere.value?.let { it.decision.id == "d1" && it.answer == "Long" && it.over == null } == true }
+    }
+
+    /** "Allow once" is tapped and nobody knows whether it is in, so they type something else, which comes to nothing. The first turns out to be in: what they typed is still theirs. */
+    @Test fun wordsTypedWhileAnAnswerIsInDoubtStay() = runBlocking {
+        for (code in listOf("closed", "stopped", "")) {
+            val over = java.util.concurrent.atomic.AtomicBoolean()
+            queueOf("d1", "d2")
+            val others = extra
+            extra = { r ->
+                when (r.url.encodedPath) {
+                    "/v1/decisions/d1/answer" ->
+                        if ("Keep it" in calls.last { it.startsWith("POST /v1/decisions/d1/answer") } && code.isNotEmpty()) json("""{"error":{"code":"$code","message":"its answer is going in","state":"answering"}}""", 409)
+                        else MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()
+                    "/v1/decisions/d1" -> json("""{"decision":${decision("d1").replace("\"state\":\"open\"", if (over.get()) "\"state\":\"answered\",\"by\":\"phone:d_test\",\"answer\":\"Allow once\"" else "\"state\":\"open\",\"by\":\"phone:d_test\"")}}""")
+                    "/v1/decisions" -> if (over.get()) json("""{"decisions":[${decision("d2")}]}""") else others(r)
+                    else -> others(r)
+                }
+            }
+            val s = session(voice = false)
+            s.setForeground(true)
+            until(what = "the queue") { s.decisions.value.size == 2 && s.current() }
+            val d = s.decisions.value.first { it.id == "d1" }
+            onMain { s.soon("d1"); s.sendHeld() }
+            until(what = "$code: in doubt") { s.heldAnswers.value.isEmpty() && s.decisions.value.any { it.error == TowerSession.UNSURE } }
+            onMain { s.answerSoon(d, null, "Keep it", 60_000); s.sendHeld() }
+            until(what = "$code: sent too") { s.heldAnswers.value.isEmpty() }
+            over.set(true)
+            onMain { s.refreshLists() }
+            until(9_000, "$code: the first is in") { s.answeredHere.value?.let { it.decision.id == "d1" && it.answer == "Allow once" && it.over == null } == true }
+            until(9_000, "$code: a line for the other") { s.unsent.value.isNotEmpty() }
+            assertEquals(code, "Keep it", s.unsent.value.single().words)
+            assertEquals(code, "Keep it", s.typedAnswers["d1"])
+        }
+    }
+
+    /** The first never came: that is said of the first, and the words sent after it are still asked about. */
+    @Test fun whatBecameOfTheFirstAnswerIsNotSaidOfTheSecond() = runBlocking {
+        val broke = { s: TowerSession -> s.decisions.value.first { it.id == "d1" }.error?.startsWith("the connection broke") == true }
+        // The second didn't come either; or the card is answered from a phone, with neither: nobody knows of the second.
+        for ((by, fate) in listOf(null to Fate.Refused, "phone:d_test" to Fate.Unknown)) {
+            val s = replyLost(null)
+            val over = java.util.concurrent.atomic.AtomicBoolean()
+            val before = extra
+            extra = { r ->
+                if (over.get() && r.url.encodedPath == "/v1/decisions" && r.method == "GET") json("""{"decisions":[${decision("d2")}]}""")
+                else if (over.get() && by != null && r.url.encodedPath == "/v1/decisions/d1") json("""{"decision":${decision("d1").replace("\"state\":\"open\"", "\"state\":\"answered\",\"by\":\"$by\",\"answer\":\"Something\"")}}""")
+                else before(r)
+            }
+            onMain { s.soon("d1"); s.sendHeld() }
+            until(what = "in doubt") { s.heldAnswers.value.isEmpty() && s.decisions.value.any { it.error == TowerSession.UNSURE } }
+            // (The first is known two seconds after it broke off, the second as long after that one.)
+            delay(1_400)
+            onMain { s.answerSoon(s.decisions.value.first { it.id == "d1" }, null, "Keep it", 60_000); s.sendHeld() }
+            until(what = "in doubt too") { s.heldAnswers.value.isEmpty() && !broke(s) }
+            until(what = "the first isn't in") { broke(s) }
+            if (by == null) delay(2_000)
+            over.set(true)
+            onMain { s.refreshLists() }
+            until(what = "$fate: its line") { s.unsent.value.isNotEmpty() }
+            assertEquals("Keep it" to fate, s.unsent.value.single().let { it.words to it.fate })
+        }
+    }
+
     /** What the app posts, as a list. */
     private class Posted : DecisionNotices.Out {
         val said = CopyOnWriteArrayList<String>()
