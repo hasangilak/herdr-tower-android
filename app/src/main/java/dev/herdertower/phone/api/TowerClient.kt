@@ -16,6 +16,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.EventListener
@@ -373,9 +374,10 @@ class TowerClient(
      * repo, else a new one) is asked through the queue to merge the latest
      * base in, resolve the conflicts, re-run its checks and push. It never
      * merges. `409 not_resolvable`: nothing to resolve, or nobody to ask.
+     * [sends]: what its card said that it sends (null: no card showed it); `409 changed` when that is another text by now.
      */
-    suspend fun resolvePr(ref: PrRef): PrResolved =
-        post(PrResolved.serializer(), "{}".toRequestBody(JSON), "prs", ref.owner, ref.repo, ref.number.toString(), "resolve")
+    suspend fun resolvePr(ref: PrRef, sends: String? = null): PrResolved =
+        post(PrResolved.serializer(), buildJsonObject { sends?.let { put("sends", it) } }.toString().toRequestBody(JSON), "prs", ref.owner, ref.repo, ref.number.toString(), "resolve")
 
     // Quiet Tower (herder-tower docs/quiet-tower.md, "Step 11: the phone")
 

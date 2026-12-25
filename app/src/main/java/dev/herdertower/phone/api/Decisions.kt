@@ -6,6 +6,8 @@ import kotlinx.serialization.Transient
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -24,6 +26,16 @@ data class DecisionSession(
 /** One answer a decision offers; [pick] is the tower's own. [was]: what it was called before the tower gave it other words (null: nothing else). */
 @Serializable
 data class DecisionOption(val label: String = "", val why: String = "", val pick: Boolean = false, val was: String? = null)
+
+/**
+ * What a button of a card sends where that isn't what it says: [text] to the
+ * letter (plain, with its line breaks, often long), and in [note] what the
+ * button does besides, in the tower's words ("": nothing). [choice] is the
+ * option's place on the card, [tab] its question's where a card has several;
+ * a PR's own button has neither, its [question] is the PR's key.
+ */
+@Serializable
+data class DecisionSends(val question: String = "", val tab: Int? = null, val choice: Int? = null, val label: String = "", val text: String = "", val note: String = "")
 
 /**
  * A pull request a merge decision lists, in the order to merge them:
@@ -88,6 +100,8 @@ data class Decision(
     /** The tower's pick: an option's label. */
     val pick: String? = null,
     val prs: List<DecisionPr> = emptyList(),
+    /** What its buttons send beyond their words; empty: each says all it sends; null: a tower that doesn't tell. */
+    val sends: List<DecisionSends>? = null,
     /** The question set behind it (`/v1/questions/{id}`): its first session's. */
     @SerialName("question_id") val questionId: String? = null,
     /** A failed decision's agenda task. */
@@ -339,17 +353,39 @@ object DecisionsApi {
         return listOf(pick) + all.filter { it != pick }
     }
 
-    /** `{"choice": 1}`. */
-    /** `{"choice": 1, "label": "Not yet"}`: with the words that were read, so the tower refuses it when another answer has its place by now. */
-    fun choiceBody(index: Int, label: String = "", shownMs: Long? = null): String = buildJsonObject {
+    /** What [d]'s [i]th answer sends beyond its words: nothing, one entry, or with several questions one for each that has more. */
+    fun sendsOf(d: Decision, i: Int): List<DecisionSends> =
+        if (i !in d.options.indices) emptyList() else d.sends.orEmpty().filter { it.choice == i }.sortedBy { it.tab ?: 0 }
+
+    /** What the button of the PR [key] on a merge card sends, if the card says so. */
+    fun sendsOf(d: Decision, key: String): DecisionSends? = d.sends.orEmpty().firstOrNull { it.choice == null && it.question == key && key.isNotEmpty() }
+
+    /** Its texts alone, as an answer gives them back and as two states of a card are compared. */
+    fun sentWith(d: Decision, i: Int): List<String> = sendsOf(d, i).map { it.text }.filter { it.isNotEmpty() }
+
+    /** What a card said beside the words of an answer: [sends] ([sentWith]; null: its tower doesn't tell), and the question set it was drawn with. */
+    data class Said(val sends: List<String>?, val question: String?)
+
+    fun said(d: Decision, i: Int): Said = Said(if (d.sends == null) null else sentWith(d, i), d.questionId)
+
+    /**
+     * `{"choice": 1, "label": "Not yet"}`: with the words that were read, so the tower refuses it when another answer has its place by now,
+     * when it would send another text ([Said.sends]), or when it was read on another question of that session ([Said.question]).
+     */
+    fun choiceBody(index: Int, label: String = "", shownMs: Long? = null, said: Said? = null): String = buildJsonObject {
         put("choice", index)
         if (label.isNotBlank()) put("label", label)
+        said?.sends?.let { all ->
+            if (all.size > 1) put("sends", buildJsonArray { all.forEach { add(JsonPrimitive(it)) } }) else put("sends", all.firstOrNull().orEmpty())
+        }
+        said?.question?.let { put("shown", it) }
         shownMs?.let { put("shown_ms", it) }
     }.toString()
 
     /** `{"other": "…"}`. */
-    fun otherBody(text: String, shownMs: Long? = null): String = buildJsonObject {
+    fun otherBody(text: String, shownMs: Long? = null, shown: String? = null): String = buildJsonObject {
         put("other", text)
+        shown?.let { put("shown", it) }
         shownMs?.let { put("shown_ms", it) }
     }.toString()
 
@@ -444,6 +480,12 @@ object DecisionsApi {
         val was = at?.takeIf { now.options.getOrNull(it)?.was == label }
         val all = (named + listOfNotNull(was)).distinct()
         return all.singleOrNull() ?: at?.takeIf { it in named && was == null }
+    }
+
+    /** The same for [read]'s [i]th answer, and only while it sends what [read] said it does. */
+    fun placeOf(now: Decision, read: Decision, i: Int): Int? {
+        val label = read.options.getOrNull(i)?.label ?: return null
+        return placeOf(now, label, i)?.takeIf { sentWith(now, it) == sentWith(read, i) }
     }
 
     /** The main queue: what is shown and counted (a muted space's decisions are in its own view only, one on hold under On hold only). */

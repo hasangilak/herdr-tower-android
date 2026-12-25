@@ -34,7 +34,7 @@ object SteadyModel {
     fun keep(shown: Decision, now: Decision): Decision = now.copy(
         kind = shown.kind, title = shown.title, titleFull = shown.titleFull, asked = shown.asked, again = shown.again, askedBack = shown.askedBack,
         summary = shown.summary, detail = shown.detail, full = shown.full, scores = if (now.scores?.high == true) now.scores else shown.scores,
-        options = shown.options, pick = shown.pick,
+        options = shown.options, pick = shown.pick, sends = shown.sends,
         prs = shown.prs.map { s -> now.prs.firstOrNull { it.key == s.key }?.copy(title = s.title, summary = s.summary, body = s.body) ?: s },
     )
 
@@ -49,7 +49,8 @@ object SteadyModel {
     private fun same(shown: Decision, now: Decision) =
         if (shown.kind == "merge" && now.kind == "merge") true else DecisionsApi.sameQuestion(shown.copy(scores = now.scores), now)
 
-    private fun answers(d: Decision) = d.options.map { it.label to it.pick }
+    /** Another text behind the same words is another answer. */
+    private fun answers(d: Decision) = d.options.mapIndexed { i, o -> Triple(o.label, o.pick, DecisionsApi.sentWith(d, i)) }
 
     /** The same for a question set whose options are the card's answers ([DecisionModel.blockedSet]). */
     fun news(shown: Question?, now: Question?): News = when {
@@ -104,14 +105,14 @@ class Steady(
     /** That a question of theirs reached nobody is, and no answer to another one. */
     val nobody: Boolean = !answer && SteadyModel.nobody(shown, now)
     /** There are words among them, not only other answers: they are read in the details. */
-    val words: Boolean = shown.copy(options = now.options, pick = now.pick) != now
+    val words: Boolean = shown.copy(options = now.options, pick = now.pick, sends = now.sends) != now
 
     /** Whether the answer the card calls [label] still is one (null: a press that goes by something else, a merge's PRs). */
     fun takes(label: String?): Boolean = when {
         news == SteadyModel.News.Changed -> false
         label == null || news != SteadyModel.News.Answers -> true
         set != null && liveSet != null -> DecisionModel.blockedOptions(liveSet).any { it.label == label }
-        else -> DecisionsApi.placeOf(now, label, shown.options.indexOfFirst { it.label == label }) != null
+        else -> DecisionsApi.placeOf(now, shown, shown.options.indexOfFirst { it.label == label }) != null
     }
 }
 

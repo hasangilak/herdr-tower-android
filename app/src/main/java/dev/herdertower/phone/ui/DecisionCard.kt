@@ -607,7 +607,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         resolves[pr.id] = ResolveStep.Asking
         feel(Feel.Taken)
         scope.launch {
-            session.resolveConflicts(ref)
+            session.resolveConflicts(ref, dev.herdertower.phone.api.DecisionsApi.sendsOf(d, pr.id)?.text)
                 .onSuccess { r ->
                     // The PR itself says who is on it now, and for how long: conflicts that come back later can be asked for again.
                     if ((r.fix ?: r.pr?.fix) != null) resolves.remove(pr.id) else resolves[pr.id] = ResolveStep.Asked(PrModel.resolvedLine(r, pr))

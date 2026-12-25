@@ -1284,8 +1284,11 @@ class TowerSession(
             } else DecisionsApi.closedBy(e)?.let { throw DecisionOver(DecisionsApi.closedWords(it)) } ?: throw e
         }
 
-    /** Answers [d] with its option [index]; the tower carries it out. A merge goes through its PR's own two steps instead. */
-    suspend fun answerDecision(d: Decision, index: Int, shownMs: Long? = null): Result<Unit> {
+    /**
+     * Answers [d] with its option [index]; the tower carries it out. A merge goes through its PR's own two steps instead.
+     * [said]: what the card that was read said beside its words, where that was another copy than [d].
+     */
+    suspend fun answerDecision(d: Decision, index: Int, shownMs: Long? = null, said: DecisionsApi.Said = DecisionsApi.said(d, index)): Result<Unit> {
         val option = d.options.getOrNull(index) ?: return Result.failure(IllegalArgumentException("That answer isn't there any more."))
         if (d.kind == "merge" && !d.legacy) return Result.failure(IllegalStateException("A merge is done from its pull request: open the app to see what merging would do."))
         DecisionsApi.legacyQuestionId(d.id)?.let { qid ->
@@ -1295,9 +1298,11 @@ class TowerSession(
         }
         // [d] is the card as it was read; the tower may have sorted or named its answers anew since.
         val now = (queue + heldQueue).firstOrNull { it.id == d.id }
-        val at = if (now == null) index else DecisionsApi.placeOf(now, option.label, index) ?: return Result.failure(IllegalStateException("its answers changed meanwhile. Look again."))
+        val at = if (now == null) index else DecisionsApi.placeOf(now, option.label, index) ?: return Result.failure(AnswersChanged())
+        // (The same words, and another text behind them: nobody read that.)
+        if (DecisionsApi.sentWith(now ?: d, at) != said.sends.orEmpty()) return Result.failure(AnswersChanged())
         val label = now?.options?.get(at)?.label ?: option.label
-        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(at, label, shownMs)) }
+        return sendDecision(d.id, d, option.label) { it.answerDecision(d.id, DecisionsApi.choiceBody(at, label, shownMs, said)) }
     }
 
     /** Answers [d] in the user's own words. */
@@ -1305,7 +1310,7 @@ class TowerSession(
         DecisionsApi.legacyQuestionId(d.id)?.let { qid ->
             return answerQuestion(qid, listOf(TabAnswer(0, dev.herdertower.phone.api.Choice.Own(text))), shownMs)
         }
-        return sendDecision(d.id, d, text) { it.answerDecision(d.id, DecisionsApi.otherBody(text, shownMs)) }
+        return sendDecision(d.id, d, text) { it.answerDecision(d.id, DecisionsApi.otherBody(text, shownMs, d.questionId)) }
     }
 
     /**
@@ -1407,19 +1412,22 @@ class TowerSession(
         }
     }
 
-    /** [label], as a notification offered it, for [d] as it is now: only if that is still one of its answers, and none that needs a look first. */
-    private suspend fun answerSeen(d: Decision, label: String, shownMs: Long?): Result<Unit> {
+    /**
+     * [label], as a notification offered it, for [d] as it is now: only if that is still one of its answers, and none that needs a look first.
+     * One that sends more than its words has no button there, so what is behind it by now was read by nobody. [question]: the set it was put up with.
+     */
+    private suspend fun answerSeen(d: Decision, label: String, shownMs: Long?, question: String?): Result<Unit> {
         if (!d.live) return Result.failure(DecisionOver(DecisionsApi.closedWords(d.state)))
         val i = DecisionsApi.optionNamed(d, label)
-        if (i == null || DecisionsApi.needsLook(d)) return Result.failure(IllegalStateException("the question changed. Open it to answer."))
-        return answerDecision(d, i, shownMs)
+        if (i == null || DecisionsApi.needsLook(d) || DecisionsApi.sentWith(d, i).isNotEmpty()) return Result.failure(IllegalStateException("the question changed. Open it to answer."))
+        return answerDecision(d, i, shownMs, DecisionsApi.said(d, i).copy(question = question))
     }
 
     /** Decisions whose notification's answer is on its way: a second tap on it sends nothing. */
     private val fromNotice = mutableSetOf<String>()
 
     /** An answer tapped on a decision's notification (the app may not be on screen, or even running), [shownMs] after that was put up or last changed. */
-    suspend fun answerFromNotice(id: String, label: String, shownMs: Long? = null, withinMs: Long = NOTICE_MS) {
+    suspend fun answerFromNotice(id: String, label: String, shownMs: Long? = null, withinMs: Long = NOTICE_MS, question: String? = null) {
         if (!fromNotice.add(id)) return
         // From here on it can be in, and goes on also when this has to end.
         var going: kotlinx.coroutines.Job? = null
@@ -1430,7 +1438,7 @@ class TowerSession(
                 (DecisionsApi.legacyQuestionId(id)?.let { qid -> act { it.question(qid) }.map { DecisionsApi.ofQuestion(it, "") } } ?: act { it.decision(id) })
                     .onSuccess { d ->
                         card = d
-                        val job = scope.launch { answerNotice(id, d, label, shownMs) }
+                        val job = scope.launch { answerNotice(id, d, label, shownMs, question) }
                         going = job
                         job.join()
                     }
@@ -1443,9 +1451,9 @@ class TowerSession(
         }
     }
 
-    private suspend fun answerNotice(id: String, d: Decision, label: String, shownMs: Long?) {
+    private suspend fun answerNotice(id: String, d: Decision, label: String, shownMs: Long?, question: String?) {
         try {
-            settled(d, label, typed = false, onNotice = true) { answerSeen(d, label, shownMs) }
+            settled(d, label, typed = false, onNotice = true) { answerSeen(d, label, shownMs, question) }
                 // Over already (answered elsewhere): nothing left to say on it.
                 .onSuccess { decisionNotices.answered(id) }.onFailure { if (it is DecisionOver) decisionNotices.answered(id) else noticeFailed(id, why(it), d) }
         } finally {
@@ -1880,6 +1888,9 @@ class TowerSession(
         return Result.failure(DecisionOver(DecisionsApi.closedWords(now.state)))
     }
 
+    /** The answer that was read isn't among the card's any more, or sends something else by now: nothing was sent. */
+    private class AnswersChanged : IllegalStateException("its answers changed meanwhile. Look again.")
+
     /** What waits is sent now. */
     fun sendHeld() {
         val h = _heldAnswers.value.lastOrNull { !it.going } ?: return
@@ -1894,15 +1905,16 @@ class TowerSession(
             // The card as it is now: what was tapped seconds ago, maybe on an old copy, goes only to the same question.
             val r = settled(h.decision, h.answer, h.typed, named = h.set == null) { asItIsNow(h.decision).fold({ d ->
                 // By its words: the tower may have sorted its answers anew since.
-                val at = h.index?.let { i -> DecisionsApi.placeOf(d, h.answer, i) ?: -1 }
+                val at = h.index?.let { i -> DecisionsApi.placeOf(d, h.answer, i)?.takeIf { DecisionsApi.sentWith(d, it) == DecisionsApi.sentWith(h.decision, i) } ?: -1 }
                 when {
                     // Answered elsewhere and asked anew within the seconds: the same card to the tower, another question to the user, who may have said no on the Mac.
                     !DecisionsApi.sameAsking(h.decision, d) -> notSent("it was answered meanwhile and is asked again. Look again.")
                     h.set == null && !DecisionsApi.sameQuestion(h.decision, d) -> notSent("it changed meanwhile. Look again.")
                     h.set != null -> sendSet(h, h.set, ::notSent)
                     at == null -> answerDecisionOther(h.decision, h.answer, h.shownMs)
-                    at >= 0 -> answerDecision(d, at, h.shownMs)
-                    else -> notSent("its answers changed meanwhile. Look again.")
+                    // (The queue can have moved on from [d] too: then it says so on the card as well, never only here.)
+                    at >= 0 -> answerDecision(d, at, h.shownMs, DecisionsApi.said(h.decision, h.index)).onFailure { if (it is AnswersChanged) notSent(it.message.orEmpty()) }
+                    else -> notSent(AnswersChanged().message.orEmpty())
                 }
             }, { if (it is DecisionOver) Result.failure(it) else notSent(notReached(it)) }) }
             (r.exceptionOrNull() as? DecisionOver)?.let { _answeredHere.value = AnsweredHere(h.decision, h.answer, System.currentTimeMillis(), over = it.message) }
@@ -2499,9 +2511,10 @@ class TowerSession(
      * "Resolve conflicts" on [ref]: its session is asked to resolve them
      * (never to merge). The PR's copy here carries the fix at once, so its
      * chip and its card say "Being fixed by …" before the next `pr` event.
+     * [sends]: what the card it was pressed on said that it sends.
      */
-    suspend fun resolveConflicts(ref: PrRef): Result<dev.herdertower.phone.api.PrResolved> =
-        act { it.resolvePr(ref) }.onSuccess { r ->
+    suspend fun resolveConflicts(ref: PrRef, sends: String? = null): Result<dev.herdertower.phone.api.PrResolved> =
+        act { it.resolvePr(ref, sends) }.onSuccess { r ->
             val now = r.pr?.takeIf { it.id.isNotBlank() } ?: _prs.value[ref.key]
             if (now != null) {
                 val fixed = if (r.fix != null) now.copy(fix = r.fix) else now

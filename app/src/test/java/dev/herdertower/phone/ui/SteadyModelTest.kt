@@ -5,6 +5,7 @@ import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionBack
 import dev.herdertower.phone.api.DecisionOption
 import dev.herdertower.phone.api.DecisionPr
+import dev.herdertower.phone.api.DecisionSends
 import dev.herdertower.phone.api.DecisionsApi
 import dev.herdertower.phone.api.Question
 import dev.herdertower.phone.api.QuestionOption
@@ -208,6 +209,25 @@ class SteadyModelTest {
         assertNull("another place", DecisionsApi.placeOf(named, "(c)", 0))
         assertNull("two could be meant", DecisionsApi.placeOf(named.copy(options = named.options + DecisionOption("(b)")), "(b)", 0))
         assertEquals("the same words twice: its own place", 1, DecisionsApi.placeOf(card.copy(options = listOf(DecisionOption("Yes"), DecisionOption("Yes"))), "Yes", 1))
+    }
+
+    /** The words of an answer stay and what they send becomes another text: that is another answer, and a press meant for the first sends nothing. */
+    @Test fun anotherTextBehindTheSameWordsIsAnotherAnswer() {
+        fun sends(first: String, note: String = "") = card.copy(sends = listOf(DecisionSends(choice = 0, label = "Green 1", text = first, note = note)))
+        val read = sends("Green 1, on the doors too.")
+        val c = open(read, sends("Green 1, on the shelves only."))
+        assertEquals(SteadyModel.News.Answers, c.news)
+        assertEquals("it goes on showing what was read", read.sends, c.shown.sends)
+        assertFalse(c.takes("Green 1"))
+        assertTrue("nothing else is behind this one", c.takes("Green 2"))
+        assertFalse("only another text: nothing to read in the details", c.words)
+        // It moved, with its text.
+        val moved = open(read, read.copy(options = read.options.reversed(), sends = read.sends!!.map { it.copy(choice = 1) }))
+        assertTrue(moved.takes("Green 1"))
+        assertTrue("the tower's note alone changes no answer", open(read, sends("Green 1, on the doors too.", "It also tells the kitchen.")).takes("Green 1"))
+        // From a tower that doesn't tell to one that does.
+        assertFalse(open(card, read).takes("Green 1"))
+        assertEquals(SteadyModel.News.None, open(card.copy(sends = emptyList()), card.copy(sends = emptyList())).news)
     }
 
     @Test fun aRiskIsNeverHeldBack() {

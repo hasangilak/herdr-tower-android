@@ -189,6 +189,12 @@ class DecisionNoticesTest {
         val three = Decision(id = "d", scores = Scores(risk = "low"), does = emptyList(), options = listOf(DecisionOption("B, magnified view", pick = true), DecisionOption("A"), DecisionOption("C")))
         assertEquals(listOf(0 to "B, magnified view", 1 to "A"), DecisionNotices.actions(three))
         assertEquals(emptyList<Pair<Int, String>>(), DecisionNotices.actions(Decision(id = "d")))
+        // One that sends more than it says is read on its card first; one that has no button here changes nothing.
+        fun sends(choice: Int) = three.copy(sends = listOf(dev.herdertower.phone.api.DecisionSends(choice = choice, text = "And tell the kitchen.")))
+        assertEquals(emptyList<Pair<Int, String>>(), DecisionNotices.actions(sends(0)))
+        assertEquals(emptyList<Pair<Int, String>>(), DecisionNotices.actions(sends(1)))
+        assertEquals(2, DecisionNotices.actions(sends(2)).size)
+        assertTrue("its buttons name the question they were put up with", DecisionNotices.face(three.copy(questionId = "q1")) != DecisionNotices.face(three.copy(questionId = "q2")))
         // A merge shows what merging would do first: only in the app.
         val merge = Decision(id = "m", kind = "merge", options = listOf(DecisionOption("#12 into dev")), prs = listOf(DecisionPr("o/app", 12, "dev", "pass")))
         assertEquals(emptyList<Pair<Int, String>>(), DecisionNotices.actions(merge))
