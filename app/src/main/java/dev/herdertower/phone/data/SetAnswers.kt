@@ -41,6 +41,9 @@ data class SetDraft(
 data class Unsent(val id: String, val title: String, val words: String, val fate: Fate, val atMs: Long, val space: String? = null, val over: Boolean = false) {
     /** Which line it is: a card can have several, each with other words. */
     val line: String get() = "$id/${words.trim()}"
+
+    /** Whether it is the line of these [words] for the card [id]. */
+    fun isOf(id: String, words: String): Boolean = this.id == id && this.words.trim() == words.trim()
 }
 
 /** What a set's page says beyond the [Fate] of its answer. */
@@ -153,6 +156,13 @@ class SetAnswers {
         waits = card != null
     }
 
+    /** The set [id] is answered once more, on its card: an Undo still on its way was of the answer before this one. */
+    fun answeredAgain(id: String) {
+        val k = sets[now(id)] ?: return
+        k.goingBack = false
+        k.maybeBack = false
+    }
+
     /** It is in: also an answer given on its [card], which settles what was begun on the page too. */
     fun wentIn(id: String, untilMs: Long, card: Decision? = null) {
         val k = sets[now(id)] ?: return
@@ -162,8 +172,6 @@ class SetAnswers {
         }
         k.fate = Fate.In
         k.note = SetNote()
-        k.goingBack = false
-        k.maybeBack = false
         k.until = untilMs
         k.doubt = false
     }

@@ -925,6 +925,8 @@ class TowerSession(
                 // A tower from before the queue: the queue is made from what this brings.
                 if (_decisionsSupported.value == false) queueRead()
                 _answersWaiting.value = ev.state.answersWaiting.orEmpty().filterNot { it.target to it.atMs in backHere }
+                // (The card can be open again before this says that its answer doesn't wait any more.)
+                maybeBack.keys.toList().forEach { id -> (queue + heldQueue).firstOrNull { it.id == id }?.let(::wordsBack) }
                 ev.state.tellLevel?.let { _tell.value = it }
                 ev.state.tellVoice?.let { _tellVoice.value = it }
                 ev.state.network?.let { _network.value = it }
@@ -1355,6 +1357,7 @@ class TowerSession(
         mark(id, DecisionsApi.SENDING, Long.MAX_VALUE)
         val before = decisionHold[id]?.again
         decisionErrors.remove(id)
+        d?.questionId?.let { set -> inSets { answeredAgain(set) } }
         showDecisions()
         return act { wentOut[id] = System.currentTimeMillis(); call(it) }.map { r ->
             if (d != null) _answeredHere.value = AnsweredHere(d, words.orEmpty(), System.currentTimeMillis(), reading = r.reading && (listed(id) || !current()), again = before)
@@ -1474,13 +1477,13 @@ class TowerSession(
 
     /**
      * An answer tapped on a notification didn't go in, or nobody knows. It says so on the card as it is now, else as it was [read] for the
-     * answer: with the app away the queue can be old, or empty. On screen with no notification left the card itself says it.
+     * answer: with the app away the queue can be old, or empty. On screen with no notification left the card itself says it, if it is listed.
      */
     fun noticeFailed(id: String, why: String, read: Decision? = null) {
         val showing = runCatching { decisionNotices.showing() }.getOrDefault(emptySet())
         val listed = _decisions.value.firstOrNull { it.id == id }
-        if (_foreground.value && id !in showing) {
-            if (listed != null && listed.error == null) {
+        if (_foreground.value && id !in showing && listed != null) {
+            if (listed.error == null) {
                 decisionErrors[id] = why
                 showDecisions()
             }
@@ -1620,7 +1623,7 @@ class TowerSession(
 
     /** Copied, put away, or in after all: those [words] for the card [id], or all of them. */
     fun unsentDone(id: String, words: String? = null) {
-        _unsent.value = _unsent.value.filterNot { it.id == id && (words == null || it.words == words) }
+        _unsent.value = _unsent.value.filterNot { it.id == id && (words == null || it.isOf(id, words)) }
         inSets { done(DecisionsApi.legacyQuestionId(id) ?: id) }
     }
 
@@ -1629,7 +1632,7 @@ class TowerSession(
         // (One made here from a question set: that has them.)
         if (words.isBlank() || DecisionsApi.legacyQuestionId(d.id) != null) return
         // (Others of theirs for it that nobody knows about stay beside them: each can be in, or lost.)
-        _unsent.value = _unsent.value.filterNot { it.id == d.id && (it.words == words || it.fate !in setOf(Fate.Asking, Fate.Unknown)) } + Unsent(d.id, d.title, words, fate, System.currentTimeMillis(), d.space, over)
+        _unsent.value = _unsent.value.filterNot { it.isOf(d.id, words) || it.id == d.id && it.fate !in setOf(Fate.Asking, Fate.Unknown) } + Unsent(d.id, d.title, words, fate, System.currentTimeMillis(), d.space, over)
     }
 
     /** Words typed for [d]: sent, and kept for the user when they don't go in, also when the screen they were typed on is gone by then. */
@@ -1674,11 +1677,11 @@ class TowerSession(
         }
         val known = neverWentIn(e)
         // (Once in doubt, a later refusal doesn't settle the first try.)
-        val before = _unsent.value.firstOrNull { it.id == d.id && it.words == answer }?.fate
+        val before = _unsent.value.firstOrNull { it.isOf(d.id, answer) }?.fate
         if (typed) wordsUnsent(d, answer, if (known) before ?: Fate.Refused else Fate.Asking, over = e is DecisionOver)
         // (A tapped one has its line only when its card is gone by the time this is known. Words of theirs for that card go first.)
-        else if (!known && _unsent.value.none { it.id == d.id && it.words != answer }) wordsUnsent(d, answer, Fate.Asking, over = false)
-        if (!known) doubts[d.id to answer] = nth
+        else if (!known && _unsent.value.none { it.id == d.id && !it.isOf(d.id, answer) }) wordsUnsent(d, answer, Fate.Asking, over = false)
+        if (!known) doubts[d.id to answer.trim()] = nth
         if (!known) scope.launch {
             var open = false
             var anew = false
@@ -1700,9 +1703,9 @@ class TowerSession(
                 }
                 if (onNotice && d.id in runCatching { decisionNotices.showing() }.getOrDefault(emptySet())) noticeFailed(d.id, BROKE, d)
             }
-            if (took != true && doubts[d.id to answer] == nth) _unsent.value = _unsent.value.mapNotNull {
+            if (took != true && doubts[d.id to answer.trim()] == nth) _unsent.value = _unsent.value.mapNotNull {
                 when {
-                    it.id != d.id || it.words != answer || it.fate != Fate.Asking -> it
+                    !it.isOf(d.id, answer) || it.fate != Fate.Asking -> it
                     // (Its card is there, and can be tapped again.)
                     !typed && took == false && (open || anew) -> null
                     else -> it.copy(fate = if (took == false && !anew) Fate.Refused else Fate.Unknown)
@@ -1719,7 +1722,7 @@ class TowerSession(
         d.questionId?.let { set -> inSets { wentIn(set, System.currentTimeMillis() + READING_MS, d) } }
         // (Other words, typed for this card while nobody knew, are still the user's.)
         if (typedAnswers[d.id]?.trim() == answer.trim()) typedAnswers.remove(d.id)
-        _unsent.value = _unsent.value.filterNot { it.id == d.id && it.words == answer }
+        _unsent.value = _unsent.value.filterNot { it.isOf(d.id, answer) }
         (queue + heldQueue).firstOrNull { it.id == d.id }?.let(::backAgain)
         showDecisions()
         decisionNotices.answered(d.id)

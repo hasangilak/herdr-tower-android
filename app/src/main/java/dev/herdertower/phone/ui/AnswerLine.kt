@@ -134,8 +134,9 @@ object AnswerLineModel {
     /** The same where one line has room for it. */
     fun waitsShort(w: WaitingAnswer): String = "Goes in after ${w.name.trim().ifEmpty { w.session }}'s turn"
 
-    /** Of an answer to [d] that came back while another card is open: that it didn't go in is said only when that is known. */
-    fun wrong(d: dev.herdertower.phone.api.Decision): String = if (d.error == TowerSession.UNSURE) "An answer may not have gone in" else "An answer didn't go in"
+    /** Of an answer to [d] that came back while another card is open: that it didn't go in is said only when that is known. [large]: with very large letters. */
+    fun wrong(d: dev.herdertower.phone.api.Decision, large: Boolean = false): String =
+        if (d.error == TowerSession.UNSURE) (if (large) "Maybe not in" else "An answer may not have gone in") else if (large) "Didn't go in" else "An answer didn't go in"
 
     /** What it says, in quotes. */
     fun says(w: WaitingAnswer): String = "“${words(w.answer)}”"
@@ -179,7 +180,7 @@ fun HeldLine(h: TowerSession.HeldAnswer, onUndo: () -> Unit) = Line(
 @Composable
 fun WrongLine(d: dev.herdertower.phone.api.Decision, onOpen: () -> Unit) = Line(
     lead = { Icon(Icons.Filled.Info, null, Modifier.size(18.dp), tint = tc.text) },
-    text = AnswerLineModel.wrong(d), about = FaceModel.face(d).head,
+    text = AnswerLineModel.wrong(d, large = LocalDensity.current.fontScale > 1.3f), about = FaceModel.face(d).head,
 ) { LineButton("Open", d.id, "Open its card", onClick = onOpen) }
 
 /** What the user asked on a card that isn't open now ([d]): that it was taken for a question, then that its answer is there, or that nobody got it. */

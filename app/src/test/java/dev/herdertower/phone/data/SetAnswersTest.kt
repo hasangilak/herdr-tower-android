@@ -225,6 +225,18 @@ class SetAnswersTest {
         assertEquals("open for a moment longer on the list", Fate.In, s.view().fate("q1"))
     }
 
+    /** An answer whose reply was lost is found waiting while the user takes it back: that news is about the same answer, and the Undo still counts. */
+    @Test fun anUndoCountsAlsoWhenItsAnswerIsFoundMeanwhile() {
+        val s = begun().apply { go(); failed("q1", known = false, over = false, 5); gone(); takingBack("q1", true); wentIn("q1", 60_000, card) }
+        assertTrue(s.goesBack("q1"))
+        s.apply { takenBack("q1"); listed(listOf(q("q1")), 70_000) }
+        assertEquals(typed, s.draft("q1"))
+        // Answered again on its card, before the reply to the Undo: that is another answer.
+        val next = begun().apply { go(); wentIn("q1", 60_000); takingBack("q1", true); listed(listOf(q("q1")), 20); answeredAgain("q1"); wentIn("q1", 200_000, card) }
+        assertFalse(next.goesBack("q1"))
+        assertEquals(Fate.In, next.apply { maybeTakenBack("q1"); listed(listOf(q("q1")), 30) }.view().fate("q1"))
+    }
+
     /** Why the tower refused an answer is on its next list no more, and the page says it still. */
     @Test fun theReasonStaysUntilTheNextTry() {
         fun SetAnswers.why() = view().note("q1").why

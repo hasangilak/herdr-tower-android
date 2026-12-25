@@ -249,6 +249,9 @@ class FaceModelTest {
         fun wrong(error: String) = AnswerLineModel.wrong(dev.herdertower.phone.api.Decision(id = "d1", error = error))
         assertEquals("An answer didn't go in", wrong("beds is typing"))
         assertEquals("nobody knows yet", "An answer may not have gone in", wrong(TowerSession.UNSURE))
+        // With very large letters a line has room for a dozen of them.
+        fun large(error: String) = AnswerLineModel.wrong(dev.herdertower.phone.api.Decision(id = "d1", error = error), large = true)
+        assertEquals("Didn't go in" to "Maybe not in", large("beds is typing") to large(TowerSession.UNSURE))
         assertEquals("“Yes, open it.”", AnswerLineModel.says(w))
         assertNull(AnswerLineModel.back(TakenBack(takenBack = listOf("t5"))) { it })
         assertEquals("Taken back, but shop had it already.", AnswerLineModel.back(TakenBack(takenBack = listOf("t6"), wentIn = listOf("t5"))) { "shop" })

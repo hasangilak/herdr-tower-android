@@ -1288,6 +1288,30 @@ class TowerSessionTest {
         }
     }
 
+    /** The same with the tower's own news of it, in either order: the card open again, and that nothing waits any more. */
+    @Test fun wordsMaybeTakenBackAreThereInAnyOrder() = runBlocking {
+        val waits = """{"question":"","decision":"d1","session":"t5","name":"shop","space":"sandbox","title":"T","answer":"Only on Mondays","own":false,"at_ms":7}"""
+        fun state(w: String) = "event: state\ndata: {\"phase\":\"idle\",\"answers_waiting\":[$w]}\n\n"
+        fun queue(vararg d: String) = "event: decisions\ndata: ${cards(*d)}\n\n"
+        val open = queue(decision("d1"), decision("d2"))
+        for ((order, news) in listOf("card first" to open + state(""), "state first" to state("") + open)) {
+            extra = { r ->
+                when (r.url.encodedPath) {
+                    "/v1/decisions" -> json(cards(decision("d2")))
+                    "/v1/decisions/d1/take-back" -> MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()
+                    else -> null
+                }
+            }
+            answers = listOf({ stream(hello(), state(waits), queue(decision("d2")), later = news, laterMs = 2_000) })
+            val s = session(voice = false)
+            s.setForeground(true)
+            until(what = "what waits") { s.answersWaiting.value.size == 1 && s.current() }
+            assertTrue(onMain { s.takeBack(s.answersWaiting.value.single()) }.isFailure)
+            until(what = "$order: its card") { s.answersWaiting.value.isEmpty() && s.decisions.value.size == 2 }
+            until(what = "$order: their words") { s.typedAnswers["d1"] == "Only on Mondays" }
+        }
+    }
+
     @Test fun anAnswerThatWaitsIsTakenBackAndItsCardIsOpen() = runBlocking {
         var tooLate = false
         extra = { r ->
@@ -1924,34 +1948,37 @@ class TowerSessionTest {
         queueOf("d1", "d2")
         val others = extra
         val over = decision("d1", state = "answered").dropLast(1) + ""","by":"phone:p9","answer":"Blue"}"""
+        // (With a phone's name on it one can be typed in just now: open says "not in" only after three seconds.)
+        val typing = decision("d1").dropLast(1) + ""","by":"phone:p9"}"""
         extra = { r ->
             when (r.url.encodedPath) {
                 "/v1/decisions/d1/answer" -> MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()
                 "/v1/decisions" -> if (gone.get() && r.method == "GET") json(cards(decision("d2"))) else others(r)
                 // (Open for the first one's check; later over, by a phone, with neither.)
-                "/v1/decisions/d1" -> json("""{"decision":${if (gone.get()) over else decision("d1")}}""")
+                "/v1/decisions/d1" -> json("""{"decision":${if (gone.get()) over else typing}}""")
                 else -> others(r)
             }
         }
-        val s = session(voice = false, timing = StreamTiming(typingMs = 1_500))
+        val s = session(voice = false, timing = StreamTiming(typingMs = 3_000))
         s.setForeground(true)
         until(what = "the queue") { s.decisions.value.size == 2 && s.current() }
         val card = s.decisions.value.first { it.id == "d1" }
         onMain { s.answerWords(card, "Green") }
-        delay(1_100)
+        delay(2_000)
         onMain { s.answerWords(card, "Green, but darker") }
+        onMain { s.answerWords(card, "Green, but darker ") }
         val said = CopyOnWriteArrayList<String?>()
         val watch = s.scope.launch { s.decisions.collect { l -> l.firstOrNull { it.id == "d1" }?.let { said += it.error } } }
         // The first one's check is over by then, the second's not.
-        delay(900)
+        delay(2_000)
         assertEquals("the second can still be in", setOf<String?>(TowerSession.UNSURE), said.toSet())
         gone.set(true)
         onMain { s.refreshLists() }
         until(9_000, "both lines") { s.unsent.value.size == 2 }
-        assertEquals(listOf("Green" to Fate.Refused, "Green, but darker" to Fate.Unknown), s.unsent.value.map { it.words to it.fate })
+        assertEquals("the same words but for a space are one line", listOf("Green" to Fate.Refused, "Green, but darker" to Fate.Unknown), s.unsent.value.map { it.words.trim() to it.fate })
         assertEquals("a line of its own each", 2, s.unsent.value.map { it.line }.toSet().size)
         onMain { s.unsentDone("d1", "Green") }
-        until(what = "one put away") { s.unsent.value.map { it.words } == listOf("Green, but darker") }
+        until(what = "one put away") { s.unsent.value.map { it.words.trim() } == listOf("Green, but darker") }
         watch.cancel()
     }
 
@@ -2084,7 +2111,7 @@ class TowerSessionTest {
             onMain { s.answerSoon(s.decisions.value.first { it.id == "d1" }, null, "Keep it", 60_000); s.sendHeld() }
             until(what = "in doubt too") { s.heldAnswers.value.isEmpty() && !broke(s) }
             // The first one is known by then not to be in. To tap again now could undo the second.
-            delay(1_000)
+            delay(1_200)
             assertFalse("nothing is said while the second can be in", broke(s))
             if (by == null) until(what = "neither is in") { broke(s) }
             over.set(true)
@@ -2239,6 +2266,23 @@ class TowerSessionTest {
         onMain { s.answerFromNotice("d1", "Allow once") }
         assertEquals(emptyList<String>(), out.said.toList())
         assertTrue(out.here.isEmpty())
+    }
+
+    /** On screen with its card on no list (the queue isn't read yet, or its space is muted): then only a notification can say it. */
+    @Test fun aNotificationsFailureIsNeverSilent() = runBlocking {
+        val s = queueOf("d2")
+        val out = s.posts()
+        out.here.clear()
+        val before = extra
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions/d1" -> json("""{"decision":$quietCard}""")
+                "/v1/decisions/d1/answer" -> json("""{"error":{"code":"busy","message":"beds is typing"}}""", 409)
+                else -> before(r)
+            }
+        }
+        onMain { s.answerFromNotice("d1", "Allow once") }
+        assertEquals("Couldn't answer: beds is typing", out.said.lastOrNull())
     }
 
     /** It is on its way when the notification's time is up: that goes on, and a second tap sends nothing. */
