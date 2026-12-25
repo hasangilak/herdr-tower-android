@@ -429,6 +429,13 @@ object DecisionModel {
     /** [before], and why; the tower's own "Not sent: …" is the whole sentence already, and so is that nobody knows. */
     fun said(before: String, why: String): String = if (why.startsWith("Not sent") || why == TowerSession.UNSURE) why else "$before: $why"
 
+    /** What became of words for a merge card's PRs that failed with [e]. */
+    fun notAsked(e: Throwable): String = when {
+        e is DecisionOver -> e.message.orEmpty()
+        TowerSession.neverWentIn(e) -> "Couldn't send it: ${TowerSession.describe(e)}"
+        else -> TowerSession.UNSURE_ASKED
+    }
+
     /** Why an answer didn't go in, on its card. */
     fun notIn(why: String): String = said("It didn't go in", why)
 
@@ -639,7 +646,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         scope.launch {
             session.askMoreOnPrs(d, text, pr)
                 .onSuccess { snack(DecisionModel.noteSent(it)); done(true) }
-                .onFailure { tell(if (it is DecisionOver) it.message.orEmpty() else "Couldn't send it: ${TowerSession.describe(it)}"); done(false) }
+                .onFailure { tell(DecisionModel.notAsked(it)); done(false) }
         }
     }
 

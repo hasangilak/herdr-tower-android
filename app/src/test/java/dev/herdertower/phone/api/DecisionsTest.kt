@@ -353,8 +353,29 @@ class DecisionsTest {
         assertEquals(false, took(d.copy(by = "mac"), "Green"))
         assertEquals(null, took(d.copy(by = ""), "Green"))
         assertEquals(false, took(d.copy(state = "open", answer = ""), "Green"))
-        assertEquals(false, took(d.copy(state = "dismissed"), "Green"))
+        assertEquals("a phone's answer was going in before it was put away: maybe this one", null, took(d.copy(state = "dismissed"), "Green, but darker"))
+        assertEquals(null, took(d.copy(state = "dismissed", questionId = "q1"), "Green"))
+        for (by in listOf("", "mac")) assertEquals("put away, and no phone had answered: '$by'", false, took(d.copy(state = "dismissed", by = by), "Green"))
         assertEquals(null, took(d, ""))
+    }
+
+    /** The tower writes some answers down in its own words, and a file's place beside the words it was sent with. */
+    @Test fun anAnswerInTheTowersWritingIsTheSame() {
+        fun took(answer: String, words: String) = DecisionsApi.took(Decision(id = "d1", state = "answered", by = "phone:p1", answer = answer), words, emptySet())
+        assertEquals(true, took("try again", "Try again"))
+        assertEquals(true, took("dropped", "Drop it"))
+        assertEquals(true, took("Yes", "yes."))
+        assertEquals("another one", null, took("dropped", "Drop"))
+        assertEquals("a longer one", null, took("Yes, but later", "Yes"))
+        assertEquals(true, took("[Image #1] Like this [attached: /a/x.png]", "Like this"))
+        val set = Decision(id = "d2", state = "answered", questionId = "q1", answer = "Beds: like this.; Paths: No bark")
+        assertEquals("a set's too", true, DecisionsApi.took(set, "Like this\n\nno bark", emptySet(), listOf("Beds", "Paths")))
+        // Waiting for its session's turn.
+        fun says(answer: String, words: String) = DecisionsApi.says(WaitingAnswer(question = "q1", answer = answer), words)
+        assertTrue(says("[Image #1] Like this [attached: /a/x.png]", "Like this"))
+        assertTrue(says("[Image #1] [File #2: a b.pdf] 1. Like this\n2. No bark [attached: /a/x.png | /a/a b.pdf]", "Like this\n\nNo bark"))
+        assertTrue("their own brackets", says("[sic] like this", "[sic] like this"))
+        assertFalse(says("[Image #1] Like that [attached: /a/x.png]", "Like this"))
     }
 
     /** They were a question: only one that is new since they went, and only as they were typed. */
