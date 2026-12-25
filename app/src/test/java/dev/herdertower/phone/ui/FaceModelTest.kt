@@ -245,6 +245,10 @@ class FaceModelTest {
         assertEquals("Your answer goes in when shop's turn ends", AnswerLineModel.waits(w))
         assertEquals("Your answer goes in when t5's turn ends", AnswerLineModel.waits(w.copy(name = "")))
         assertEquals("Goes in after shop's turn", AnswerLineModel.waitsShort(w))
+        // One that came back, or whose reply was lost.
+        fun wrong(error: String) = AnswerLineModel.wrong(dev.herdertower.phone.api.Decision(id = "d1", error = error))
+        assertEquals("An answer didn't go in", wrong("beds is typing"))
+        assertEquals("nobody knows yet", "An answer may not have gone in", wrong(TowerSession.UNSURE))
         assertEquals("“Yes, open it.”", AnswerLineModel.says(w))
         assertNull(AnswerLineModel.back(TakenBack(takenBack = listOf("t5"))) { it })
         assertEquals("Taken back, but shop had it already.", AnswerLineModel.back(TakenBack(takenBack = listOf("t6"), wentIn = listOf("t5"))) { "shop" })
