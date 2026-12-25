@@ -1355,7 +1355,7 @@ class TowerSession(
         val before = decisionHold[id]?.again
         decisionErrors.remove(id)
         showDecisions()
-        return act { call(it) }.map { r ->
+        return act { wentOut[id] = System.currentTimeMillis(); call(it) }.map { r ->
             if (d != null) _answeredHere.value = AnsweredHere(d, words.orEmpty(), System.currentTimeMillis(), reading = r.reading && (listed(id) || !current()), again = before)
             // A question's answer may still be going in ("answering"): the decisions event says when it's over.
             // Words that are read are neither in nor back: the card says which, however long that takes.
@@ -1419,11 +1419,13 @@ class TowerSession(
         if (!fromNotice.add(id)) return
         // From here on it can be in, and goes on also when this has to end.
         var going: kotlinx.coroutines.Job? = null
+        var card: Decision? = null
         try {
             val done = withTimeoutOrNull(withinMs) {
                 // As it is on the tower now: the phone's own copy can be minutes old with the app away, and the question another one by then.
                 (DecisionsApi.legacyQuestionId(id)?.let { qid -> act { it.question(qid) }.map { DecisionsApi.ofQuestion(it, "") } } ?: act { it.decision(id) })
                     .onSuccess { d ->
+                        card = d
                         val job = scope.launch { answerNotice(id, d, label, shownMs) }
                         going = job
                         job.join()
@@ -1431,7 +1433,7 @@ class TowerSession(
                     // (Asked for the card first, and that failed: nothing was sent.)
                     .onFailure { noticeFailed(id, notReached(it)) }
             }
-            if (done == null) noticeFailed(id, if (going == null) AWAY else UNSURE)
+            if (done == null) noticeFailed(id, if (going == null) AWAY else UNSURE, card)
         } finally {
             if (going?.isActive != true) fromNotice -= id
         }
@@ -1441,7 +1443,7 @@ class TowerSession(
         try {
             settled(d, label, typed = false, onNotice = true) { answerSeen(d, label, shownMs) }
                 // Over already (answered elsewhere): nothing left to say on it.
-                .onSuccess { decisionNotices.answered(id) }.onFailure { if (it is DecisionOver) decisionNotices.answered(id) else noticeFailed(id, why(it)) }
+                .onSuccess { decisionNotices.answered(id) }.onFailure { if (it is DecisionOver) decisionNotices.answered(id) else noticeFailed(id, why(it), d) }
         } finally {
             fromNotice -= id
         }
@@ -1469,8 +1471,22 @@ class TowerSession(
     /** Whether a decision's notification shows now. */
     fun noticesShowing(): Boolean = runCatching { decisionNotices.showing().isNotEmpty() }.getOrDefault(false)
 
-    fun noticeFailed(id: String, why: String) {
-        decisionNotices.failed(_decisions.value.firstOrNull { it.id == id } ?: Decision(id = id, title = "A decision waits for you"), why)
+    /**
+     * An answer tapped on a notification didn't go in, or nobody knows. It says so on the card as it is now, else as it was [read] for the
+     * answer: with the app away the queue can be old, or empty. On screen with no notification left the card itself says it.
+     */
+    fun noticeFailed(id: String, why: String, read: Decision? = null) {
+        val showing = runCatching { decisionNotices.showing() }.getOrDefault(emptySet())
+        val listed = _decisions.value.firstOrNull { it.id == id }
+        if (_foreground.value && id !in showing) {
+            if (listed != null && listed.error == null) {
+                decisionErrors[id] = why
+                showDecisions()
+            }
+            return
+        }
+        val d = listed?.takeIf { current() } ?: read ?: listed ?: Decision(id = id, title = "A decision waits for you")
+        decisionNotices.failed(d, if (DecisionNotices.actions(d).isEmpty()) toOpen(why) else why)
     }
 
     /**
@@ -1621,6 +1637,9 @@ class TowerSession(
     suspend fun answerTapped(d: Decision, index: Int, shownMs: Long? = null): Result<Unit> =
         scope.async { settled(d, d.options.getOrNull(index)?.label.orEmpty(), typed = false) { answerDecision(d, index, shownMs) } }.await()
 
+    /** When the last answer to a card, or to a question set, went out to the tower. */
+    private val wentOut = mutableMapOf<String, Long>()
+
     /**
      * What became of [answer], sent to [d] from here by [send]. "It didn't go in" is said only when that is known. The reply can be lost on
      * the way and the answer be in: then the tower is asked, as soon as it can be reached. [onNotice]: it was tapped on a notification, which
@@ -1631,8 +1650,10 @@ class TowerSession(
         val cards = (queue + heldQueue).filter { it.id == d.id } + d
         val asked = cards.flatMap { c -> c.askedBack.map { it.n } }.toSet()
         val by = cards.first().by.takeIf { named }
-        val sentAt = System.currentTimeMillis()
+        val begun = System.currentTimeMillis()
         val r = send()
+        // (The card can be read again first, for as long as a connection takes to give up.)
+        val sentAt = listOfNotNull(wentOut[d.id], d.questionId?.let(wentOut::get)).filter { it >= begun }.maxOrNull() ?: begun
         val e = r.exceptionOrNull() ?: return r.also { wordsWentIn(d.id) }
         // (A card made here from a question set: [SetAnswers] follows that one's answer.)
         if (DecisionsApi.legacyQuestionId(d.id) != null) return r
@@ -1656,7 +1677,7 @@ class TowerSession(
                     decisionErrors[d.id] = BROKE
                     showDecisions()
                 }
-                if (onNotice && d.id in runCatching { decisionNotices.showing() }.getOrDefault(emptySet())) noticeFailed(d.id, BROKE)
+                if (onNotice && d.id in runCatching { decisionNotices.showing() }.getOrDefault(emptySet())) noticeFailed(d.id, BROKE, d)
                 // (Its card says it, and can be tapped again.)
                 if (!typed) _unsent.value = _unsent.value.filterNot { it.id == d.id && it.words == answer && it.fate == Fate.Asking }
             }
@@ -1707,7 +1728,8 @@ class TowerSession(
                 // (Words can be read for half a minute: until then its card is neither open nor over.)
                 val took = if (c.state == "answering") null else DecisionsApi.took(c, words, asked, names)
                 if (c.state != "answering" && (if (c.open) took == true || !early || untouched > 1 else took != null || n > 1)) return took
-            }.onFailure { if (it !is UnreachableException) return null }
+            // (A tower that is just starting, or a reply that broke off, says nothing: it is asked again.)
+            }.onFailure { if (it is SSLMismatch || it is TowerApiException && it.status < 500) return null }
         }
         return null
     }
@@ -2348,7 +2370,7 @@ class TowerSession(
         status("answering")
         // A tower without the queue: the question's card there follows.
         deriveDecisions()
-        return act { it.answerQuestion(id, answers, shownMs = shownMs) }.onSuccess {
+        return act { wentOut[id] = System.currentTimeMillis(); it.answerQuestion(id, answers, shownMs = shownMs) }.onSuccess {
             val now = System.currentTimeMillis()
             local("answered" to now + ANSWERED_HOLD_MS)
             // (With a card that says so when its words were a question; until then they may still be read.)
@@ -2973,8 +2995,16 @@ class TowerSession(
 
         /** The answer went out, and no reply came: it can be in. The whole sentence, where one says that it isn't. */
         const val UNSURE = "The connection broke, so it isn't known yet whether your answer went in."
+        /** The same of words for a merge card's PRs: the card shows those that got there. */
+        const val UNSURE_ASKED = "The connection broke, so it isn't known yet whether your words got there. The card shows them if they did."
         /** The same, and the tower says that the card still waits. */
         private const val BROKE = "the connection broke. Tap your answer again."
+        /** [why], where there is no answer to tap. */
+        internal fun toOpen(why: String): String = when (why) {
+            BROKE -> "the connection broke. Open the app to answer."
+            AWAY -> "the Mac was out of reach. Open the app to answer."
+            else -> why
+        }
 
         /** Whether an answer that failed with [e] is surely not in: the tower refused it, or it never got there. */
         fun neverWentIn(e: Throwable): Boolean = when (e) {

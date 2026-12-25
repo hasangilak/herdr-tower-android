@@ -657,19 +657,23 @@ object DecisionsApi {
      * else; null when that can't be told. [asked]: the questions that stood on
      * it when they went (by their number), which prove nothing; null when
      * nobody knows which. (The answer to a question set names nobody, and has
-     * each of its questions' answers behind the question's name: [names].)
+     * each of its questions' answers behind the question's name: [names].
+     * One put away with a phone's name on it had an answer from a phone going
+     * in before: that name is written down first, and stays.)
      */
     fun took(d: Decision, words: String, asked: Set<Int>?, names: List<String> = emptyList()): Boolean? {
         val all = words.split("\n\n").filter(String::isNotBlank)
         if (all.isEmpty()) return null
         // (The words of several fields are one question, each on its own lines.)
         val theirs = d.askedBack.filter { a -> all.all { java.util.Collections.indexOfSubList(lines(a.words), lines(it)) >= 0 } }
-        val parts = if (d.questionId != null) parts(d.answer, names) else listOf(spaced(d.answer))
+        val answer = unmarked(d.answer)
+        val parts = (if (d.questionId != null) parts(answer, names) else listOf(answer)).map(::plain)
         val over = d.state != "open" && d.state != "dismissed"
         return when {
-            over && (if (d.questionId != null) all.all { spaced(it) in parts } else parts.single() == spaced(words)) -> true
+            over && (if (d.questionId != null) all.all { plain(it) in parts } else parts.single() == plain(words)) -> true
             asked != null && theirs.any { it.n !in asked } -> true
             asked == null && theirs.isNotEmpty() -> null
+            d.state == "dismissed" && d.by.startsWith("phone") -> null
             !over -> false
             d.questionId != null || d.by.isBlank() || d.by.startsWith("phone") -> null
             else -> false
@@ -678,10 +682,19 @@ object DecisionsApi {
 
     /** Whether the waiting answer [w] is [words]. A set's has a line for each question ("2. Bark; dry"): what was picked, then what was typed. */
     fun says(w: WaitingAnswer, words: String): Boolean {
-        val raw = lines(w.answer)
+        val raw = lines(unmarked(w.answer))
         val bare = raw.map { it.replace(Regex("^\\d+\\. "), "") }
         val all = words.split("\n\n").map(::lines).filter { it.isNotEmpty() }
         return all.isNotEmpty() && all.all { t -> listOf(raw, bare).any { java.util.Collections.indexOfSubList(it, t) >= 0 } || bare.any { it.endsWith("; " + t.joinToString(" ")) } }
+    }
+
+    /** An answer as it is compared with another: the tower writes some of its own buttons down in its words ("try again", "dropped"). */
+    private fun plain(text: String): String = spaced(text).removeSuffix(".").lowercase().let { if (it == "drop it") "dropped" else it }
+
+    /** An answer without what the tower writes to it for its files: "[Image #1] Like this [attached: /a/x.png]". */
+    private fun unmarked(text: String): String {
+        val at = text.lastIndexOf(" [attached: ").takeIf { it >= 0 && text.trimEnd().endsWith("]") } ?: return text
+        return text.take(at).replace(Regex("^(\\[(Image|Video|File) #\\d+[^\\]]*] ?)+"), "")
     }
 
     private fun spaced(text: String): String = text.trim().replace(Regex("\\s+"), " ")
