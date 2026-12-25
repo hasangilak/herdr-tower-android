@@ -106,7 +106,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     var at by rememberSaveable(id) { mutableStateOf(id) }
     val kept by session.setsKept.collectAsStateWithLifecycle()
     val page = remember(id) { SetPage(kept.now(at), session.setDraft(at)) }
-    remember(page, all, kept) { page.look(all, kept.fate(page.id), kept.now(page.id)) }
+    remember(page, all, kept) { page.look(all, kept.fate(page.id), kept.now(page.id), kept.note(page.id)) }
     // Once it's over the last copy is shown.
     val q = page.shown
     val scope = rememberCoroutineScope()
@@ -170,8 +170,8 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     LaunchedEffect(end) { if (end == SetPage.End.Lost) scroll.scrollTo(0) }
     // What became of the answer stands below a long question, and the button in Submit's place says only "Try again": into view, but only when it is
     // new while the page is there (not on a phone just turned), and never away from a question that is still to be read.
-    val failed = QuestionModel.failed(q, page.fate)
-    val says = QuestionModel.statusWords(q, page.fate)?.takeIf { !done }
+    val failed = QuestionModel.failed(q, page.fate, page.note)
+    val says = QuestionModel.statusWords(q, page.fate, page.note)?.takeIf { !done }
     val box = remember { BringIntoViewRequester() }
     var said by remember(id) { mutableStateOf(says) }
     LaunchedEffect(says) {

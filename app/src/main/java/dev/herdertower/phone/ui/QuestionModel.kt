@@ -7,6 +7,8 @@ import dev.herdertower.phone.api.QuestionTab
 import dev.herdertower.phone.api.Recommendation
 import dev.herdertower.phone.api.TabAnswer
 import dev.herdertower.phone.data.Fate
+import dev.herdertower.phone.data.SetNote
+import dev.herdertower.phone.data.TowerSession
 
 /**
  * What the user has picked so far for one question: options (one, or
@@ -99,18 +101,30 @@ object QuestionModel {
     /**
      * What its page says about its answer, when it's not simply waiting for the
      * user. That nobody knows whether one from here is in is [fate]'s to say:
-     * the tower lists the question as open then, as if nothing had been sent.
+     * the tower lists the question as open then, as if nothing had been sent;
+     * why it refused one is gone from its list as soon, and stays in [note].
      */
-    fun statusWords(q: Question, fate: Fate): String? = if (fate == Fate.Asking) "The connection broke. Asking the tower whether your answer is in…" else when (q.status) {
+    fun statusWords(q: Question, fate: Fate, note: SetNote = SetNote()): String? = if (fate == Fate.Asking) "The connection broke. Asking the tower whether your answer is in…" else when (q.status) {
         "answering" -> "Typing your answers into ${q.who}…"
         "queued" -> "Your answer goes in when ${q.who} stops working."
         "answered" -> "Answered."
-        else -> if (fate == Fate.Unknown) "It isn't known yet whether your answer went in. If the question is still open in a minute, it didn't: try again."
-            else if (q.status == "failed") "Couldn't answer: ${q.error ?: "it stopped"}. Try again, or answer in the terminal." else null
+        else -> {
+            val why = (q.error?.takeIf { q.status == "failed" && it != TowerSession.UNSURE } ?: note.why)?.trim()?.trimEnd('.')?.ifEmpty { null }
+            when {
+                fate == Fate.Unknown && !note.reopened ->
+                    "It isn't known yet whether your answer went in. If the question is still open in two minutes, it didn't: try again." + why?.let { " The last try: $it." }.orEmpty()
+                // (Its own whole sentence.)
+                why != null && why.startsWith("Not sent") -> "$why."
+                q.status == "failed" || why != null && fate == Fate.Refused -> "Couldn't answer: ${why ?: "it stopped"}. Try again, or answer in the terminal."
+                fate == Fate.Unknown -> "It is open again. Please look at it again."
+                else -> null
+            }
+        }
     }
 
     /** Whether an answer from here failed, or may have: Submit is "Try again" then. */
-    fun failed(q: Question, fate: Fate): Boolean = fate == Fate.Unknown && q.status == "open" || fate != Fate.Asking && q.status == "failed"
+    fun failed(q: Question, fate: Fate, note: SetNote = SetNote()): Boolean =
+        q.status == "open" && (fate == Fate.Unknown || fate == Fate.Refused && note.why != null) || fate != Fate.Asking && q.status == "failed"
 
     /** The cards to show: the user's questions, oldest first, those for one [session] only when given. */
     fun forUser(all: List<Question>, session: String? = null): List<Question> =

@@ -8,6 +8,7 @@ import dev.herdertower.phone.api.Recommendation
 import dev.herdertower.phone.api.FilePart
 import dev.herdertower.phone.api.TabRecommendations
 import dev.herdertower.phone.data.Fate
+import dev.herdertower.phone.data.SetNote
 import dev.herdertower.phone.data.TowerSession
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -215,12 +216,21 @@ class SetPageTest {
     @Test fun whatThePageSaysOfItsAnswer() {
         val q = Question(id = "q1", name = "beds", tabs = listOf(tab("", "Which bed?", "Long")))
         fun says(status: String, fate: Fate) = q.copy(status = status, error = TowerSession.UNSURE.takeIf { status == "failed" }).let { QuestionModel.statusWords(it, fate) to QuestionModel.failed(it, fate) }
-        val unsure = "It isn't known yet whether your answer went in. If the question is still open in a minute, it didn't: try again."
+        val unsure = "It isn't known yet whether your answer went in. If the question is still open in two minutes, it didn't: try again."
         assertEquals("the phone's own mark", unsure to true, says("failed", Fate.Unknown))
         assertEquals("the tower's list a second later", unsure to true, says("open", Fate.Unknown))
         assertEquals("it is at it", "Typing your answers into beds…" to false, says("answering", Fate.Unknown))
         assertEquals(null to false, says("open", Fate.Begun))
         assertEquals(false, says("failed", Fate.Asking).second)
-        assertEquals("Couldn't answer: it changed. Try again, or answer in the terminal.", QuestionModel.statusWords(q.copy(status = "failed", error = "it changed"), Fate.Refused))
+        val refused = "Couldn't answer: it changed. Try again, or answer in the terminal."
+        assertEquals(refused, QuestionModel.statusWords(q.copy(status = "failed", error = "it changed"), Fate.Refused))
+        // The tower's next list has no reason any more.
+        fun noted(status: String, fate: Fate, note: SetNote, error: String? = null) = q.copy(status = status, error = error).let { QuestionModel.statusWords(it, fate, note) to QuestionModel.failed(it, fate, note) }
+        assertEquals(refused to true, noted("open", Fate.Refused, SetNote("it changed.")))
+        assertEquals("its own whole sentence", "Not sent: the card had just changed." to true, noted("open", Fate.Refused, SetNote("Not sent: the card had just changed.")))
+        assertEquals("the first try is in doubt, the second was refused", "$unsure The last try: beds is typing." to true, noted("open", Fate.Unknown, SetNote("beds is typing")))
+        assertEquals("$unsure The last try: beds is typing." to true, noted("failed", Fate.Unknown, SetNote(), "beds is typing"))
+        assertEquals("confirmed, and open all the same", "It is open again. Please look at it again." to true, noted("open", Fate.Unknown, SetNote(reopened = true)))
+        assertEquals("Answered." to false, noted("answered", Fate.In, SetNote()))
     }
 }

@@ -8,6 +8,7 @@ import dev.herdertower.phone.api.QuestionTab
 import dev.herdertower.phone.api.QuestionsApi
 import dev.herdertower.phone.data.Fate
 import dev.herdertower.phone.data.SetDraft
+import dev.herdertower.phone.data.SetNote
 
 /**
  * The page of a question set for as long as it is open. The tower can read the
@@ -33,6 +34,7 @@ class SetPage(id: String, kept: SetDraft? = null) {
     var again by mutableStateOf(emptySet<Int>()); private set
     /** What became of the last answer to it from here. */
     var fate by mutableStateOf(Fate.Begun); private set
+    var note by mutableStateOf(SetNote()); private set
     /** It went in: the page is done, whatever the set does then. */
     var sent by mutableStateOf(false); private set
     /** Nobody knows yet whether it is in. */
@@ -50,14 +52,16 @@ class SetPage(id: String, kept: SetDraft? = null) {
         Lost,
     }
 
-    /** The open sets as they are now, what became of the answer from here, and the id the page's set goes on under. */
-    fun look(all: List<Question>, fate: Fate = Fate.Begun, now: String = id) {
+    /** The open sets as they are now, what became of the answer from here, and the id the page's set goes on under. The set it shows then. */
+    fun look(all: List<Question>, fate: Fate = Fate.Begun, now: String = id, note: SetNote = SetNote()): Question? {
         this.fate = fate
+        this.note = note
         if (fate == Fate.In) sent = true
         val set = QuestionsApi.standsFor(all, now)
         val wasOpen = open
         open = set != null
         if (set != null) show(set, wasOpen)
+        return shown
     }
 
     private fun show(now: Question, wasOpen: Boolean) {

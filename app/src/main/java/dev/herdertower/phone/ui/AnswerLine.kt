@@ -117,6 +117,10 @@ object AnswerLineModel {
     const val ANSWERED = "Your question is answered"
     const val NOBODY = "Your question reached nobody"
 
+    /** The words of theirs that the line of [a] has the Copy of: those of its own answer, not older ones for the same card. */
+    fun unsentOf(a: TowerSession.AnsweredHere, all: List<Unsent>): Unsent? =
+        if (a.over == null) null else all.filter { it.id == a.decision.id }.let { l -> l.firstOrNull { it.words.trim() == a.answer.trim() } ?: l.lastOrNull() }
+
     /** What the row of words says that are with no card any more: to which question, and what became of them. */
     fun unsent(u: Unsent): String = when (u.fate) {
         Fate.Refused -> "Your answer wasn't sent"
@@ -141,6 +145,7 @@ object AnswerLineModel {
     fun notBack(e: Throwable, clock: (Long) -> String = { dayClock(it) }): String = when {
         e is TowerSession.WentIn -> if (e.atMs != null && e.atMs > 0) "Too late: your answer went in at ${clock(e.atMs)}." else "Too late: your answer went in already."
         (e as? TowerApiException)?.status == 404 -> "Too late: this is over already."
+        !TowerSession.neverWentIn(e) -> "The connection broke, so it isn't known yet whether your answer was taken back."
         else -> "It couldn't be taken back: ${TowerSession.describe(e)}"
     }
 
@@ -230,10 +235,10 @@ fun SentLine(
         text = AnswerLineModel.done(a, went), about = if (a.lost && a.onHold) "Its card was put on hold meanwhile" else FaceModel.face(a.decision).head,
     ) {
         // The user's own words, and no card is left to find them on.
-        val own = session.unsent.collectAsStateWithLifecycle().value.firstOrNull { a.over != null && it.id == a.decision.id }
+        val own = AnswerLineModel.unsentOf(a, session.unsent.collectAsStateWithLifecycle().value)
         val context = LocalContext.current
         val snack = LocalSnack.current
-        if (own != null) LineButton("Copy", own.id, "Copy what you typed") { copyWords(context, own.words); copiedSay(snack); session.unsentDone(own.id) }
+        if (own != null) LineButton("Copy", own.id, "Copy what you typed") { copyWords(context, own.words); copiedSay(snack); session.unsentDone(own.id, own.words) }
         else if (rule != null) LineButton("Make it a rule", rule.id) { asking = true }
     }
     if (asking && rule != null) RuleDialog(rule, session) { asking = false }
@@ -273,8 +278,8 @@ fun UnsentRow(u: Unsent, session: TowerSession) = Column(
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        LineButton("Put away", "away" to u.id, "Put away what you typed") { session.unsentDone(u.id) }
-        LineButton("Copy", u.id, "Copy what you typed") { copyWords(context, u.words); copiedSay(snack); session.unsentDone(u.id) }
+        LineButton("Put away", "away" to u.line, "Put away what you typed") { session.unsentDone(u.id, u.words) }
+        LineButton("Copy", u.line, "Copy what you typed") { copyWords(context, u.words); copiedSay(snack); session.unsentDone(u.id, u.words) }
     }
 }
 

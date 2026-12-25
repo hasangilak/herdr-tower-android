@@ -145,7 +145,7 @@ fun QueueScreen(
             // Answered elsewhere, or by the tower: under the open card, which they'd push down and pull up again.
             items(busy, key = { "b" + it.id }) { DecisionDone(it) }
             items(later, key = { "w" + it.target }) { w -> WaitsRow(w, host) { picked = it } }
-            items(unsent, key = { "u" + it.id }) { UnsentRow(it, session) }
+            items(unsent, key = { "u" + it.line }) { UnsentRow(it, session) }
             if (waiting.isEmpty() && busy.isEmpty()) item(key = "empty") {
                 EmptyBox(if (current) "Nothing needs you." else if (readAt > 0) "Can't tell right now. Nothing waited at ${dayClock(readAt)}." else "Can't tell right now: your queue wasn't read yet.")
             }

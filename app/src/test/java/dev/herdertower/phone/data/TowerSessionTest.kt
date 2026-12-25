@@ -1265,6 +1265,29 @@ class TowerSessionTest {
         assertEquals("Ship it", s.typedAnswers["d1"])
     }
 
+    /** The tower gave the answer back, and its reply was lost: the words are there with the card, and nobody says that it failed. */
+    @Test fun wordsMaybeTakenBackAreThereWithTheirCard() = runBlocking {
+        for (words in listOf("Only on Mondays", "Allow once")) {
+            val back = java.util.concurrent.atomic.AtomicBoolean()
+            extra = { r ->
+                when (r.url.encodedPath) {
+                    "/v1/decisions" -> json(if (back.get()) cards(decision("d1"), decision("d2")) else cards(decision("d2")))
+                    "/v1/decisions/d1/take-back" -> { back.set(true); MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build() }
+                    else -> null
+                }
+            }
+            val s = session(voice = false)
+            s.setForeground(true)
+            until(what = "the queue") { s.decisions.value.size == 1 && s.current() }
+            val e = onMain { s.takeBack(WaitingAnswer(decision = "d1", answer = words)) }.exceptionOrNull()!!
+            assertEquals("The connection broke, so it isn't known yet whether your answer was taken back.", dev.herdertower.phone.ui.AnswerLineModel.notBack(e))
+            assertNull("not before the card is there", s.typedAnswers["d1"])
+            onMain { s.refreshLists() }
+            until(what = "its card") { s.decisions.value.size == 2 }
+            assertEquals("one of the card's answers was tapped, not typed", words.takeIf { it != "Allow once" }, s.typedAnswers["d1"])
+        }
+    }
+
     @Test fun anAnswerThatWaitsIsTakenBackAndItsCardIsOpen() = runBlocking {
         var tooLate = false
         extra = { r ->
@@ -1895,6 +1918,68 @@ class TowerSessionTest {
         assertEquals("the field keeps them", listOf(false, false), kept.toList())
     }
 
+    /** Two answers typed for one card, both without a reply: each has its own line, and "Tap your answer again" isn't said while the second can be in. */
+    @Test fun twoAnswersInDoubtAreBothKept() = runBlocking {
+        val gone = java.util.concurrent.atomic.AtomicBoolean()
+        queueOf("d1", "d2")
+        val others = extra
+        val over = decision("d1", state = "answered").dropLast(1) + ""","by":"phone:p9","answer":"Blue"}"""
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions/d1/answer" -> MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()
+                "/v1/decisions" -> if (gone.get() && r.method == "GET") json(cards(decision("d2"))) else others(r)
+                // (Open for the first one's check; later over, by a phone, with neither.)
+                "/v1/decisions/d1" -> json("""{"decision":${if (gone.get()) over else decision("d1")}}""")
+                else -> others(r)
+            }
+        }
+        val s = session(voice = false, timing = StreamTiming(typingMs = 1_500))
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 && s.current() }
+        val card = s.decisions.value.first { it.id == "d1" }
+        onMain { s.answerWords(card, "Green") }
+        delay(1_100)
+        onMain { s.answerWords(card, "Green, but darker") }
+        val said = CopyOnWriteArrayList<String?>()
+        val watch = s.scope.launch { s.decisions.collect { l -> l.firstOrNull { it.id == "d1" }?.let { said += it.error } } }
+        // The first one's check is over by then, the second's not.
+        delay(900)
+        assertEquals("the second can still be in", setOf<String?>(TowerSession.UNSURE), said.toSet())
+        gone.set(true)
+        onMain { s.refreshLists() }
+        until(9_000, "both lines") { s.unsent.value.size == 2 }
+        assertEquals(listOf("Green" to Fate.Refused, "Green, but darker" to Fate.Unknown), s.unsent.value.map { it.words to it.fate })
+        assertEquals("a line of its own each", 2, s.unsent.value.map { it.line }.toSet().size)
+        onMain { s.unsentDone("d1", "Green") }
+        until(what = "one put away") { s.unsent.value.map { it.words } == listOf("Green, but darker") }
+        watch.cancel()
+    }
+
+    /** A failed task tried again that fails again at once: the try was in, and its card says why it is back. */
+    @Test fun aCardAskedAnewDoesNotSayThatTheConnectionBroke() = runBlocking {
+        val sent = java.util.concurrent.atomic.AtomicBoolean()
+        queueOf("d1", "d2")
+        val others = extra
+        val anew = decision("d1").dropLast(1) + ""","by":"phone:d_test","again":{"why":"It failed again","at_ms":70}}"""
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions/d1/answer" -> { sent.set(true); MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build() }
+                "/v1/decisions" -> if (sent.get() && r.method == "GET") json(cards(anew, decision("d2"))) else others(r)
+                "/v1/decisions/d1" -> json("""{"decision":${if (sent.get()) anew else decision("d1")}}""")
+                else -> others(r)
+            }
+        }
+        val s = session(voice = false, timing = StreamTiming(typingMs = 800))
+        s.setForeground(true)
+        until(what = "the queue") { s.decisions.value.size == 2 && s.current() }
+        assertTrue(onMain { s.answerTapped(s.decisions.value.first { it.id == "d1" }, 0) }.isFailure)
+        onMain { s.refreshLists() }
+        until(what = "the card without it") { s.decisions.value.firstOrNull { it.id == "d1" }?.let { it.error == null && it.again != null } == true }
+        delay(1_500)
+        assertNull("nor later", s.decisions.value.first { it.id == "d1" }.error)
+        assertTrue(s.unsent.value.isEmpty())
+    }
+
     /** Another answer from a phone came to nothing before: that name says nothing of this one. Open for longer than any typing takes, it isn't in. */
     @Test fun anOldNameOnAnOpenCardIsNoSign() = runBlocking {
         val (s, _) = typing(typingMs = 7_500, before = ""","by":"phone:d_test"""")
@@ -1979,7 +2064,7 @@ class TowerSessionTest {
         }
     }
 
-    /** The first never came: that is said of the first, and the words sent after it are still asked about. */
+    /** The first never came: the words sent after it are still asked about, and the card says "Tap your answer again" only once those aren't in either. */
     @Test fun whatBecameOfTheFirstAnswerIsNotSaidOfTheSecond() = runBlocking {
         val broke = { s: TowerSession -> s.decisions.value.first { it.id == "d1" }.error?.startsWith("the connection broke") == true }
         // The second didn't come either; or the card is answered from a phone, with neither: nobody knows of the second.
@@ -1998,8 +2083,10 @@ class TowerSessionTest {
             delay(1_400)
             onMain { s.answerSoon(s.decisions.value.first { it.id == "d1" }, null, "Keep it", 60_000); s.sendHeld() }
             until(what = "in doubt too") { s.heldAnswers.value.isEmpty() && !broke(s) }
-            until(what = "the first isn't in") { broke(s) }
-            if (by == null) delay(2_000)
+            // The first one is known by then not to be in. To tap again now could undo the second.
+            delay(1_000)
+            assertFalse("nothing is said while the second can be in", broke(s))
+            if (by == null) until(what = "neither is in") { broke(s) }
             over.set(true)
             onMain { s.refreshLists() }
             until(what = "$fate: its line") { s.unsent.value.isNotEmpty() }

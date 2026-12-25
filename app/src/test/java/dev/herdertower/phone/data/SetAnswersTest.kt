@@ -199,6 +199,46 @@ class SetAnswersTest {
         }
     }
 
+    /** An Undo whose reply is lost, though the tower did it: the words are there once the set is, to be read first. */
+    @Test fun anUndoNobodyKnowsAboutKeepsTheWords() {
+        val s = begun().apply { go(); wentIn("q1", 60_000); gone(); takingBack("q1", true); maybeTakenBack("q1"); listed(listOf(q("q1")), 90_000) }
+        assertEquals(words, s.draft("q1")!!.words[1])
+        assertEquals("what was picked answers nothing by itself", emptyMap<Int, Set<Int>>(), s.draft("q1")!!.picks)
+        assertEquals(setOf(1), s.draft("q1")!!.unread)
+        assertEquals(Fate.Begun, s.view().fate("q1"))
+        // It is that Undo's only: answered, over and asked once more, nothing is left.
+        assertNull(s.apply { go(); wentIn("q1", 95_000); gone(100_000); listed(listOf(q("q1")), 110_000) }.draft("q1"))
+        // It never left the list.
+        val there = begun().apply { go(); wentIn("q1", 60_000); takingBack("q1", true); maybeTakenBack("q1"); listed(listOf(q("q1")), 20) }
+        assertEquals(typed to Fate.Begun, there.draft("q1") to there.view().fate("q1"))
+    }
+
+    /** The list came first, and it was answered again before the Undo's reply: that reply is about the answer before. */
+    @Test fun aLateReplyToAnUndoLeavesTheNextAnswerAlone() {
+        val s = begun().apply { go(); wentIn("q1", 60_000); gone(); takingBack("q1", true); listed(listOf(q("q1")), 90_000) }
+        assertTrue(s.goesBack("q1"))
+        s.go()
+        assertFalse(s.goesBack("q1"))
+        s.maybeTakenBack("q1")
+        assertEquals(Fate.Sending, s.view().fate("q1"))
+        s.apply { wentIn("q1", 200_000); listed(listOf(q("q1")), 91_000) }
+        assertEquals("open for a moment longer on the list", Fate.In, s.view().fate("q1"))
+    }
+
+    /** Why the tower refused an answer is on its next list no more, and the page says it still. */
+    @Test fun theReasonStaysUntilTheNextTry() {
+        fun SetAnswers.why() = view().note("q1").why
+        val s = begun().apply { go(); failed("q1", known = true, over = false, 5, why = "beds is typing"); listed(listOf(q("q1")), 6) }
+        assertEquals("beds is typing", s.why())
+        assertEquals("read again under another id", "beds is typing", s.apply { listed(listOf(q("q2", replaces = "q1")), 7) }.why())
+        assertNull(s.apply { sending("q2", words, q("q2"), card) }.why())
+        assertNull("no reason of the tower's", begun().apply { go(); failed("q1", known = false, over = false, 5, why = TowerSession.UNSURE) }.why())
+        // One it had confirmed.
+        val open = begun().apply { go(); wentIn("q1", 100); listed(listOf(q("q1")), 200) }
+        assertEquals(Fate.Unknown to SetNote(reopened = true), open.view().let { it.fate("q1") to it.note("q1") })
+        assertEquals(SetNote(), open.apply { go() }.view().note("q1"))
+    }
+
     /** Undo while the answer waits for its session's turn: the set comes again, as it was. */
     @Test fun takenBackItIsAllThereAgain() {
         val s = begun().apply { go(); wentIn("q1", 60_000); gone(); takenBack("q1") }

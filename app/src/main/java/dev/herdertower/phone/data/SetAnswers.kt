@@ -38,7 +38,18 @@ data class SetDraft(
  * Words of the user's for a question that is over, with no card or page left
  * to find them on. [id]: the card's or the question set's.
  */
-data class Unsent(val id: String, val title: String, val words: String, val fate: Fate, val atMs: Long, val space: String? = null, val over: Boolean = false)
+data class Unsent(val id: String, val title: String, val words: String, val fate: Fate, val atMs: Long, val space: String? = null, val over: Boolean = false) {
+    /** Which line it is: a card can have several, each with other words. */
+    val line: String get() = "$id/${words.trim()}"
+}
+
+/** What a set's page says beyond the [Fate] of its answer. */
+data class SetNote(
+    /** Why the last answer was refused: the tower's next list says only that the question is open. */
+    val why: String? = null,
+    /** The tower had confirmed the answer, and the question is open all the same. */
+    val reopened: Boolean = false,
+)
 
 /**
  * What this phone keeps for the question sets the user gave something to:
@@ -74,6 +85,9 @@ class SetAnswers {
         var back = false
         /** The tower is asked to give the answer back: the list can say that it did before the reply does. */
         var goingBack = false
+        /** It was asked to, and its reply was lost: it may have. */
+        var maybeBack = false
+        var note = SetNote()
         var atMs = 0L
 
         val said get() = draft?.said ?: sent
@@ -84,13 +98,14 @@ class SetAnswers {
     private var listed = emptySet<String>()
 
     /** What the screens see of it. */
-    data class View(val goesOn: Map<String, String> = emptyMap(), val fates: Map<String, Fate> = emptyMap(), /** Words for sets that are over, oldest first. */ val left: List<Unsent> = emptyList()) {
+    data class View(val goesOn: Map<String, String> = emptyMap(), val fates: Map<String, Fate> = emptyMap(), val notes: Map<String, SetNote> = emptyMap(), /** Words for sets that are over, oldest first. */ val left: List<Unsent> = emptyList()) {
         fun now(id: String): String = follow(goesOn, id)
         fun fate(id: String): Fate = fates[now(id)] ?: Fate.Begun
+        fun note(id: String): SetNote = notes[now(id)] ?: SetNote()
     }
 
     fun view(): View = View(
-        goesOn.toMap(), sets.mapValues { it.value.fate },
+        goesOn.toMap(), sets.mapValues { it.value.fate }, sets.mapValues { it.value.note },
         sets.filterValues { it.over && it.fate in LEFT && it.said.isNotBlank() }
             // (Changed since it was sent: that is another answer, only begun.)
             .map { (id, k) -> Unsent(id, k.title, k.said, if (k.said == k.sent) k.fate else Fate.Begun, k.atMs, k.space, over = true) }.sortedBy { it.atMs },
@@ -126,8 +141,12 @@ class SetAnswers {
     fun sending(id: String, words: String, q: Question?, card: Decision?) = kept(id, q, card).run {
         doubt = doubt && sent == words
         fate = Fate.Sending
+        note = SetNote()
         sent = words
         ask = false
+        // (An Undo still on its way was of the answer before this one.)
+        goingBack = false
+        maybeBack = false
         again = card?.again
         // (The same words again after a lost reply: a question since the first try is theirs too.)
         if (!doubt) asked = card?.askedBack?.map { it.n }?.toSet()
@@ -142,17 +161,21 @@ class SetAnswers {
             k.waits = true
         }
         k.fate = Fate.In
+        k.note = SetNote()
+        k.goingBack = false
+        k.maybeBack = false
         k.until = untilMs
         k.doubt = false
     }
 
-    /** It didn't go in. [known]: the tower said so, or it never got there. [over]: because another answer was first, or one from here whose reply never came. */
-    fun failed(id: String, known: Boolean, over: Boolean, atMs: Long) {
+    /** It didn't go in, and [why]. [known]: the tower said so, or it never got there. [over]: because another answer was first, or one from here whose reply never came. */
+    fun failed(id: String, known: Boolean, over: Boolean, atMs: Long, why: String? = null) {
         val k = sets[now(id)] ?: return
         k.doubt = k.doubt || !known
         k.fate = if (k.doubt) Fate.Unknown else Fate.Refused
         k.ask = k.doubt || over
         k.waits = k.waits && k.doubt
+        k.note = SetNote(why.takeIf { known })
         k.atMs = atMs
     }
 
@@ -199,6 +222,7 @@ class SetAnswers {
         k.doubt = false
         k.ask = false
         k.fate = Fate.Begun
+        k.note = SetNote()
         // Words that were a question are used up. The tower puts those of several fields into one text: which of them asked, nobody knows.
         k.draft = k.draft?.let { d ->
             val one = d.words.filter { (t, w) -> t in d.own && w.isNotBlank() }.entries.singleOrNull()
@@ -209,12 +233,30 @@ class SetAnswers {
 
     /** The answer to [id] is being taken back, or isn't any more: until its reply is there a set that is open again is that. */
     fun takingBack(id: String, on: Boolean) {
-        sets[now(id)]?.goingBack = on
+        val k = sets[now(id)] ?: return
+        k.goingBack = on
+        if (on) k.maybeBack = false
+    }
+
+    /** Whether the answer that is being taken back is still the last one to [id]: with the list first, it can have been answered again before the reply came. */
+    fun goesBack(id: String): Boolean = sets[now(id)]?.goingBack == true
+
+    fun fateOf(id: String): Fate? = sets[now(id)]?.fate
+
+    /** The tower was asked to give the answer to [id] back, and nobody knows whether it did. */
+    fun maybeTakenBack(id: String) {
+        val k = sets[now(id)]?.takeIf { it.goingBack } ?: return
+        k.goingBack = false
+        // (Open again by now: that is known, and what was given is there.)
+        k.maybeBack = k.fate == Fate.In
     }
 
     /** The answer to [id] was taken back before it went in: what was given is there again. */
     fun takenBack(id: String) {
         val k = sets[now(id)] ?: return
+        k.goingBack = false
+        k.maybeBack = false
+        k.note = SetNote()
         k.fate = Fate.Begun
         k.waits = false
         k.doubt = false
@@ -242,10 +284,14 @@ class SetAnswers {
                 k.atMs = atMs
             }
             k.over -> askedAnew(k)
-            k.goingBack && k.fate == Fate.In && id in asking -> k.fate = Fate.Begun
+            (k.goingBack || k.maybeBack) && k.fate == Fate.In && id in asking -> {
+                k.fate = Fate.Begun
+                k.maybeBack = false
+            }
             // Open for so long after its answer went in: it can be answered again, and nobody knows what became of that one.
             k.fate == Fate.In && id in asking && atMs >= k.until -> {
                 k.fate = Fate.Unknown
+                k.note = SetNote(reopened = true)
                 k.ask = true
             }
         }
@@ -256,14 +302,17 @@ class SetAnswers {
         k.over = false
         if (k.fate == Fate.Sending) return
         if (!k.back && !k.goingBack) {
-            k.draft = k.draft?.takeIf { k.fate != Fate.In && it.said.isNotBlank() }
+            // (Those of an answer that was maybe taken back too: else they would be gone.)
+            k.draft = k.draft?.takeIf { (k.fate != Fate.In || k.maybeBack) && it.said.isNotBlank() }
                 ?.let { d -> d.words.filter { (t, w) -> t in d.own && w.isNotBlank() }.let { d.copy(picks = emptyMap(), words = it, own = it.keys, unread = it.keys) } }
             k.sent = ""
         }
         k.back = false
+        k.maybeBack = false
         k.waits = false
         k.doubt = false
         k.ask = false
+        k.note = SetNote()
         k.fate = Fate.Begun
     }
 
