@@ -247,11 +247,11 @@ object DecisionModel {
      * The answers that show smaller, beside each other, without a line under
      * them. None when one of them was called something else first ("First
      * called: (c)"): that stands on every answer, or nobody knows which of
-     * them the session's own "(c)" is.
+     * them the session's own "(c)" is. Nor when one sends more than it says.
      */
     fun smallAnswers(d: Decision): List<Int> {
         val rest = answerOrder(d).drop(BIG_ANSWERS)
-        return if (d.kind == "merge" || !answerable(d) || rest.any { FaceModel.reason(d.options[it].why).first.isNotEmpty() }) emptyList() else rest
+        return if (d.kind == "merge" || !answerable(d) || rest.any { FaceModel.reason(d.options[it].why).first.isNotEmpty() || SendsModel.line(d, it) != null }) emptyList() else rest
     }
 
     /** A PR's checks in the card's words (the tower's own when it gives them) and whether they're bad news. */
@@ -1045,6 +1045,7 @@ private fun CardOf(
                     // Several go in: one button names exactly those, merged in order (each still shows what it does first).
                     val all = if (perPr(d) && !d.legacy) DecisionModel.mergeAllLabel(d, known) else null
                     if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known), enabled = current, onClick = sends { host.mergeAllTapped(d, DecisionModel.goes(d, known)) })
+                    SendsRow(d, SendsModel.toRead(d))
                     // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
                     val order = DecisionModel.answerOrder(d)
                     val small = DecisionModel.smallAnswers(d)
@@ -1063,7 +1064,7 @@ private fun CardOf(
                             QuietImpactLine(p.impact)
                         }
                         val label = if (out) DecisionModel.leftOutLabel(d, i, known) else if (all != null) d.prs.getOrNull(i)?.let { "Merge only #${it.number} into ${it.base.ifBlank { "its base" }}" } ?: o.label else o.label
-                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, enabled = !out && current, busy = going(i), onClick = sends(o.label.takeIf { d.kind != "merge" }) { host.answer(d, i, it) })
+                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, sends = if (d.kind == "merge") "" else SendsModel.line(d, i).orEmpty(), enabled = !out && current, busy = going(i), onClick = sends(o.label.takeIf { d.kind != "merge" }) { host.answer(d, i, it) })
                     }
                     if (small.isNotEmpty()) FlowRow(if (small.any(::going)) Modifier else back(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         small.forEach { i ->

@@ -209,9 +209,9 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
  * ([busy]) it turns, where it was tapped.
  */
 @Composable
-fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", enabled: Boolean = true, busy: Boolean = false, onClick: (Long) -> Unit) {
-    val still = rememberStill(label to why, enabled)
-    val shape = if (why.isBlank()) CircleShape else RoundedCornerShape(20.dp)
+fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, why: String = "", /** What it sends beyond its words. */ sends: String = "", enabled: Boolean = true, busy: Boolean = false, onClick: (Long) -> Unit) {
+    val still = rememberStill(Triple(label, why, sends), enabled)
+    val shape = if (why.isBlank() && sends.isBlank()) CircleShape else RoundedCornerShape(20.dp)
     val fg = when {
         !enabled -> tc.faint
         primary -> tc.onDecision
@@ -227,6 +227,7 @@ fun BigAnswer(label: String, primary: Boolean, modifier: Modifier = Modifier, wh
     ) {
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.titleMedium, color = fg, fontWeight = FontWeight.SemiBold)
+            if (sends.isNotBlank()) Text(sends, style = MaterialTheme.typography.bodySmall, color = if (primary && enabled) tc.onDecision else tc.muted)
             if (why.isNotBlank()) Text(why, style = MaterialTheme.typography.bodySmall, color = if (primary && enabled) tc.onDecision.copy(alpha = 0.85f) else tc.muted)
         }
         if (busy) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp, color = fg)

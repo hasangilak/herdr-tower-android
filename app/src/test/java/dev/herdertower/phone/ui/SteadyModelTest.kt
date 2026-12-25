@@ -230,6 +230,17 @@ class SteadyModelTest {
         assertEquals(SteadyModel.News.None, open(card.copy(sends = emptyList()), card.copy(sends = emptyList())).news)
     }
 
+    /**
+     * Only its question set is another one, asking the same with the same answers: what was read is what it asks now, so the press
+     * names that set. With the old one the tower would refuse it, each time, and there would be nothing new to look at.
+     */
+    @Test fun aPressNamesTheSetThatAsksTheSameNow() {
+        val c = open(card.copy(questionId = "q1"), card.copy(questionId = "q2"))
+        assertEquals(SteadyModel.News.None, c.news)
+        assertEquals("q2", DecisionsApi.said(c.shown, 0).question)
+        assertTrue(c.takes("Green 1"))
+    }
+
     @Test fun aRiskIsNeverHeldBack() {
         val c = open(card, card.copy(scores = Scores(risk = "high"), options = listOf(DecisionOption("Blue"))))
         assertEquals("high", c.shown.scores?.risk)

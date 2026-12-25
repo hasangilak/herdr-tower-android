@@ -163,9 +163,17 @@ class DecisionsTest {
         assertEquals("a tower that doesn't tell isn't told either", """{"choice":0,"label":"Yes","shown":"q7"}""", DecisionsApi.choiceBody(0, "Yes", said = DecisionsApi.said(card(""), 0)))
         assertEquals("""{"other":"Friday","shown":"q7"}""", DecisionsApi.otherBody("Friday", shown = "q7"))
         // Several questions: a list, in their order; an entry whose number has no answer on the card is nobody's.
-        val two = card(""","sends":[{"question":"b?","tab":1,"choice":0,"label":"Blue","text":"Blue, please."},{"question":"a?","tab":0,"choice":0,"label":"Yes","text":"Yes, open it."},{"question":"a?","tab":0,"choice":2,"label":"Later","text":"Ask again."}]""")
-        assertEquals("""{"choice":0,"sends":["Yes, open it.","Blue, please."],"shown":"q7"}""", DecisionsApi.choiceBody(0, said = DecisionsApi.said(two, 0)))
+        // (As the tower's own test has them: the first answer says all of the first question's, not of the second's.)
+        fun entry(tab: Int, n: Int, question: String, label: String, text: String) = """{"question":"$question","tab":$tab,"choice":$n,"label":"$label","text":"$text","note":""}"""
+        val blue = entry(1, 0, "Which colour?", "Blue", "Blue, and change the shop to it.")
+        val two = card(",\"sends\":[" + listOf(
+            entry(0, 1, "Shall I open it to guests?", "Not yet", "Not yet. Close the old page too."),
+            entry(0, 2, "Shall I open it to guests?", "Ask me again tomorrow", "Wait until tomorrow, then ask again."), blue).joinToString(",") + "]")
+        assertEquals("""{"choice":0,"sends":"Blue, and change the shop to it.","shown":"q7"}""", DecisionsApi.choiceBody(0, said = DecisionsApi.said(two, 0)))
+        assertEquals("Not yet. Close the old page too.", DecisionsApi.sentWith(two, 1).single())
         assertEquals(emptyList<DecisionSends>(), DecisionsApi.sendsOf(two, 2))
+        val both = card(",\"sends\":[$blue," + entry(0, 0, "Shall I open it to guests?", "Yes", "Yes, open it.") + "]")
+        assertEquals("""{"choice":0,"sends":["Yes, open it.","Blue, and change the shop to it."],"shown":"q7"}""", DecisionsApi.choiceBody(0, said = DecisionsApi.said(both, 0)))
         // A PR's own button has its entry by the PR, and is no answer's.
         val merge = card(""","sends":[{"question":"o/app#12","label":"Resolve conflicts","text":"Merge dev in."}]""")
         assertEquals("Merge dev in.", DecisionsApi.sendsOf(merge, "o/app#12")?.text)
