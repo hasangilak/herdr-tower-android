@@ -2049,6 +2049,11 @@ def quiet_route(h, method, seg, q, b):
             if "choice" in body and not (0 <= body["choice"] < len(d["options"])) or ("choice" not in body and not (body.get("other") or "").strip()):
                 h.err(400, "bad_answer", "no such option, or no words")
                 return True
+            # What the app's card said that it sends has to be what it sends now (an app that says nothing of it is as before).
+            said, now_ = body.get("sends"), [e["text"] for e in d.get("sends") or [] if e.get("choice") == body.get("choice")]
+            if said is not None and [s for s in (said if isinstance(said, list) else [said]) if s] != now_:
+                h.err(409, "changed", "Not sent: this card changed since it was shown. Please look again.")
+                return True
             h.send(200, d_answer(d, body))
             return True
         if seg[2:] == ["rule"] and method == "POST":
@@ -2284,9 +2289,9 @@ class H(BaseHTTPRequestHandler):
             DECISIONS[did] = {"id": did, "key": d.get("key", did), "kind": d.get("kind", "raised"), "space": d.get("space", "sandbox"), "sessions": d.get("sessions", []),
                               "title": d.get("title", "A decision"), "why": d.get("why", ""), "detail": d.get("detail", ""),
                               "options": [{"label": o.get("label", ""), "why": o.get("why", ""), "pick": bool(o.get("pick"))} for o in d.get("options", [])],
-                              "prs": d.get("prs", []), "question_id": None, "first_ms": now() - int(d.get("ago_min", 0)) * MIN, "last_ms": now(), "count": 1, "state": "open"}
+                              "prs": d.get("prs", []), "question_id": d.get("question_id"), "first_ms": now() - int(d.get("ago_min", 0)) * MIN, "last_ms": now(), "count": 1, "state": "open"}
             # What a newer tower tells beside the title: its words for a command, the whole question, risk.
-            DECISIONS[did].update({k: d[k] for k in ("summary", "full", "title_full", "scores", "again", "back", "hold") if k in d})
+            DECISIONS[did].update({k: d[k] for k in ("summary", "full", "title_full", "scores", "again", "back", "hold", "sends") if k in d})
             d_changed()
             return self.send(200, {"decision": d_view(DECISIONS[did])})
         if (method, seg) == ("POST", ["fake", "queue"]) and QUIET[0]:

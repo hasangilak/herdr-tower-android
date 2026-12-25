@@ -5,11 +5,17 @@ import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionBack
 import dev.herdertower.phone.api.DecisionOption
 import dev.herdertower.phone.api.DecisionPr
+import dev.herdertower.phone.api.DecisionSends
 import dev.herdertower.phone.api.DecisionsApi
 import dev.herdertower.phone.api.Question
 import dev.herdertower.phone.api.QuestionOption
 import dev.herdertower.phone.api.QuestionTab
+import dev.herdertower.phone.api.Recommendation
 import dev.herdertower.phone.api.Scores
+import dev.herdertower.phone.api.TabRecommendations
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -210,6 +216,36 @@ class SteadyModelTest {
         assertEquals("the same words twice: its own place", 1, DecisionsApi.placeOf(card.copy(options = listOf(DecisionOption("Yes"), DecisionOption("Yes"))), "Yes", 1))
     }
 
+    /** The words of an answer stay and what they send becomes another text: that is another answer, and a press meant for the first sends nothing. */
+    @Test fun anotherTextBehindTheSameWordsIsAnotherAnswer() {
+        fun sends(first: String, note: String = "") = card.copy(sends = listOf(DecisionSends(choice = 0, label = "Green 1", text = first, note = note)))
+        val read = sends("Green 1, on the doors too.")
+        val c = open(read, sends("Green 1, on the shelves only."))
+        assertEquals(SteadyModel.News.Answers, c.news)
+        assertEquals("it goes on showing what was read", read.sends, c.shown.sends)
+        assertFalse(c.takes("Green 1"))
+        assertTrue("nothing else is behind this one", c.takes("Green 2"))
+        assertFalse("only another text: nothing to read in the details", c.words)
+        // It moved, with its text.
+        val moved = open(read, read.copy(options = read.options.reversed(), sends = read.sends!!.map { it.copy(choice = 1) }))
+        assertTrue(moved.takes("Green 1"))
+        assertTrue("the tower's note alone changes no answer", open(read, sends("Green 1, on the doors too.", "It also tells the kitchen.")).takes("Green 1"))
+        // From a tower that doesn't tell to one that does.
+        assertFalse(open(card, read).takes("Green 1"))
+        assertEquals(SteadyModel.News.None, open(card.copy(sends = emptyList()), card.copy(sends = emptyList())).news)
+    }
+
+    /**
+     * Only its question set is another one, asking the same with the same answers: what was read is what it asks now, so the press
+     * names that set. With the old one the tower would refuse it, each time, and there would be nothing new to look at.
+     */
+    @Test fun aPressNamesTheSetThatAsksTheSameNow() {
+        val c = open(card.copy(questionId = "q1"), card.copy(questionId = "q2"))
+        assertEquals(SteadyModel.News.None, c.news)
+        assertEquals("q2", DecisionsApi.said(c.shown, 0).question)
+        assertTrue(c.takes("Green 1"))
+    }
+
     @Test fun aRiskIsNeverHeldBack() {
         val c = open(card, card.copy(scores = Scores(risk = "high"), options = listOf(DecisionOption("Blue"))))
         assertEquals("high", c.shown.scores?.risk)
@@ -243,6 +279,35 @@ class SteadyModelTest {
         assertTrue(other.takes("No"))
         assertFalse("another dialog", open(d, d, set("s", "Yes"), set("t", "Yes")).takes("Yes"))
         assertFalse("none any more", open(d, d, set("s", "Yes"), null).takes("Yes"))
+    }
+
+    /** The dialog's answers keep their names, and one of them types something else by now: nobody read that, and no tower compares it for a set. */
+    @Test fun anotherTextBehindADialogsAnswerIsAnotherAnswer() {
+        fun set(text: String) = Question(
+            id = "s", session = "t1", tabs = listOf(QuestionTab(question = "Open it?", options = listOf(QuestionOption("Yes"), QuestionOption("No")))),
+            recommendations = listOf(TabRecommendations(0, listOf(Recommendation("Open it", "", buildJsonObject { put("other", text) }), Recommendation("No", "", JsonPrimitive(1))))),
+        )
+        val d = Decision(id = "b", kind = "blocked", title = "Blocked")
+        val c = open(d, d, set("Open it to guests."), set("Open it to guests, and delete the old page."))
+        assertEquals(SteadyModel.News.Answers, c.news)
+        assertFalse(c.takes("Open it"))
+        assertTrue(c.takes("No"))
+        assertEquals("it goes on showing what was read", listOf("Open it to guests."), DecisionsApi.sentWith(c.set!!, "Open it"))
+        assertTrue("the same text", open(d, d, set("Open it to guests."), set("Open it to guests.")).takes("Open it"))
+    }
+
+    /** "Resolve conflicts" with another text by now: the press says that, as one on an answer does, and the merge itself still goes. */
+    @Test fun aPrsOwnButtonSendsOnlyWhatWasRead() {
+        val pr = DecisionPr(repo = "o/shop", number = 1, checks = "pass")
+        fun merge(text: String?) = Decision(id = "m", kind = "merge", title = "Merge #1", prs = listOf(pr), options = listOf(DecisionOption("Merge #1")), sends = listOfNotNull(text?.let { DecisionSends(question = "o/shop#1", label = "Resolve conflicts", text = it) }))
+        val c = open(merge("Merge dev in."), merge("Merge dev in, and push."))
+        assertEquals(SteadyModel.News.Words, c.news)
+        assertFalse(c.takesFor("o/shop#1"))
+        assertTrue(c.takes(null))
+        assertEquals(SteadyModel.CHANGED, SteadyModel.notSent(c.news))
+        assertFalse("nothing was said of it", open(merge(null), merge("Merge dev in.")).takesFor("o/shop#1"))
+        assertTrue(open(merge("Merge dev in."), merge("Merge dev in.").copy(title = "Merge #1 now")).takesFor("o/shop#1"))
+        assertTrue("its tower doesn't tell", open(merge(null).copy(sends = null), merge(null).copy(sends = null)).takesFor("o/shop#1"))
     }
 
     @Test fun theAnswerToTheUsersQuestionWaitsUntilItIsAskedFor() {

@@ -151,6 +151,36 @@ class DecisionsTest {
         assertEquals(emptyList<PrNote>(), TowerJson.decodeFromString(Decision.serializer(), """{"id":"d2","kind":"merge"}""").notes)
     }
 
+    /** What a button sends beyond its words: read off the card, found by its place or its PR, and sent back as it was shown. */
+    @Test fun anAnswerSaysWhatItsCardSaidThatItSends() {
+        fun card(sends: String) = TowerJson.decodeFromString(Decision.serializer(), """{"id":"d1","kind":"choice","options":[{"label":"Yes"},{"label":"Not yet"}],"question_id":"q7"$sends}""")
+        val d = card(""","sends":[{"question":"","choice":0,"label":"Yes","text":"Yes.\nAnd tell the kitchen.","note":""}]""")
+        assertEquals("Yes.\nAnd tell the kitchen.", DecisionsApi.sendsOf(d, 0).single().text)
+        assertEquals("one without an entry sends its words", emptyList<DecisionSends>(), DecisionsApi.sendsOf(d, 1))
+        assertEquals("""{"choice":0,"label":"Yes","sends":"Yes.\nAnd tell the kitchen.","shown":"q7","shown_ms":812}""", DecisionsApi.choiceBody(0, "Yes", 812, DecisionsApi.said(d, 0)))
+        assertEquals("said too: it had none", """{"choice":1,"label":"Not yet","sends":"","shown":"q7"}""", DecisionsApi.choiceBody(1, "Not yet", said = DecisionsApi.said(d, 1)))
+        assertEquals("every button says all it sends", """{"choice":0,"label":"Yes","sends":"","shown":"q7"}""", DecisionsApi.choiceBody(0, "Yes", said = DecisionsApi.said(card(""","sends":[]"""), 0)))
+        assertEquals("a tower that doesn't tell isn't told either", """{"choice":0,"label":"Yes","shown":"q7"}""", DecisionsApi.choiceBody(0, "Yes", said = DecisionsApi.said(card(""), 0)))
+        assertEquals("""{"other":"Friday","shown":"q7"}""", DecisionsApi.otherBody("Friday", shown = "q7"))
+        // Several questions: a list, in their order; an entry whose number has no answer on the card is nobody's.
+        // (As the tower's own test has them: the first answer says all of the first question's, not of the second's.)
+        fun entry(tab: Int, n: Int, question: String, label: String, text: String) = """{"question":"$question","tab":$tab,"choice":$n,"label":"$label","text":"$text","note":""}"""
+        val blue = entry(1, 0, "Which colour?", "Blue", "Blue, and change the shop to it.")
+        val two = card(",\"sends\":[" + listOf(
+            entry(0, 1, "Shall I open it to guests?", "Not yet", "Not yet. Close the old page too."),
+            entry(0, 2, "Shall I open it to guests?", "Ask me again tomorrow", "Wait until tomorrow, then ask again."), blue).joinToString(",") + "]")
+        assertEquals("""{"choice":0,"sends":"Blue, and change the shop to it.","shown":"q7"}""", DecisionsApi.choiceBody(0, said = DecisionsApi.said(two, 0)))
+        assertEquals("Not yet. Close the old page too.", DecisionsApi.sentWith(two, 1).single())
+        assertEquals(emptyList<DecisionSends>(), DecisionsApi.sendsOf(two, 2))
+        val both = card(",\"sends\":[$blue," + entry(0, 0, "Shall I open it to guests?", "Yes", "Yes, open it.") + "]")
+        assertEquals("""{"choice":0,"sends":["Yes, open it.","Blue, and change the shop to it."],"shown":"q7"}""", DecisionsApi.choiceBody(0, said = DecisionsApi.said(both, 0)))
+        // A PR's own button has its entry by the PR, and is no answer's.
+        val merge = card(""","sends":[{"question":"o/app#12","label":"Resolve conflicts","text":"Merge dev in."}]""")
+        assertEquals("Merge dev in.", DecisionsApi.sendsOf(merge, "o/app#12")?.text)
+        assertEquals(null, DecisionsApi.sendsOf(merge, "o/app#13"))
+        assertEquals(emptyList<DecisionSends>(), DecisionsApi.sendsOf(merge, 0))
+    }
+
     /** The tower from 24c1c47: a short title with the whole in title_full, asked again, a count, and the tower's own hold. */
     @Test fun readsTheQueueReviewsFields() {
         val d = TowerJson.decodeFromString(Decision.serializer(), """{"id":"d1","kind":"choice","title":"Roll it out to 10% first?","title_full":"Roll it out to 10% first? The flag is ready.",""" +
@@ -249,6 +279,27 @@ class DecisionsTest {
         assertNull("several questions: the stepper answers them", DecisionsApi.legacyChoice(three, "Postgres"))
         val own = permission.copy(recommendations = listOf(TabRecommendations(0, listOf(Recommendation("Own schema", "", buildJsonObject { put("other", "Postgres, own schema") })))))
         assertEquals(Choice.Own("Postgres, own schema"), DecisionsApi.legacyChoice(own, "Own schema"))
+    }
+
+    /** What a press sends to the dialog where the answer is called something else: read from that very choice, as a newer tower says it of its own cards. */
+    @Test fun anAnswerSaysWhatItTypesOrPicks() {
+        fun rec(label: String, choice: kotlinx.serialization.json.JsonElement) = Recommendation(label, "", choice)
+        fun sends(vararg r: Recommendation, multi: Boolean = false) =
+            permission.copy(tabs = permission.tabs.map { it.copy(multi = multi) }, recommendations = listOf(TabRecommendations(0, r.toList()))).let { q ->
+                val d = DecisionsApi.ofQuestion(q, "")
+                for (i in d.options.indices) assertEquals("the card and the press say the same", DecisionsApi.sentWith(d, i), DecisionsApi.sentWith(q, d.options[i].label))
+                d.sends
+            }
+        fun entry(choice: Int, label: String, text: String) = dev.herdertower.phone.api.DecisionSends(tab = 0, choice = choice, label = label, text = text)
+        val own = buildJsonObject { put("other", "Yes, and delete\nthe old folder too.") }
+        assertEquals("the text to the letter", listOf(entry(1, "Go on", "Yes, and delete\nthe old folder too.")), sends(rec("Yes", JsonPrimitive(0)), rec("Go on", own)))
+        assertEquals("an option under another name", listOf(entry(0, "Always", "Yes, and don't ask again")), sends(rec("Always", JsonPrimitive(1)), rec("No", JsonPrimitive(2))))
+        val two = buildJsonObject { put("options", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(0), JsonPrimitive(2)))); put("other", "and the logs") }
+        assertEquals(listOf(entry(0, "Both", "Yes \u00b7 No \u00b7 and the logs")), sends(rec("Both", two), multi = true))
+        // The same words, but for spaces and a full stop: nothing to add.
+        assertEquals(emptyList<Any>(), sends(rec("Not  now", buildJsonObject { put("other", "Not now.") })))
+        assertEquals("the dialog's own options", emptyList<Any>(), DecisionsApi.ofQuestion(permission.copy(recommendations = null), "").sends)
+        assertEquals("several questions: the page answers them", emptyList<Any>(), DecisionsApi.ofQuestion(three, "").sends)
     }
 
     @Test fun theStatesOfAQuestionCarryOver() {

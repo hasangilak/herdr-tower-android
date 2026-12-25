@@ -597,6 +597,18 @@ val long = "One whole sentence here. ".repeat(12).trim()
         assertEquals(emptyList<Decision>(), dev.herdertower.phone.api.DecisionsApi.fromLegacy(emptyList(), listOf(fixing, reviewing, fixing.copy(key = "o/app#844", number = 844, draft = true, fix = null)), { "s" }, 0))
     }
 
+    /** A row of the list under the open card says why its card came back, and nothing of one that was only asked again. */
+    @Test fun aRowSaysWhyItsCardCameBack() {
+        fun back(why: String, at: Long) = dev.herdertower.phone.api.DecisionBack(why, at)
+        fun row(d: Decision) = DecisionModel.rowBack(d) { "20:37" }
+        val lost = back("Your answer didn't reach the session: it was busy.", 5)
+        assertEquals("its answer never arrived", "Your answer didn't reach the session: it was busy at 20:37", row(Decision(again = lost, back = lost)))
+        assertEquals("Back from hold: PR #829 merged", row(Decision(back = back("PR #829 merged", 9))))
+        assertEquals("from hold after that", "Back from hold: PR #829 merged", row(Decision(again = lost, back = back("PR #829 merged", 9))))
+        assertNull("only asked again", row(Decision(again = back("Asked again: you answered “10% first”.", 9))))
+        assertNull(row(Decision()))
+    }
+
     /** On hold: the user's words in quotes, who held it and since when; back: why, on the card. */
     @Test fun onHoldSaysWhoHeldItAndWhy() {
         val at = java.util.Calendar.getInstance().apply { set(2026, 10, 14, 14, 20, 0) }.timeInMillis

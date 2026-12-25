@@ -34,7 +34,7 @@ object SteadyModel {
     fun keep(shown: Decision, now: Decision): Decision = now.copy(
         kind = shown.kind, title = shown.title, titleFull = shown.titleFull, asked = shown.asked, again = shown.again, askedBack = shown.askedBack,
         summary = shown.summary, detail = shown.detail, full = shown.full, scores = if (now.scores?.high == true) now.scores else shown.scores,
-        options = shown.options, pick = shown.pick,
+        options = shown.options, pick = shown.pick, sends = shown.sends,
         prs = shown.prs.map { s -> now.prs.firstOrNull { it.key == s.key }?.copy(title = s.title, summary = s.summary, body = s.body) ?: s },
     )
 
@@ -49,7 +49,8 @@ object SteadyModel {
     private fun same(shown: Decision, now: Decision) =
         if (shown.kind == "merge" && now.kind == "merge") true else DecisionsApi.sameQuestion(shown.copy(scores = now.scores), now)
 
-    private fun answers(d: Decision) = d.options.map { it.label to it.pick }
+    /** Another text behind the same words is another answer. */
+    private fun answers(d: Decision) = d.options.mapIndexed { i, o -> Triple(o.label, o.pick, DecisionsApi.sentWith(d, i)) }
 
     /** The same for a question set whose options are the card's answers ([DecisionModel.blockedSet]). */
     fun news(shown: Question?, now: Question?): News = when {
@@ -60,7 +61,7 @@ object SteadyModel {
     }
 
     private fun asks(q: Question) = q.tabs.map { it.question }
-    private fun offers(q: Question) = DecisionModel.blockedOptions(q).map { it.label to it.pick }
+    private fun offers(q: Question) = answers(DecisionModel.blockedCard(q))
 
     /** The user's question on the card has its answer since the card shows it: more than [shown] does. */
     fun answered(shown: Decision, now: Decision): Boolean = now.askedBack.count { it.answered } > shown.askedBack.count { it.answered }
@@ -73,7 +74,7 @@ object SteadyModel {
         listOf(d.id, d.title, d.again?.atMs, d.scores?.high == true, d.detail, d.full, set, d.prs.map { p -> known[p.key]?.let(PrModel::mergePrint) ?: p.checks })
 
     /** Said when a press sent nothing because of [news]; tapped, it shows what is new. */
-    fun notSent(news: News): String = if (news == News.Changed) CHANGED else OUT_OF_DATE
+    fun notSent(news: News): String = if (news == News.Answers) OUT_OF_DATE else CHANGED
     val NOT_SENT get() = setOf(OUT_OF_DATE, CHANGED)
     const val OUT_OF_DATE = "Nothing sent: that answer is out of date.\nShow the new ones ▾"
     const val CHANGED = "Nothing sent: this has changed meanwhile.\nShow it ▾"
@@ -104,15 +105,19 @@ class Steady(
     /** That a question of theirs reached nobody is, and no answer to another one. */
     val nobody: Boolean = !answer && SteadyModel.nobody(shown, now)
     /** There are words among them, not only other answers: they are read in the details. */
-    val words: Boolean = shown.copy(options = now.options, pick = now.pick) != now
+    val words: Boolean = shown.copy(options = now.options, pick = now.pick, sends = now.sends) != now
 
     /** Whether the answer the card calls [label] still is one (null: a press that goes by something else, a merge's PRs). */
     fun takes(label: String?): Boolean = when {
         news == SteadyModel.News.Changed -> false
         label == null || news != SteadyModel.News.Answers -> true
-        set != null && liveSet != null -> DecisionModel.blockedOptions(liveSet).any { it.label == label }
-        else -> DecisionsApi.placeOf(now, label, shown.options.indexOfFirst { it.label == label }) != null
+        // (And the text it was read with: the tower isn't asked about that for a set.)
+        set != null && liveSet != null -> DecisionModel.blockedOptions(liveSet).any { it.label == label } && DecisionsApi.sentWith(liveSet, label) == DecisionsApi.sentWith(set, label)
+        else -> DecisionsApi.placeOf(now, shown, shown.options.indexOfFirst { it.label == label }) != null
     }
+
+    /** The same for the own button of the PR [key] on a merge card ("Resolve conflicts"): while it sends what the card says. */
+    fun takesFor(key: String): Boolean = takes(null) && DecisionsApi.sendsOf(now, key)?.text == DecisionsApi.sendsOf(shown, key)?.text
 }
 
 /** What one open card shows, over time. Without a clock or a screen of its own. */

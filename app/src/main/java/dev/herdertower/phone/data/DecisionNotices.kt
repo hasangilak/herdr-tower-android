@@ -200,7 +200,7 @@ class DecisionNotices internal constructor(
             actions(d, ::readable).forEach { (index, label) ->
                 val answer = PendingIntent.getBroadcast(
                     context, (d.id + "#" + index).hashCode(),
-                    Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_LABEL, d.options[index].label).putExtra(EXTRA_SINCE, android.os.SystemClock.elapsedRealtime()),
+                    Intent(context, Receiver::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_ID, d.id).putExtra(EXTRA_LABEL, d.options[index].label).putExtra(EXTRA_QUESTION, d.questionId).putExtra(EXTRA_SINCE, android.os.SystemClock.elapsedRealtime()),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
                 // An answer is the user's own: on a locked phone it asks for the unlock first.
@@ -258,7 +258,7 @@ class DecisionNotices internal constructor(
             val session = context.tower.session
             session.scope.launch {
                 try {
-                    session.answerFromNotice(id, label, shownMs)
+                    session.answerFromNotice(id, label, shownMs, question = intent.getStringExtra(EXTRA_QUESTION))
                 } finally {
                     pending.finish()
                 }
@@ -297,6 +297,7 @@ class DecisionNotices internal constructor(
         const val ACTION_DISCARD = "dev.herdertower.phone.DECISION_DISCARD"
         const val EXTRA_ID = "decision"
         const val EXTRA_LABEL = "label"
+        const val EXTRA_QUESTION = "question"
         const val EXTRA_SINCE = "since"
 
         /** "Production data · 3 sessions wait". That nothing waits on it is only worth saying when there is no reason to give. */
@@ -337,7 +338,7 @@ class DecisionNotices internal constructor(
 
         /** What a notification shows of [d], its answers too: when this changes, it is replaced. */
         internal fun face(d: Decision): String =
-            listOf(d.title, d.detail, d.summary, d.why, d.count, d.waiting, d.again?.why, d.again?.atMs, d.back?.why, d.options.map { it.label }, actions(d)).joinToString("\u0000")
+            listOf(d.title, d.detail, d.summary, d.why, d.count, d.waiting, d.again?.why, d.again?.atMs, d.back?.why, d.options.map { it.label }, actions(d), d.questionId).joinToString("\u0000")
 
         /** The seen set's mark for the answer to a question of the user's: by its number and when it was answered. */
         internal fun askedMark(id: String, a: AskedBack) = "$id@asked:${a.n}:${a.answeredMs}"
@@ -350,11 +351,13 @@ class DecisionNotices internal constructor(
          * them (the tower's pick first), each with its index. None for one that needs a look first (its card says
          * what it would do first, in the app), for a decision with nothing to pick, or for one that answers a question of
          * the user's: who asked first reads that, then decides. And none when one of them can't be read whole on its
-         * button ([readable]): what is cut off can be the "but keep the backup", so its card is opened instead.
+         * button ([readable]): what is cut off can be the "but keep the backup", so its card is opened instead. Nor when one of them sends
+         * more than it says: that is read on the card first.
          */
         fun actions(d: Decision, readable: (List<String>) -> Boolean = { true }): List<Pair<Int, String>> {
             if (!DecisionsApi.answerable(d) || DecisionsApi.needsLook(d) || d.news != null) return emptyList()
             val two = DecisionsApi.answerOrder(d).filter { d.options[it].label.isNotBlank() }.take(2).map { it to d.options[it].label.trim().replace(Regex("\\s+"), " ") }
+            if (two.any { DecisionsApi.sendsOf(d, it.first).isNotEmpty() }) return emptyList()
             val words = two.map { it.second }
             return if (words.all { it.length <= LABEL_FITS } && words.distinct().size == words.size && readable(words)) two else emptyList()
         }

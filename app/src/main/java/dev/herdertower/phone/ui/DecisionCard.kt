@@ -183,6 +183,9 @@ object DecisionModel {
     /** The amber line above a card: back from hold, else asked again. */
     fun topLine(d: Decision, clock: (Long) -> String = { dayClock(it) }): String? = backLine(d) ?: againLine(d, clock)
 
+    /** The same in a list's row: only that it came back, from hold or since its answer never arrived. */
+    fun rowBack(d: Decision, clock: (Long) -> String = { dayClock(it) }): String? = if (d.back != null) topLine(d, clock) else null
+
     /** An On hold card's lines: the user's words in quotes (none: nothing), and who held it and since when ("Held by you, on a phone, since 14:20"). */
     fun holdReason(d: Decision): String? = if (d.heldByTower) null else d.hold?.reason?.trim()?.takeIf { it.isNotEmpty() }?.let { "“$it”" }
 
@@ -244,11 +247,11 @@ object DecisionModel {
      * The answers that show smaller, beside each other, without a line under
      * them. None when one of them was called something else first ("First
      * called: (c)"): that stands on every answer, or nobody knows which of
-     * them the session's own "(c)" is.
+     * them the session's own "(c)" is. Nor when one sends more than it says.
      */
     fun smallAnswers(d: Decision): List<Int> {
         val rest = answerOrder(d).drop(BIG_ANSWERS)
-        return if (d.kind == "merge" || !answerable(d) || rest.any { FaceModel.reason(d.options[it].why).first.isNotEmpty() }) emptyList() else rest
+        return if (d.kind == "merge" || !answerable(d) || rest.any { FaceModel.reason(d.options[it].why).first.isNotEmpty() || SendsModel.line(d, it) != null }) emptyList() else rest
     }
 
     /** A PR's checks in the card's words (the tower's own when it gives them) and whether they're bad news. */
@@ -343,8 +346,10 @@ object DecisionModel {
     }
 
     /** A blocked card's answers from its session's question set: the tower's recommendations, else a short menu's own options. */
-    fun blockedOptions(q: dev.herdertower.phone.api.Question): List<dev.herdertower.phone.api.DecisionOption> =
-        DecisionsApi.ofQuestion(q, "").options
+    fun blockedOptions(q: dev.herdertower.phone.api.Question): List<dev.herdertower.phone.api.DecisionOption> = blockedCard(q).options
+
+    /** The same as a card of its own: with what each answer sends ([Decision.sends]). */
+    fun blockedCard(q: dev.herdertower.phone.api.Question): Decision = DecisionsApi.ofQuestion(q, "")
 
     fun fallback(d: Decision): Fallback = when {
         !answerable(d) -> if (d.sessions.any { it.address.isNotBlank() }) Fallback.Show else Fallback.None
@@ -604,7 +609,7 @@ class DecisionHost(private val session: TowerSession, private val scope: Corouti
         resolves[pr.id] = ResolveStep.Asking
         feel(Feel.Taken)
         scope.launch {
-            session.resolveConflicts(ref)
+            session.resolveConflicts(ref, dev.herdertower.phone.api.DecisionsApi.sendsOf(d, pr.id)?.text)
                 .onSuccess { r ->
                     // The PR itself says who is on it now, and for how long: conflicts that come back later can be asked for again.
                     if ((r.fix ?: r.pr?.fix) != null) resolves.remove(pr.id) else resolves[pr.id] = ResolveStep.Asked(PrModel.resolvedLine(r, pr))
@@ -1042,6 +1047,7 @@ private fun CardOf(
                     // Several go in: one button names exactly those, merged in order (each still shows what it does first).
                     val all = if (perPr(d) && !d.legacy) DecisionModel.mergeAllLabel(d, known) else null
                     if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known), enabled = current, onClick = sends { host.mergeAllTapped(d, DecisionModel.goes(d, known)) })
+                    SendsRow(d, SendsModel.toRead(d, set = blocked))
                     // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
                     val order = DecisionModel.answerOrder(d)
                     val small = DecisionModel.smallAnswers(d)
@@ -1060,7 +1066,7 @@ private fun CardOf(
                             QuietImpactLine(p.impact)
                         }
                         val label = if (out) DecisionModel.leftOutLabel(d, i, known) else if (all != null) d.prs.getOrNull(i)?.let { "Merge only #${it.number} into ${it.base.ifBlank { "its base" }}" } ?: o.label else o.label
-                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, enabled = !out && current, busy = going(i), onClick = sends(o.label.takeIf { d.kind != "merge" }) { host.answer(d, i, it) })
+                        BigAnswer(label, primary = o.pick && !out && all == null, back(i), why = o.why, sends = if (d.kind == "merge") "" else SendsModel.line(d, i).orEmpty(), enabled = !out && current, busy = going(i), onClick = sends(o.label.takeIf { d.kind != "merge" }) { host.answer(d, i, it) })
                     }
                     if (small.isNotEmpty()) FlowRow(if (small.any(::going)) Modifier else back(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         small.forEach { i ->
@@ -1071,8 +1077,8 @@ private fun CardOf(
                     // Under the Merge button: more for its PRs, in the user's words, and what was asked already.
                     if (DecisionModel.takesPrWords(d)) PrWords(d, host)
                     if (blocked != null) {
-                        val opts = DecisionModel.blockedOptions(blocked)
-                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why, enabled = current, onClick = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) }) }
+                        val its = DecisionModel.blockedCard(blocked)
+                        if (its.options.isNotEmpty() && blocked.tabs.size == 1) its.options.forEachIndexed { i, o -> BigAnswer(o.label, primary = o.pick, why = o.why, sends = SendsModel.line(its, i).orEmpty(), enabled = current, onClick = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) }) }
                         else BigAnswer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", primary = true) { onQuestion(blocked.id) }
                         d.sessions.firstOrNull { it.address == blocked.session }?.let { s ->
                             TextButton(onClick = { host.show(s) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(DecisionModel.showLabel(d, s), color = tc.muted) }
@@ -1347,7 +1353,7 @@ fun DecisionRow(d: Decision, now: Long, onClick: () -> Unit, modifier: Modifier 
     ) {
         Text(d.title, style = MaterialTheme.typography.titleMedium, color = tc.text, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(DecisionModel.rowLine(d, now, withSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        DecisionModel.backLine(d)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        DecisionModel.rowBack(d)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     }
 }
 

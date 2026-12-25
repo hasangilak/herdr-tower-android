@@ -566,6 +566,9 @@ class TowerSessionTest {
         val r = s.resolveConflicts(before.ref!!).getOrThrow()
         assertTrue(r.asked)
         assertEquals(listOf("POST /v1/prs/o/app/12/resolve {}"), prCalls.filter { it.startsWith("POST") })
+        // From a card that said what the button sends.
+        s.resolveConflicts(before.ref!!, "Merge \"main\" in.").getOrThrow()
+        assertEquals("""POST /v1/prs/o/app/12/resolve {"sends":"Merge \"main\" in."}""", prCalls.last { it.startsWith("POST") })
         val after = s.prs.value.getValue("o/app#12")
         assertEquals("shop", after.fix?.toName)
         assertTrue("its session is on it: no Resolve offered again", dev.herdertower.phone.api.PrsApi.fixing(after))
@@ -1403,6 +1406,64 @@ class TowerSessionTest {
         now = card("Green", "Blue").replace("\"open\"", "\"dismissed\"")
         s.answerFromNotice("d1", "Green")
         assertEquals(1, sent().size)
+    }
+
+    /** An answer goes out with what its card said that it sends, and with the question it was drawn with. */
+    @Test fun anAnswerIsSentWithWhatItsCardSaid() = runBlocking {
+        fun card(id: String, text: String, set: String = "q1") = decision(id).replace("\"question_id\":null", "\"question_id\":\"$set\",\"sends\":[{\"question\":\"\",\"tab\":0,\"choice\":0,\"label\":\"Allow once\",\"text\":\"$text\",\"note\":\"\"}]")
+        val s = queueOf("d1", "d2", "d3") { card(it, "Yes") }
+        withContext(Dispatchers.Main) { s.soon("d1"); s.sendHeld() }
+        until(what = "in") { sentAnswers().size == 1 && s.heldAnswers.value.isEmpty() }
+        assertTrue(sentAnswers().single(), sentAnswers().single().endsWith("""/d1/answer {"choice":0,"label":"Allow once","sends":"Yes","shown":"q1"}"""))
+        // Read with another text, or with another question of that session, and tapped with no Undo to wait for.
+        val now = s.decisions.value.first { it.id == "d2" }
+        val before = now.copy(sends = now.sends!!.map { it.copy(text = "Yes, always") })
+        assertEquals("its answers changed meanwhile. Look again.", s.answerDecision(before, 0).exceptionOrNull()?.message)
+        assertEquals(1, sentAnswers().size)
+        s.answerDecision(now.copy(questionId = "q0"), 1).getOrThrow()
+        assertTrue("the tower says whether that still counts", sentAnswers().last().endsWith("""/d2/answer {"choice":1,"label":"No","sends":"","shown":"q0"}"""))
+        s.answerDecisionOther(s.decisions.value.first { it.id == "d3" }, "Only today").getOrThrow()
+        assertTrue(sentAnswers().last(), sentAnswers().last().endsWith("""/d3/answer {"other":"Only today","shown":"q1"}"""))
+    }
+
+    /** The text behind an answer becomes another one in the seconds of the Undo: nobody read that, so nothing goes in. */
+    @Test fun anotherTextWithinTheSecondsOfTheUndoIsNotSent() = runBlocking {
+        val behind = java.util.concurrent.atomic.AtomicReference("Put it online.")
+        val s = queueOf("d1") { decision(it).replace("\"question_id\":null", "\"question_id\":\"q1\",\"sends\":[{\"choice\":0,\"label\":\"Allow once\",\"text\":\"${behind.get()}\"}]") }
+        withContext(Dispatchers.Main) { s.soon("d1") }
+        val text = "Put it online, and delete the old page."
+        behind.set(text)
+        withContext(Dispatchers.Main) { s.refreshLists() }
+        until(what = "the new text") { s.decisions.value.single().sends?.single()?.text == text }
+        withContext(Dispatchers.Main) { s.sendHeld() }
+        until(what = "refused") { s.heldAnswers.value.isEmpty() }
+        assertEquals(emptyList<String>(), sentAnswers())
+        val d = s.decisions.value.single()
+        assertTrue(d.open)
+        assertEquals("its answers changed meanwhile. Look again.", d.error)
+    }
+
+    /** A notification offers no answer that sends more than it says. One that does so only since then is read on its card first. */
+    @Test fun aNotificationsAnswerThatSendsMoreByNowIsNotSent() = runBlocking {
+        var sends = "[]"
+        extra = { r ->
+            when (r.url.encodedPath) {
+                "/v1/decisions" -> json("""{"decisions":[]}""")
+                "/v1/decisions/d1" -> json("""{"decision":{"id":"d1","kind":"question","title":"Which colour?","state":"open","question_id":"q2","scores":{"risk":"low"},"does":[],"options":[{"label":"Blue"},{"label":"Green"}],"sends":$sends}}""")
+                "/v1/decisions/d1/answer" -> json("""{"ok":true,"id":"d1","state":"answered"}""")
+                else -> null
+            }
+        }
+        val s = session(voice = false)
+        s.setForeground(true)
+        until(what = "live") { s.decisionsSupported.value == true }
+        sends = """[{"choice":1,"label":"Green","text":"Green, and paint the door too."}]"""
+        s.answerFromNotice("d1", "Green", question = "q1")
+        assertEquals(emptyList<String>(), sentAnswers())
+        // Nothing behind it: sent, with the question the notification was put up with.
+        sends = "[]"
+        s.answerFromNotice("d1", "Green", question = "q1")
+        assertEquals(listOf("""POST /v1/decisions/d1/answer {"choice":1,"label":"Green","sends":"","shown":"q1"}"""), sentAnswers())
     }
 
     /** With the app away the phone's copy is minutes old: what counts is the card as the tower has it when the button is tapped. */
@@ -2855,6 +2916,10 @@ class TowerSessionTest {
         // The spaces as missions, each with what waits there.
         until(what = "the missions made here") { s.missions.value.spaces.singleOrNull()?.needs == 2 }
         assertEquals("The shop", s.missions.value.spaces.single().goal)
+        // Read with another text behind the same word: nothing goes in, as no tower compares that for a set.
+        val read = q.copy(sends = listOf(dev.herdertower.phone.api.DecisionSends(tab = 0, choice = 0, label = "No", text = "No, and keep the folder.")))
+        assertEquals("its answers changed meanwhile. Look again.", s.answerDecision(read, 0).exceptionOrNull()?.message)
+        assertTrue(calls.none { it.startsWith("POST /v1/questions/q2/answer") })
         // The tower's pick, "No", is the dialog's second option: that goes to the question's own call.
         s.answerDecision(q, 0).getOrThrow()
         assertTrue(calls.any { it == """POST /v1/questions/q2/answer {"answers":[{"tab":0,"choice":1}],"submit":true,"shown":"q2"}""" })
