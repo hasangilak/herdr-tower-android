@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -106,7 +107,7 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     var at by rememberSaveable(id) { mutableStateOf(id) }
     val kept by session.setsKept.collectAsStateWithLifecycle()
     val page = remember(id) { SetPage(kept.now(at), session.setDraft(at)) }
-    remember(page, all, kept) { page.look(all, kept.fate(page.id), kept.now(page.id)) }
+    remember(page, all, kept) { page.look(all, kept.fate(page.id), kept.now(page.id), kept.note(page.id)) }
     // Once it's over the last copy is shown.
     val q = page.shown
     val scope = rememberCoroutineScope()
@@ -170,8 +171,8 @@ fun QuestionScreen(session: TowerSession, id: String, onClose: () -> Unit, onSes
     LaunchedEffect(end) { if (end == SetPage.End.Lost) scroll.scrollTo(0) }
     // What became of the answer stands below a long question, and the button in Submit's place says only "Try again": into view, but only when it is
     // new while the page is there (not on a phone just turned), and never away from a question that is still to be read.
-    val failed = QuestionModel.failed(q, page.fate)
-    val says = QuestionModel.statusWords(q, page.fate)?.takeIf { !done }
+    val failed = QuestionModel.failed(q, page.fate, page.note)
+    val says = QuestionModel.statusWords(q, page.fate, page.note)?.takeIf { !done }
     val box = remember { BringIntoViewRequester() }
     var said by remember(id) { mutableStateOf(says) }
     LaunchedEffect(says) {
@@ -504,15 +505,21 @@ private fun NoTabs(q: Question, onSession: () -> Unit) {
 
 @Composable
 private fun StatusBox(words: String, modifier: Modifier, failed: Boolean, busy: Boolean) {
+    val shape = RoundedCornerShape(16.dp)
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (failed) tc.failed.copy(alpha = 0.14f) else tc.card).padding(14.dp),
+        modifier.fillMaxWidth().clip(shape).background(if (failed) tc.code else tc.card).then(if (failed) Modifier.border(1.dp, tc.failed, shape) else Modifier).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.accent)
             Spacer(Modifier.width(12.dp))
         }
-        Text(words, style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.failed else tc.text)
+        // (As on a card: the red is in the icon and the edge, the words keep their contrast.)
+        if (failed) {
+            Icon(Icons.Filled.ErrorOutline, null, Modifier.size(18.dp), tint = tc.failed)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(words, style = MaterialTheme.typography.bodyMedium, color = if (failed) tc.codeText else tc.text)
     }
 }
 

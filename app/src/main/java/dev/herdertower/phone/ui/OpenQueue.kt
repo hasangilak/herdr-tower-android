@@ -153,7 +153,7 @@ fun OpenQueue(
     val laterBelow = if (saidAbove && LocalDensity.current.fontScale <= 1.3f) later - setOfNotNull(doneWaits) else later
     // (The line above the card has a Copy for the last one.)
     val unsent by session.unsent.collectAsStateWithLifecycle()
-    val unsentBelow = if (saidAbove && done?.over != null) unsent.filter { it.id != done.decision.id } else unsent
+    val unsentBelow = if (saidAbove && done?.over != null) unsent - setOfNotNull(AnswerLineModel.unsentOf(done, unsent)) else unsent
     val busy = decisions.filter { d -> (d.state == "answering" || d.state == "answered") && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }
     val focus = DecisionModel.focus(waiting, picked, showing).first
     val missed = waiting.lastOrNull { (it.error != null || done?.lost == true && it.id == done.decision.id) && it.id != focus?.id }
@@ -245,7 +245,7 @@ fun OpenQueue(
                                     Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 24.dp), style = MaterialTheme.typography.bodyLarge, color = tc.muted,
                                 )
                                 // In the card's place, under the thumb: under it they would be off the screen.
-                                unsentBelow.forEach { key(it.id) { UnsentRow(it, session) } }
+                                unsentBelow.forEach { key(it.line) { UnsentRow(it, session) } }
                             }
                         }
                     }
@@ -255,7 +255,7 @@ fun OpenQueue(
                     items(rest, key = { "r" + it.id }) { d -> WaitingRow(d, now) { picked = d.id } }
                 }
                 items(laterBelow, key = { "w" + it.target }) { w -> WaitsRow(w, host) { picked = it } }
-                if (focus != null || gone != null) items(unsentBelow, key = { "u" + it.id }) { UnsentRow(it, session) }
+                if (focus != null || gone != null) items(unsentBelow, key = { "u" + it.line }) { UnsentRow(it, session) }
                 // Answered elsewhere, or by the tower.
                 items(busy, key = { "b" + it.id }) { DecisionDone(it) }
                 if (onHold.isNotEmpty()) {
@@ -377,7 +377,8 @@ fun SpaceCards(
             }
         }
     }
-    session.unsent.collectAsStateWithLifecycle().value.filter { it.space.equals(space, ignoreCase = true) && !(sent && done.over != null && it.id == done.decision.id) }.forEach { key("u" + it.id) { UnsentRow(it, session) } }
+    val unsent = session.unsent.collectAsStateWithLifecycle().value
+    (if (sent) unsent - setOfNotNull(AnswerLineModel.unsentOf(done, unsent)) else unsent).filter { it.space.equals(space, ignoreCase = true) }.forEach { key("u" + it.line) { UnsentRow(it, session) } }
     decisions.filter { d -> !d.yours && d.id != done?.decision?.id && held.none { it.decision.id == d.id } && later.none { it.target == d.id } }.forEach { DecisionDone(it) }
     if (onHold.isNotEmpty()) SectionLabel(DecisionModel.holdLabel(onHold.size))
     onHold.forEach { d -> key(d.id) { HeldRow(d, now, host, onQuestion, onSession, room, showSpace = false) } }
