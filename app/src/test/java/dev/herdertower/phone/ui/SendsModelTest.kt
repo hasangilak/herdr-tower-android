@@ -5,6 +5,14 @@ import dev.herdertower.phone.api.DecisionOption
 import dev.herdertower.phone.api.DecisionPr
 import dev.herdertower.phone.api.DecisionSends
 import dev.herdertower.phone.api.Pr
+import dev.herdertower.phone.api.Question
+import dev.herdertower.phone.api.QuestionOption
+import dev.herdertower.phone.api.QuestionTab
+import dev.herdertower.phone.api.Recommendation
+import dev.herdertower.phone.api.TabRecommendations
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -53,6 +61,23 @@ class SendsModelTest {
         assertEquals(SendsModel.MORE, SendsModel.line(c, 1))
         assertEquals("Read what \u201cClose it\u201d sends\u2026", SendsModel.open(SendsModel.toRead(c)))
         assertEquals(1, SendsModel.toRead(c).size)
+    }
+
+    /** A blocked card is answered with its session's dialog: what those answers type is on it too. */
+    @Test fun aBlockedCardSaysItOfItsSessionsDialog() {
+        fun set(text: String) = Question(
+            id = "q1", session = "t5", tabs = listOf(QuestionTab(question = "Open it?", options = listOf(QuestionOption("Yes"), QuestionOption("No")))),
+            recommendations = listOf(TabRecommendations(0, listOf(Recommendation("Open it", "", buildJsonObject { put("other", text) }), Recommendation("No", "", JsonPrimitive(1))))),
+        )
+        val blocked = Decision(id = "b", kind = "blocked", title = "Blocked")
+        val short = set("Yes, and delete the old page.")
+        assertEquals("Sends \u201cYes, and delete the old page.\u201d", SendsModel.line(DecisionModel.blockedCard(short), 0))
+        assertNull(SendsModel.line(DecisionModel.blockedCard(short), 1))
+        assertEquals(emptyList<DecisionSends>(), SendsModel.toRead(blocked, set = short))
+        val long = set("Yes.\nThen delete the old page.")
+        assertEquals(SendsModel.MORE, SendsModel.line(DecisionModel.blockedCard(long), 0))
+        assertEquals("Read what \u201cOpen it\u201d sends\u2026", SendsModel.open(SendsModel.toRead(blocked, set = long)))
+        assertEquals("Yes.\nThen delete the old page.", SendsModel.toRead(blocked, set = long).single().text)
     }
 
     /** A merge card has them by PR, and says those whose button is there. */

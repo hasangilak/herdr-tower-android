@@ -1294,6 +1294,8 @@ class TowerSession(
         DecisionsApi.legacyQuestionId(d.id)?.let { qid ->
             val q = _questions.value.firstOrNull { it.id == qid } ?: act { it.question(qid) }.getOrElse { return Result.failure(it) }
             val choice = DecisionsApi.legacyChoice(q, option.label) ?: return Result.failure(IllegalStateException("The question changed: open it to answer."))
+            // (The words of a set go in as they are: no tower compares them with what was read.)
+            if (DecisionsApi.sentWith(q, option.label) != said.sends.orEmpty()) return Result.failure(AnswersChanged())
             return answerQuestion(qid, listOf(TabAnswer(0, choice)), shownMs)
         }
         // [d] is the card as it was read; the tower may have sorted or named its answers anew since.

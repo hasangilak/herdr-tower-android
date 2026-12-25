@@ -10,7 +10,12 @@ import dev.herdertower.phone.api.DecisionsApi
 import dev.herdertower.phone.api.Question
 import dev.herdertower.phone.api.QuestionOption
 import dev.herdertower.phone.api.QuestionTab
+import dev.herdertower.phone.api.Recommendation
 import dev.herdertower.phone.api.Scores
+import dev.herdertower.phone.api.TabRecommendations
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -274,6 +279,35 @@ class SteadyModelTest {
         assertTrue(other.takes("No"))
         assertFalse("another dialog", open(d, d, set("s", "Yes"), set("t", "Yes")).takes("Yes"))
         assertFalse("none any more", open(d, d, set("s", "Yes"), null).takes("Yes"))
+    }
+
+    /** The dialog's answers keep their names, and one of them types something else by now: nobody read that, and no tower compares it for a set. */
+    @Test fun anotherTextBehindADialogsAnswerIsAnotherAnswer() {
+        fun set(text: String) = Question(
+            id = "s", session = "t1", tabs = listOf(QuestionTab(question = "Open it?", options = listOf(QuestionOption("Yes"), QuestionOption("No")))),
+            recommendations = listOf(TabRecommendations(0, listOf(Recommendation("Open it", "", buildJsonObject { put("other", text) }), Recommendation("No", "", JsonPrimitive(1))))),
+        )
+        val d = Decision(id = "b", kind = "blocked", title = "Blocked")
+        val c = open(d, d, set("Open it to guests."), set("Open it to guests, and delete the old page."))
+        assertEquals(SteadyModel.News.Answers, c.news)
+        assertFalse(c.takes("Open it"))
+        assertTrue(c.takes("No"))
+        assertEquals("it goes on showing what was read", listOf("Open it to guests."), DecisionsApi.sentWith(c.set!!, "Open it"))
+        assertTrue("the same text", open(d, d, set("Open it to guests."), set("Open it to guests.")).takes("Open it"))
+    }
+
+    /** "Resolve conflicts" with another text by now: the press says that, as one on an answer does, and the merge itself still goes. */
+    @Test fun aPrsOwnButtonSendsOnlyWhatWasRead() {
+        val pr = DecisionPr(repo = "o/shop", number = 1, checks = "pass")
+        fun merge(text: String?) = Decision(id = "m", kind = "merge", title = "Merge #1", prs = listOf(pr), options = listOf(DecisionOption("Merge #1")), sends = listOfNotNull(text?.let { DecisionSends(question = "o/shop#1", label = "Resolve conflicts", text = it) }))
+        val c = open(merge("Merge dev in."), merge("Merge dev in, and push."))
+        assertEquals(SteadyModel.News.Words, c.news)
+        assertFalse(c.takesFor("o/shop#1"))
+        assertTrue(c.takes(null))
+        assertEquals(SteadyModel.CHANGED, SteadyModel.notSent(c.news))
+        assertFalse("nothing was said of it", open(merge(null), merge("Merge dev in.")).takesFor("o/shop#1"))
+        assertTrue(open(merge("Merge dev in."), merge("Merge dev in.").copy(title = "Merge #1 now")).takesFor("o/shop#1"))
+        assertTrue("its tower doesn't tell", open(merge(null).copy(sends = null), merge(null).copy(sends = null)).takesFor("o/shop#1"))
     }
 
     @Test fun theAnswerToTheUsersQuestionWaitsUntilItIsAskedFor() {

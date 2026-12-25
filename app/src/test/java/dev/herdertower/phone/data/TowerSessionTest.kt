@@ -2916,6 +2916,10 @@ class TowerSessionTest {
         // The spaces as missions, each with what waits there.
         until(what = "the missions made here") { s.missions.value.spaces.singleOrNull()?.needs == 2 }
         assertEquals("The shop", s.missions.value.spaces.single().goal)
+        // Read with another text behind the same word: nothing goes in, as no tower compares that for a set.
+        val read = q.copy(sends = listOf(dev.herdertower.phone.api.DecisionSends(tab = 0, choice = 0, label = "No", text = "No, and keep the folder.")))
+        assertEquals("its answers changed meanwhile. Look again.", s.answerDecision(read, 0).exceptionOrNull()?.message)
+        assertTrue(calls.none { it.startsWith("POST /v1/questions/q2/answer") })
         // The tower's pick, "No", is the dialog's second option: that goes to the question's own call.
         s.answerDecision(q, 0).getOrThrow()
         assertTrue(calls.any { it == """POST /v1/questions/q2/answer {"answers":[{"tab":0,"choice":1}],"submit":true,"shown":"q2"}""" })

@@ -360,10 +360,13 @@ object DecisionsApi {
     /** What the button of the PR [key] on a merge card sends, if the card says so. */
     fun sendsOf(d: Decision, key: String): DecisionSends? = d.sends.orEmpty().firstOrNull { it.choice == null && it.question == key && key.isNotEmpty() }
 
-    /** Its texts alone, as an answer gives them back and as two states of a card are compared. */
+    /** Its texts alone, as an answer gives them back and as two states of a card are compared (the tower's note is no part of what is sent). */
     fun sentWith(d: Decision, i: Int): List<String> = sendsOf(d, i).map { it.text }.filter { it.isNotEmpty() }
 
-    /** What a card said beside the words of an answer: [sends] ([sentWith]; null: its tower doesn't tell), and the question set it was drawn with. */
+    /**
+     * What a card said beside the words of an answer: [sends] ([sentWith]; null: its tower doesn't tell), and the question set it stands
+     * for. That is the one of now: read again by the tower it has another number, and still asks and sends what the user read.
+     */
     data class Said(val sends: List<String>?, val question: String?)
 
     fun said(d: Decision, i: Int): Said = Said(if (d.sends == null) null else sentWith(d, i), d.questionId)
@@ -594,6 +597,7 @@ object DecisionsApi {
                 else -> "Question"
             },
             options = options,
+            sends = options.mapIndexedNotNull { i, o -> typed(q, o.label)?.copy(choice = i) },
             questionId = q.id,
             firstMs = q.atMs,
             lastMs = q.atMs,
@@ -615,6 +619,28 @@ object DecisionsApi {
         val i = tab.options.indexOfFirst { it.label == label }
         return if (i >= 0) Choice.Pick(i) else null
     }
+
+    /**
+     * What the answer [label] of [q]'s only question types or picks in the session's dialog, in the dialog's words, where that isn't
+     * its label: the entry a tower gives its own cards ([Decision.sends]). Read from the very choice a press sends ([legacyChoice]).
+     */
+    private fun typed(q: Question, label: String): DecisionSends? {
+        val options = q.tabs.singleOrNull()?.options ?: return null
+        fun named(i: Int) = options.getOrNull(i)?.label?.trim()
+        val text = when (val c = legacyChoice(q, label)) {
+            is Choice.Pick -> named(c.index).orEmpty()
+            is Choice.Several -> (c.options.mapNotNull(::named) + listOfNotNull(c.other)).joinToString(" \u00b7 ")
+            is Choice.Own -> c.text
+            is Choice.Spoken -> c.text
+            null -> ""
+        }
+        // As the tower compares them: only line breaks, spaces and a full stop at the end can differ.
+        fun flat(s: String) = s.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ").trimEnd('.')
+        return DecisionSends(tab = 0, label = label, text = text).takeIf { text.isNotBlank() && flat(text) != flat(label) }
+    }
+
+    /** The same as [sentWith] for the answer [label] of a question set that is on a card. */
+    fun sentWith(q: Question, label: String): List<String> = listOfNotNull(typed(q, label)?.text)
 
     /** The waiting PRs of one repo in one space, as one merge decision: dev before main. */
     fun ofPrs(space: String, repo: String, prs: List<Pr>): Decision {

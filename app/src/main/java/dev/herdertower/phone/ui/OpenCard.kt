@@ -241,7 +241,7 @@ private fun FaceOf(
                 )
                 Exchange(d, onNews = showLate.takeIf { answered || steady.nobody }, nobody = steady.nobody)
                 // Whole: what is left out here is what the user didn't know when they answered. Only a very long command is cut, and says so.
-                if (d.kind == "merge") CompositionLocalProvider(LocalInText provides true) { MergeFace(d, host, known) { aboutCut = it } }
+                if (d.kind == "merge") CompositionLocalProvider(LocalInText provides true) { MergeFace(d, host, known, onResolve = { pr -> if (steady.takesFor(pr.id)) host.resolve(d, pr) else say?.invoke(SteadyModel.notSent(steady.news)) }) { aboutCut = it } }
                 else if (face.summary.isNotEmpty()) Text(
                     face.summary,
                     if (face.code) Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tc.code).padding(10.dp) else Modifier,
@@ -256,7 +256,7 @@ private fun FaceOf(
                 // With the words, not with the answers: those keep their room, and each says itself that it sends more.
                 if ((d.open || d.sending) && chain?.running != true) {
                     val canAsk by host.resolveOn.collectAsStateWithLifecycle()
-                    SendsRow(d, SendsModel.toRead(d, if (d.kind == "merge") SendsModel.offered(d, known, canAsk, host.resolves) else emptySet()))
+                    SendsRow(d, SendsModel.toRead(d, if (d.kind == "merge") SendsModel.offered(d, known, canAsk, host.resolves) else emptySet(), blocked))
                 }
                 if (open) Column(Modifier.onPlaced { detailsAt = it.positionInParent().y.toInt() }.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     HorizontalDivider(color = tc.edge)
@@ -378,7 +378,7 @@ private fun answersOf(steady: Steady, host: DecisionHost, known: Map<String, Pr>
                 val offer = pr?.let { PrModel.resolveOffer(it, host.resolveOn.value, host.resolves[it.id]) }
                 // Merged or closed meanwhile, its card about to go: that is said, not a button that can't be pressed.
                 add(Answer(pr?.let(PrModel::closedLine) ?: DecisionModel.leftOutLabel(d, 0, known), enabled = false) {})
-                if (pr != null && offer != null) add(Answer(offer, pick = true, why = "Its session does it. It is yours to merge after.", busy = host.resolves[pr.id] is ResolveStep.Asking, act = sends { host.resolve(d, pr) }))
+                if (pr != null && offer != null) add(Answer(offer, pick = true, why = "Its session does it. It is yours to merge after.", busy = host.resolves[pr.id] is ResolveStep.Asking, act = { if (steady.takesFor(pr.id)) host.resolve(d, pr) else outOfDate() }))
             }
         }
         return@buildList
@@ -388,8 +388,8 @@ private fun answersOf(steady: Steady, host: DecisionHost, known: Map<String, Pr>
         add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(FaceModel.reason(o.why).second) else "", first = FaceModel.reason(o.why).first, sends = SendsModel.line(d, i), busy = d.sending && host.sent == d.id to i, said = if (o.pick) "The tower's pick" else null, act = sends(o.label) { host.answer(d, i, it) }))
     }
     if (blocked != null) {
-        val opts = DecisionModel.blockedOptions(blocked)
-        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(FaceModel.reason(o.why).second) else "", first = FaceModel.reason(o.why).first, said = if (o.pick) "The tower's pick" else null, act = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) })) }
+        val its = DecisionModel.blockedCard(blocked)
+        if (its.options.isNotEmpty() && blocked.tabs.size == 1) its.options.forEachIndexed { i, o -> add(Answer(o.label, o.pick, if (o.pick) FaceModel.pickWhy(FaceModel.reason(o.why).second) else "", first = FaceModel.reason(o.why).first, sends = SendsModel.line(its, i), said = if (o.pick) "The tower's pick" else null, act = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) })) }
         else add(Answer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", pick = true) { onQuestion(blocked.id) })
         d.sessions.firstOrNull { it.address == blocked.session }?.let { s -> add(Answer(DecisionModel.showLabel(d, s)) { host.show(s) }) }
     } else when (DecisionModel.fallback(d)) {
@@ -444,7 +444,7 @@ private fun Notice(text: String, icon: ImageVector, lines: Int = Int.MAX_VALUE) 
 
 /** A merge card's middle: what its PR does and what to mind; with several, a line for each. */
 @Composable
-private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, onCut: (Boolean) -> Unit) {
+private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, onResolve: (Pr) -> Unit, onCut: (Boolean) -> Unit) {
     if (d.prs.size == 1) {
         val p = d.prs.first()
         val f = remember(p) { FaceModel.pr(p) }
@@ -471,7 +471,7 @@ private fun MergeFace(d: Decision, host: DecisionHost, known: Map<String, Pr>, o
                 PrModel.resolveOffer(pr, on, host.resolves[pr.id])?.let { offer ->
                     val asking = host.resolves[pr.id] is ResolveStep.Asking
                     val still = rememberStill(pr.id, !asking && LocalCurrent.current)
-                    TextButton(onClick = still.tap { host.resolve(d, pr) }, enabled = !asking && LocalCurrent.current, modifier = Modifier.still(still).heightIn(min = 48.dp).offset(x = (-12).dp)) {
+                    TextButton(onClick = still.tap { onResolve(pr) }, enabled = !asking && LocalCurrent.current, modifier = Modifier.still(still).heightIn(min = 48.dp).offset(x = (-12).dp)) {
                         Text(if (asking) "Asking its session…" else offer, color = tc.text, fontWeight = FontWeight.SemiBold)
                     }
                 }

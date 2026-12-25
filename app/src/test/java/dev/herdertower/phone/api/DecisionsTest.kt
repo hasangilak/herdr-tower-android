@@ -281,6 +281,27 @@ class DecisionsTest {
         assertEquals(Choice.Own("Postgres, own schema"), DecisionsApi.legacyChoice(own, "Own schema"))
     }
 
+    /** What a press sends to the dialog where the answer is called something else: read from that very choice, as a newer tower says it of its own cards. */
+    @Test fun anAnswerSaysWhatItTypesOrPicks() {
+        fun rec(label: String, choice: kotlinx.serialization.json.JsonElement) = Recommendation(label, "", choice)
+        fun sends(vararg r: Recommendation, multi: Boolean = false) =
+            permission.copy(tabs = permission.tabs.map { it.copy(multi = multi) }, recommendations = listOf(TabRecommendations(0, r.toList()))).let { q ->
+                val d = DecisionsApi.ofQuestion(q, "")
+                for (i in d.options.indices) assertEquals("the card and the press say the same", DecisionsApi.sentWith(d, i), DecisionsApi.sentWith(q, d.options[i].label))
+                d.sends
+            }
+        fun entry(choice: Int, label: String, text: String) = dev.herdertower.phone.api.DecisionSends(tab = 0, choice = choice, label = label, text = text)
+        val own = buildJsonObject { put("other", "Yes, and delete\nthe old folder too.") }
+        assertEquals("the text to the letter", listOf(entry(1, "Go on", "Yes, and delete\nthe old folder too.")), sends(rec("Yes", JsonPrimitive(0)), rec("Go on", own)))
+        assertEquals("an option under another name", listOf(entry(0, "Always", "Yes, and don't ask again")), sends(rec("Always", JsonPrimitive(1)), rec("No", JsonPrimitive(2))))
+        val two = buildJsonObject { put("options", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(0), JsonPrimitive(2)))); put("other", "and the logs") }
+        assertEquals(listOf(entry(0, "Both", "Yes \u00b7 No \u00b7 and the logs")), sends(rec("Both", two), multi = true))
+        // The same words, but for spaces and a full stop: nothing to add.
+        assertEquals(emptyList<Any>(), sends(rec("Not  now", buildJsonObject { put("other", "Not now.") })))
+        assertEquals("the dialog's own options", emptyList<Any>(), DecisionsApi.ofQuestion(permission.copy(recommendations = null), "").sends)
+        assertEquals("several questions: the page answers them", emptyList<Any>(), DecisionsApi.ofQuestion(three, "").sends)
+    }
+
     @Test fun theStatesOfAQuestionCarryOver() {
         fun state(status: String) = DecisionsApi.ofQuestion(permission.copy(status = status, error = "the dialog moved on"), "").let { it.state to it.error }
         assertEquals("open" to null, state("open"))

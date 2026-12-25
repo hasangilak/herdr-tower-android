@@ -346,8 +346,10 @@ object DecisionModel {
     }
 
     /** A blocked card's answers from its session's question set: the tower's recommendations, else a short menu's own options. */
-    fun blockedOptions(q: dev.herdertower.phone.api.Question): List<dev.herdertower.phone.api.DecisionOption> =
-        DecisionsApi.ofQuestion(q, "").options
+    fun blockedOptions(q: dev.herdertower.phone.api.Question): List<dev.herdertower.phone.api.DecisionOption> = blockedCard(q).options
+
+    /** The same as a card of its own: with what each answer sends ([Decision.sends]). */
+    fun blockedCard(q: dev.herdertower.phone.api.Question): Decision = DecisionsApi.ofQuestion(q, "")
 
     fun fallback(d: Decision): Fallback = when {
         !answerable(d) -> if (d.sessions.any { it.address.isNotBlank() }) Fallback.Show else Fallback.None
@@ -1045,7 +1047,7 @@ private fun CardOf(
                     // Several go in: one button names exactly those, merged in order (each still shows what it does first).
                     val all = if (perPr(d) && !d.legacy) DecisionModel.mergeAllLabel(d, known) else null
                     if (all != null) BigAnswer(all, primary = true, why = DecisionModel.mergeAllWhy(d, known), enabled = current, onClick = sends { host.mergeAllTapped(d, DecisionModel.goes(d, known)) })
-                    SendsRow(d, SendsModel.toRead(d))
+                    SendsRow(d, SendsModel.toRead(d, set = blocked))
                     // The tower's pick first; the first two full width, the rest smaller beside each other (a merge: one per PR, in order).
                     val order = DecisionModel.answerOrder(d)
                     val small = DecisionModel.smallAnswers(d)
@@ -1075,8 +1077,8 @@ private fun CardOf(
                     // Under the Merge button: more for its PRs, in the user's words, and what was asked already.
                     if (DecisionModel.takesPrWords(d)) PrWords(d, host)
                     if (blocked != null) {
-                        val opts = DecisionModel.blockedOptions(blocked)
-                        if (opts.isNotEmpty() && blocked.tabs.size == 1) opts.forEach { o -> BigAnswer(o.label, primary = o.pick, why = o.why, enabled = current, onClick = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) }) }
+                        val its = DecisionModel.blockedCard(blocked)
+                        if (its.options.isNotEmpty() && blocked.tabs.size == 1) its.options.forEachIndexed { i, o -> BigAnswer(o.label, primary = o.pick, why = o.why, sends = SendsModel.line(its, i).orEmpty(), enabled = current, onClick = sends(o.label) { host.answerSet(d, steady.liveSet ?: blocked, o.label, it) }) }
                         else BigAnswer(if (blocked.tabs.size > 1) "Answer the ${blocked.tabs.size} questions" else "Answer", primary = true) { onQuestion(blocked.id) }
                         d.sessions.firstOrNull { it.address == blocked.session }?.let { s ->
                             TextButton(onClick = { host.show(s) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(DecisionModel.showLabel(d, s), color = tc.muted) }

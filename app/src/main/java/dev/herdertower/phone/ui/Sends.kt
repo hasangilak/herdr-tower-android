@@ -33,6 +33,7 @@ import dev.herdertower.phone.api.Decision
 import dev.herdertower.phone.api.DecisionSends
 import dev.herdertower.phone.api.DecisionsApi
 import dev.herdertower.phone.api.Pr
+import dev.herdertower.phone.api.Question
 
 /** What an answer sends beyond its words: a short text stands in its button, a long one is read on a page of its own. */
 object SendsModel {
@@ -51,9 +52,13 @@ object SendsModel {
         }
     }
 
-    /** What a button's own words don't say all of, in the order of the buttons; a merge card's are those of the PRs in [offered]. */
-    fun toRead(d: Decision, offered: Set<String> = emptySet()): List<DecisionSends> =
-        if (d.kind == "merge") d.sends.orEmpty().filter { it.choice == null && it.question in offered }
+    /**
+     * What a button's own words don't say all of, in the order of the buttons; a merge card's are those of the PRs in [offered], and
+     * a card that is answered with its session's question [set] has that one's.
+     */
+    fun toRead(d: Decision, offered: Set<String> = emptySet(), set: Question? = null): List<DecisionSends> =
+        if (set != null) toRead(DecisionModel.blockedCard(set))
+        else if (d.kind == "merge") d.sends.orEmpty().filter { it.choice == null && it.question in offered }
         else DecisionModel.answerOrder(d).flatMap { i -> DecisionsApi.sendsOf(d, i).let { all -> if (all.all(::inButton) && all.size <= 1) emptyList() else all } }
 
     /** The PRs of [d] whose own button is on the card. */
