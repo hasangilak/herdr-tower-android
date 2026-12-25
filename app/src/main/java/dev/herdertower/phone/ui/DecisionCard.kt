@@ -183,6 +183,9 @@ object DecisionModel {
     /** The amber line above a card: back from hold, else asked again. */
     fun topLine(d: Decision, clock: (Long) -> String = { dayClock(it) }): String? = backLine(d) ?: againLine(d, clock)
 
+    /** The same in a list's row: only that it came back, from hold or since its answer never arrived. */
+    fun rowBack(d: Decision, clock: (Long) -> String = { dayClock(it) }): String? = if (d.back != null) topLine(d, clock) else null
+
     /** An On hold card's lines: the user's words in quotes (none: nothing), and who held it and since when ("Held by you, on a phone, since 14:20"). */
     fun holdReason(d: Decision): String? = if (d.heldByTower) null else d.hold?.reason?.trim()?.takeIf { it.isNotEmpty() }?.let { "“$it”" }
 
@@ -1347,7 +1350,7 @@ fun DecisionRow(d: Decision, now: Long, onClick: () -> Unit, modifier: Modifier 
     ) {
         Text(d.title, style = MaterialTheme.typography.titleMedium, color = tc.text, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(DecisionModel.rowLine(d, now, withSpace), style = MaterialTheme.typography.bodySmall, color = tc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        DecisionModel.backLine(d)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        DecisionModel.rowBack(d)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tc.decisionInk, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     }
 }
 
